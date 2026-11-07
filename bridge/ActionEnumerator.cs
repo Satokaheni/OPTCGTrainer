@@ -102,6 +102,11 @@ namespace OptcgBridge
             // in the transition frame after a play, macros and EndTurn would be refused.
             if ((gls.acaPending?.Count ?? 0) > 0 || !ActiveButtons(gls).Any(b => b.myType == ButtonChoiceType.EndTurn))
                 return new List<GameAction>();
+            // Main-phase moves belong to the turn player. In solo mode the engine hands iPlayerAction to the
+            // other player while it reacts to an effect, still in PlayerTurn_Action; that player gets no
+            // main-phase moves (otherwise, e.g., Buggy's Activate: Main fired on Rocks's turn).
+            if (gls.gsv_CurrentGame.iPlayerAction != gls.gsv_CurrentGame.iPlayerTurn)
+                return new List<GameAction>();
             var actions = new List<GameAction>();
             var baseline = Progress.Signature(gls);
             foreach (var card in Live(me.Lgo_MyHand).Concat(Live(me.Lgo_MyLeader)).Concat(Live(me.Lgo_MyDeploy)).Concat(Live(me.Lgo_MyStage)))
@@ -127,12 +132,18 @@ namespace OptcgBridge
             return actions;
         }
 
+        /// <summary>Main-phase probes that could not put the screen back; reported per game as probe_fails.</summary>
+        public static int ProbeFailures;
+
         static void Restore(GameplayLogicScript gls, string baseline)
         {
             var cancel = ActiveButtons(gls).FirstOrDefault(b => b.myType == ButtonChoiceType.Cancel);
             cancel?.ImClicked();
             if (Progress.Signature(gls) != baseline)
+            {
+                ProbeFailures++;
                 Debug.LogWarning($"[optcg] main-phase probe did not restore state: {baseline} -> {Progress.Signature(gls)}");
+            }
         }
 
         static IEnumerable<GameObject> AttackTargets(GameplayLogicScript gls)

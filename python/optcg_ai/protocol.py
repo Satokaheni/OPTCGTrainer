@@ -52,6 +52,7 @@ class GameEnd:
     forced: int
     noops: int
     log: list[str] = field(default_factory=list)
+    probe_fails: int = 0  # main-phase probes that could not restore the screen
 
 
 @dataclass

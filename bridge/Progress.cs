@@ -27,7 +27,10 @@ namespace OptcgBridge
             var aca = gls.acaActive;
             sb.Append("|aca:").Append(aca == null ? "-" : $"{aca.iActionStep}/{aca.iActionTargetIdx}/{aca.llTargetIDs?.Sum(l => l.Count)}");
             sb.Append("|pend:").Append(gls.acaPending?.Count);
-            sb.Append("|pc:").Append(Engine.Object(Engine.PendingChoice, gls)?.GetInstanceID());
+            // Unity's == treats a destroyed object as null; C#'s ?. does not (a stale reference from the previous
+            // game would otherwise read as a live selection).
+            var pending = Engine.Object(Engine.PendingChoice, gls);
+            sb.Append("|pc:").Append(pending != null ? pending.GetInstanceID().ToString() : "");
             sb.Append("|don:").Append(Count(Engine.List(Engine.DonToAttach, gls)));
             sb.Append("|btn:").Append(string.Join(",", ActionEnumerator.ActiveButtons(gls).Select(b => b.myType + ":" + b.iChoiceInt)));
             return sb.ToString();

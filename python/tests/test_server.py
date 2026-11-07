@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from optcg_ai.protocol import Act, Config, Decision, GameEnd, Hello, Quit, decode, encode
+from optcg_ai.protocol import Act, Config, Decision, ErrorMsg, GameEnd, Hello, Quit, decode, encode
 from optcg_ai.server import BridgeServer, Matchup
 
 
@@ -100,6 +100,82 @@ def test_disconnect_mid_game_aborts():
     assert policy.aborted == [(1, 5, "disconnect")]
     assert policy.ended == []
     assert server.stats["disconnects"] == 1
+
+
+def test_silent_worker_times_out_and_is_killed():
+    killed = []
+
+    async def scenario():
+        policy = RecordingPolicy()
+        server = BridgeServer(policy, OneGameMatchmaker(), idle_timeout=0.3, kill=killed.append)
+        port = await server.start()
+        reader, writer, _ = await connect(port)
+        writer.write(encode(decision(5, 0)))
+        await writer.drain()
+        await reader.readline()
+        await asyncio.sleep(1.0)  # the worker goes silent mid-game
+        writer.close()
+        await server.stop()
+        return policy, server
+
+    policy, server = run(scenario())
+    assert policy.aborted == [(1, 5, "timeout")]
+    assert server.stats["timeouts"] == 1
+    assert killed == [42]
+
+
+def test_policy_exception_counts_as_error_not_disconnect():
+    class Failing(RecordingPolicy):
+        async def act(self, worker, d):
+            raise RuntimeError("encode blew up")
+
+    async def scenario():
+        policy = Failing()
+        server = BridgeServer(policy, OneGameMatchmaker())
+        port = await server.start()
+        reader, writer, _ = await connect(port)
+        writer.write(encode(decision(5, 0)))
+        await writer.drain()
+        await reader.readline()
+        writer.close()
+        await server.stop()
+        return policy, server
+
+    policy, server = run(scenario())
+    assert policy.aborted == [(1, 5, "error")]
+    assert server.stats["errors"] == 1 and server.stats["disconnects"] == 0
+
+
+def test_engine_change_from_worker_is_fatal():
+    async def scenario():
+        server = BridgeServer(RecordingPolicy(), OneGameMatchmaker())
+        port = await server.start()
+        reader, writer, _ = await connect(port)
+        writer.write(encode(ErrorMsg(message="System.InvalidOperationException: OPTCGSim no longer has: Rematch()")))
+        await writer.drain()
+        await asyncio.sleep(0.2)
+        writer.close()
+        await server.stop()
+        return server
+
+    server = run(scenario())
+    assert server.fatal is not None and "Rematch()" in server.fatal
+
+
+def test_probe_failures_are_counted():
+    async def scenario():
+        server = BridgeServer(RecordingPolicy(), OneGameMatchmaker())
+        port = await server.start()
+        reader, writer, _ = await connect(port)
+        writer.write(encode(GameEnd(game=5, winner=0, turns=9, reason="win", decisions=3, forced=2, noops=0,
+                                    probe_fails=2, log=[])))
+        await writer.drain()
+        await reader.readline()
+        writer.close()
+        await server.stop()
+        return server
+
+    assert run(scenario()).stats["probe_fails"] == 2
 
 
 def test_stall_end_counts():

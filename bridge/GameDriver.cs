@@ -20,6 +20,7 @@ namespace OptcgBridge
         JObject config;         // current game's config; null after quit
         bool inGame;
         int decisions, forced, noops, step;
+        int probeFailsAtStart;
         bool lastNoop;
         int logCursor;
         string stallSignature;
@@ -56,21 +57,30 @@ namespace OptcgBridge
                 return;
             }
 
+            // The actor is read before enumerating: main-phase probing can trigger the engine's solo-mode
+            // reaction hand-off, and actions built for one player must never be sent as the other's.
+            int actor = gls.gsv_CurrentGame.iPlayerAction;
             var actions = args.DebugNoActions ? new List<GameAction>() : SafeEnumerate();
+            if (gls.gsv_CurrentGame.iPlayerAction != actor)
+                return;
             if (actions.Count == 0)
             {
                 TrackStall();
                 return;
             }
-            stallFrames = 0;
-            stallSignature = null;
 
             if (actions.Count == 1)
             {
                 forced++;
                 Perform(actions[0]);
+                // A forced action that changes nothing would repeat every frame; let the stall guard end it.
+                if (lastNoop)
+                    TrackStall();
+                else
+                    ResetStall();
                 return;
             }
+            ResetStall();
             if (decisions >= args.MaxDecisions)
             {
                 EndGame("decision_cap", null);
@@ -82,7 +92,7 @@ namespace OptcgBridge
                 ["type"] = "decision",
                 ["game"] = config["game"],
                 ["step"] = step++,
-                ["actor"] = gls.gsv_CurrentGame.iPlayerAction,
+                ["actor"] = actor,
                 ["state"] = StateWriter.Write(gls),
                 ["log"] = TakeLog(),
                 ["actions"] = new JArray(actions.Select(a => (JToken)a.ToJson(gls))),
@@ -137,6 +147,7 @@ namespace OptcgBridge
             gls.currentCombatLog?.Clear();
             logCursor = 0;
             decisions = forced = noops = step = 0;
+            probeFailsAtStart = ActionEnumerator.ProbeFailures;
             lastNoop = false;
             stallFrames = 0;
             stallSignature = null;
@@ -167,6 +178,12 @@ namespace OptcgBridge
         }
 
         static int noopLogs;
+
+        void ResetStall()
+        {
+            stallFrames = 0;
+            stallSignature = null;
+        }
 
         void TrackStall()
         {
@@ -206,6 +223,7 @@ namespace OptcgBridge
                 ["decisions"] = decisions,
                 ["forced"] = forced,
                 ["noops"] = noops,
+                ["probe_fails"] = ActionEnumerator.ProbeFailures - probeFailsAtStart,
                 ["log"] = TakeLog(),
             });
             inGame = false;

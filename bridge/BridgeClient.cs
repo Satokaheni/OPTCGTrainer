@@ -14,7 +14,8 @@ namespace OptcgBridge
         readonly StreamReader reader;
         readonly StreamWriter writer;
 
-        public BridgeClient(int port, int receiveTimeoutMs = 120000)
+        // Long on purpose: the trainer may pause for a training update, and it watches for hung workers itself.
+        public BridgeClient(int port, int receiveTimeoutMs = 1800000)
         {
             tcp = new TcpClient("127.0.0.1", port) { NoDelay = true, ReceiveTimeout = receiveTimeoutMs };
             var stream = tcp.GetStream();
