@@ -1,0 +1,9 @@
+sim/
+runs/
+data/
+python/.venv/
+**/bin/
+**/obj/
+__pycache__/
+.pytest_cache/
+.DS_Store
