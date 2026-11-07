@@ -25,8 +25,7 @@ namespace OptcgBridge
                 ["attacker"] = UidOrNull(Engine.Object(Engine.Attacker, gls)),
                 ["defender"] = UidOrNull(Engine.Object(Engine.Defender, gls)),
                 ["shown"] = Cards(gls, Engine.List(Engine.TopDeck, gls), onField: false),
-                ["action_choices"] = new JArray((Engine.List(Engine.ActionChoices, gls) ?? new List<GameObject>())
-                    .Where(go => go != null).Select(go => (JToken)Engine.Uid(go))),
+                ["action_choices"] = ActionChoices(gls),
                 ["players"] = new JArray(Player(gls, gls.Lps_Players[0]), Player(gls, gls.Lps_Players[1])),
             };
         }
@@ -79,6 +78,22 @@ namespace OptcgBridge
         }
 
         static JToken UidOrNull(GameObject go) => go == null ? JValue.CreateNull() : (JToken)Engine.Uid(go);
+
+        /// <summary>"Which pending effect first" options, as cards carrying their choice handle as uid.</summary>
+        static JArray ActionChoices(GameplayLogicScript gls)
+        {
+            var result = new JArray();
+            var choices = Engine.List(Engine.ActionChoices, gls) ?? new List<GameObject>();
+            for (int i = 0; i < choices.Count; i++)
+            {
+                if (choices[i] == null)
+                    continue;
+                var card = Card(gls, choices[i], onField: false);
+                card["uid"] = Engine.ActionChoiceBase + i;
+                result.Add(card);
+            }
+            return result;
+        }
 
         /// <summary>The effect being resolved, if any: whose card and which step. Null in plain phase decisions.</summary>
         static JToken Effect(GameplayLogicScript gls)

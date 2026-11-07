@@ -23,13 +23,13 @@ namespace OptcgBridge
         public static GameAction Attach(GameObject target) => new GameAction { Kind = "attach", Target = target };
         public static GameAction EndTurn() => new GameAction { Kind = "end_turn" };
 
-        public JObject ToJson()
+        public JObject ToJson(GameplayLogicScript gls)
         {
             var o = new JObject { ["kind"] = Kind };
             if (Button != null) o["button"] = Button;
             if (Kind == "button" || Kind == "ability") o["choice"] = Choice;
-            if (Card != null) o["card"] = Engine.Uid(Card);
-            if (Target != null) o["target"] = Engine.Uid(Target);
+            if (Card != null) o["card"] = Engine.Handle(gls, Card);
+            if (Target != null) o["target"] = Engine.Handle(gls, Target);
             return o;
         }
     }

@@ -88,6 +88,18 @@ namespace OptcgBridge
         }
 
         public static int Uid(GameObject go) => go.GetComponent<CardLogicScript>().myCard.deckUniqueID;
+
+        /// <summary>Offset for "which pending effect first" options. The engine instantiates fresh card copies for
+        /// them (deckUniqueID 0), so they get handles by position instead.</summary>
+        public const int ActionChoiceBase = 1000000;
+
+        /// <summary>The id the wire uses for an object: its deckUniqueID, or a choice handle for action-choice copies.</summary>
+        public static int Handle(GameplayLogicScript gls, GameObject go)
+        {
+            var choices = List(ActionChoices, gls);
+            int i = choices == null ? -1 : choices.IndexOf(go);
+            return i >= 0 ? ActionChoiceBase + i : Uid(go);
+        }
         public static LiveCard Card(GameObject go) => go.GetComponent<CardLogicScript>().myCard;
     }
 }

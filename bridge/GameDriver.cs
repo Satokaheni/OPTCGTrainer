@@ -85,7 +85,7 @@ namespace OptcgBridge
                 ["actor"] = gls.gsv_CurrentGame.iPlayerAction,
                 ["state"] = StateWriter.Write(gls),
                 ["log"] = TakeLog(),
-                ["actions"] = new JArray(actions.Select(a => (JToken)a.ToJson())),
+                ["actions"] = new JArray(actions.Select(a => (JToken)a.ToJson(gls))),
                 ["last_noop"] = lastNoop,
             });
             var reply = client.Receive();
@@ -147,7 +147,7 @@ namespace OptcgBridge
         void Perform(GameAction a)
         {
             var phase = gls.e_CurrentState;
-            var json = a.ToJson().ToString(Newtonsoft.Json.Formatting.None);
+            var json = a.ToJson(gls).ToString(Newtonsoft.Json.Formatting.None);
             var before = Progress.Signature(gls);
             try
             {
