@@ -14,9 +14,15 @@ _LINK = re.compile(r'link="([^"]+)"')
 
 
 class RevealTracker:
-    """known_in_hand(seat) = cards in `seat`'s hand that the other seat has seen and not seen leave."""
+    """known_in_hand(seat) = cards in `seat`'s hand that the other seat has seen and not seen leave.
 
-    def __init__(self):
+    trust_visibility_flags: use the RZ1 vp/ve flags for draws from deck or life. True only for real
+    multiplayer logs. In solo mode (all training games) the sim shows both hands face up, so every draw
+    is flagged visible to both seats and trusting the flags would leak every hand.
+    """
+
+    def __init__(self, trust_visibility_flags: bool = False):
+        self.trust_visibility_flags = trust_visibility_flags
         self.reset()
 
     def reset(self) -> None:
@@ -48,7 +54,7 @@ class RevealTracker:
             if self._pending[card] > 0:
                 self._pending[card] -= 1
                 self._known[seat][card] += 1
-            elif oz in PUBLIC_ZONES or (oz in (DECK, LIFE) and other_sees):
+            elif oz in PUBLIC_ZONES or (self.trust_visibility_flags and oz in (DECK, LIFE) and other_sees):
                 self._known[seat][card] += 1
         elif oz == HAND and dz != HAND and self._known[seat][card] > 0:
             self._known[seat][card] -= 1

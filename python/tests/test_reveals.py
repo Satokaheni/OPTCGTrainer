@@ -23,11 +23,19 @@ def test_hidden_draw_is_not_known():
     assert t.known_in_hand(0) == Counter()
 
 
-def test_draw_visible_to_other_seat_is_known():
-    t = RevealTracker()
+def test_draw_visible_to_other_seat_is_known_when_flags_trusted():
+    # Real multiplayer logs: the visibility flags are accurate.
+    t = RevealTracker(trust_visibility_flags=True)
     t.feed([move(1, "OP17-045", oz=0, dz=1, vp=1, ve=1), move(2, "OP09-056", oz=3, dz=1, vp=1, ve=1)])
     assert t.known_in_hand(0) == Counter({"OP17-045": 1})
     assert t.known_in_hand(1) == Counter({"OP09-056": 1})
+
+
+def test_visibility_flags_ignored_by_default():
+    # Solo mode (training) shows both hands face up, so every draw is flagged visible to both seats.
+    t = RevealTracker()
+    t.feed([move(1, "OP17-045", oz=0, dz=1, vp=1, ve=1), move(2, "OP09-056", oz=3, dz=1, vp=1, ve=1)])
+    assert t.known_in_hand(0) == Counter() and t.known_in_hand(1) == Counter()
 
 
 def test_reveal_text_marks_next_hand_move_known():
