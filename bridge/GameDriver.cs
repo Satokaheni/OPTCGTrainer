@@ -56,7 +56,7 @@ namespace OptcgBridge
                 return;
             }
 
-            var actions = args.DebugNoActions ? new List<GameAction>() : ActionEnumerator.Enumerate(gls);
+            var actions = args.DebugNoActions ? new List<GameAction>() : SafeEnumerate();
             if (actions.Count == 0)
             {
                 TrackStall();
@@ -93,6 +93,24 @@ namespace OptcgBridge
             Perform(actions[index]);
         }
 
+        /// <summary>An enumeration failure is logged and treated as "no actions", so the stall guard ends
+        /// the game cleanly instead of the worker dying.</summary>
+        List<GameAction> SafeEnumerate()
+        {
+            try
+            {
+                return ActionEnumerator.Enumerate(gls);
+            }
+            catch (Exception e)
+            {
+                if (++enumerateErrors <= 50)
+                    Debug.LogError($"[optcg] enumerate failed in {gls.e_CurrentState}: {e}");
+                return new List<GameAction>();
+            }
+        }
+
+        static int enumerateErrors;
+
         bool Attach()
         {
             var go = GameObject.Find("GameplayLogic");
@@ -128,6 +146,8 @@ namespace OptcgBridge
 
         void Perform(GameAction a)
         {
+            var phase = gls.e_CurrentState;
+            var json = a.ToJson().ToString(Newtonsoft.Json.Formatting.None);
             var before = Progress.Signature(gls);
             try
             {
@@ -135,12 +155,18 @@ namespace OptcgBridge
             }
             catch (Exception e)
             {
-                Debug.LogWarning($"[optcg] action {a.ToJson()} threw in {gls.e_CurrentState}: {e.InnerException ?? e}");
+                Debug.LogWarning($"[optcg] action {json} threw in {phase}: {e.InnerException ?? e}");
             }
             lastNoop = Progress.Signature(gls) == before;
             if (lastNoop)
+            {
                 noops++;
+                if (++noopLogs <= 200)
+                    Debug.LogWarning($"[optcg] noop {json} in {phase} sig={before}");
+            }
         }
+
+        static int noopLogs;
 
         void TrackStall()
         {

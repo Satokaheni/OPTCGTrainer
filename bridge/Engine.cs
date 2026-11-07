@@ -14,6 +14,7 @@ namespace OptcgBridge
     {
         const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         static readonly Type G = typeof(GameplayLogicScript);
+        static readonly Type Go = typeof(GameObject);
 
         public static readonly FieldInfo EnemyDeck = G.GetField("s_EnemySelectedDeck", Any);
         public static readonly FieldInfo ActionChoices = G.GetField("lgo_ActionChoices", Any);
@@ -22,15 +23,31 @@ namespace OptcgBridge
         public static readonly FieldInfo Defender = G.GetField("go_Defender", Any);
         public static readonly FieldInfo PendingChoice = G.GetField("go_PendingChoice", Any);
         public static readonly FieldInfo DonToAttach = G.GetField("lgo_DonToAttach", Any);
-        public static readonly MethodInfo ClickCardMethod = G.GetMethod("HandleMouseClickCard", Any, null, new[] { typeof(GameObject) }, null);
+        public static readonly FieldInfo OfferingDownside = G.GetField("bOfferingDownside", Any);
+        public static readonly MethodInfo ClickCardMethod = G.GetMethod("HandleMouseClickCard", Any, null, new[] { Go }, null);
         public static readonly MethodInfo RematchMethod = G.GetMethod("Rematch", Any, null, Type.EmptyTypes, null);
+        static readonly MethodInfo CanBlockMethod = G.GetMethod("CardCanBlock", Any, null, new[] { Go }, null);
+        static readonly MethodInfo CounterAmountMethod = G.GetMethod("CardsCounterAmount", Any, null, new[] { typeof(PlayerState), Go }, null);
+        static readonly MethodInfo ViableTargetMethod = G.GetMethod("CheckCardIsViableTargetV3", Any, null, new[] { typeof(ActivatedCardAction), Go, typeof(int) }, null);
+        static readonly MethodInfo ReturnableDonMethod = G.GetMethod("CardIsReturnableDonCard", Any, null, new[] { Go }, null);
+        static readonly MethodInfo CanAttackLeaderMethod = G.GetMethod("CardCanAttackLeader", Any, null, new[] { Go }, null);
+        static readonly MethodInfo CanAttackActiveMethod = G.GetMethod("CardCanAttackActive", Any, null, new[] { Go }, null);
+        static readonly MethodInfo TargetInvalidByFieldMethod = G.GetMethod("AttackTargetIsInvalidDueToField", Any, null, new[] { Go }, null);
+        static readonly MethodInfo AvailableDonMethod = G.GetMethod("AvailableDon", Any, null, new[] { typeof(PlayerState) }, null);
+        static readonly MethodInfo CanUseV3ActionMethod = G.GetMethod("CanUseV3Action", Any, null, new[] { Go, typeof(int) }, null);
 
         static readonly (string name, MemberInfo member)[] Required =
         {
             ("s_EnemySelectedDeck", EnemyDeck), ("lgo_ActionChoices", ActionChoices), ("lgo_TopDeck", TopDeck),
             ("go_Attacker", Attacker), ("go_Defender", Defender), ("go_PendingChoice", PendingChoice),
-            ("lgo_DonToAttach", DonToAttach), ("HandleMouseClickCard(GameObject)", ClickCardMethod),
-            ("Rematch()", RematchMethod),
+            ("lgo_DonToAttach", DonToAttach), ("bOfferingDownside", OfferingDownside),
+            ("HandleMouseClickCard(GameObject)", ClickCardMethod), ("Rematch()", RematchMethod),
+            ("CardCanBlock(GameObject)", CanBlockMethod), ("CardsCounterAmount(PlayerState,GameObject)", CounterAmountMethod),
+            ("CheckCardIsViableTargetV3(ActivatedCardAction,GameObject,int)", ViableTargetMethod),
+            ("CardIsReturnableDonCard(GameObject)", ReturnableDonMethod), ("CardCanAttackLeader(GameObject)", CanAttackLeaderMethod),
+            ("CardCanAttackActive(GameObject)", CanAttackActiveMethod),
+            ("AttackTargetIsInvalidDueToField(GameObject)", TargetInvalidByFieldMethod), ("AvailableDon(PlayerState)", AvailableDonMethod),
+            ("CanUseV3Action(GameObject,int)", CanUseV3ActionMethod),
         };
 
         public static void Validate()
@@ -42,9 +59,35 @@ namespace OptcgBridge
 
         public static List<GameObject> List(FieldInfo f, GameplayLogicScript gls) => f.GetValue(gls) as List<GameObject>;
         public static GameObject Object(FieldInfo f, GameplayLogicScript gls) => f.GetValue(gls) as GameObject;
+        public static bool Flag(FieldInfo f, GameplayLogicScript gls) => (bool)f.GetValue(gls);
         public static void ClickCard(GameplayLogicScript gls, GameObject go) => ClickCardMethod.Invoke(gls, new object[] { go });
         public static void Rematch(GameplayLogicScript gls) => RematchMethod.Invoke(gls, null);
 
+        // The engine only ever evaluates these on cards a player could click in context. Asked about other
+        // cards they can throw; a throw means "not a legal choice", exactly as a click there would do nothing.
+        public static bool CanBlock(GameplayLogicScript gls, GameObject go) => Ask(CanBlockMethod, gls, false, go);
+        public static bool ViableTarget(GameplayLogicScript gls, ActivatedCardAction aca, GameObject go) => Ask(ViableTargetMethod, gls, false, aca, go, -1);
+        public static bool ReturnableDon(GameplayLogicScript gls, GameObject go) => Ask(ReturnableDonMethod, gls, false, go);
+        public static bool CanAttackLeader(GameplayLogicScript gls, GameObject attacker) => Ask(CanAttackLeaderMethod, gls, false, attacker);
+        public static bool CanAttackActive(GameplayLogicScript gls, GameObject attacker) => Ask(CanAttackActiveMethod, gls, false, attacker);
+        public static bool TargetInvalidByField(GameplayLogicScript gls, GameObject target) => Ask(TargetInvalidByFieldMethod, gls, true, target);
+        /// <summary>The check ActivateCardAction runs when an ability button is pressed (stricter than the one that shows it).</summary>
+        public static bool CanUseV3Action(GameplayLogicScript gls, GameObject card, int index) => Ask(CanUseV3ActionMethod, gls, false, card, index);
+        public static int CounterAmount(GameplayLogicScript gls, PlayerState owner, GameObject go)
+        {
+            try { return (int)CounterAmountMethod.Invoke(gls, new object[] { owner, go }); }
+            catch (TargetInvocationException) { return 0; }
+        }
+        public static int AvailableDon(GameplayLogicScript gls, PlayerState p) => (int)AvailableDonMethod.Invoke(gls, new object[] { p });
+
+        /// <summary>Evaluate an engine predicate, returning <paramref name="onThrow"/> (the restrictive answer) if it throws.</summary>
+        static bool Ask(MethodInfo m, GameplayLogicScript gls, bool onThrow, params object[] args)
+        {
+            try { return (bool)m.Invoke(gls, args); }
+            catch (TargetInvocationException) { return onThrow; }
+        }
+
         public static int Uid(GameObject go) => go.GetComponent<CardLogicScript>().myCard.deckUniqueID;
+        public static LiveCard Card(GameObject go) => go.GetComponent<CardLogicScript>().myCard;
     }
 }

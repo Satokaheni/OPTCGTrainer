@@ -17,6 +17,11 @@ namespace OptcgBridge
             new GameAction { Kind = "button", Button = b.myType.ToString(), Choice = b.iChoiceInt, ButtonObj = b };
 
         public static GameAction Click(GameObject card) => new GameAction { Kind = "click", Card = card };
+        public static GameAction Deploy(GameObject card) => new GameAction { Kind = "deploy", Card = card };
+        public static GameAction Ability(GameObject card, int choice) => new GameAction { Kind = "ability", Card = card, Choice = choice };
+        public static GameAction Attack(GameObject card) => new GameAction { Kind = "attack", Card = card };
+        public static GameAction Attach(GameObject target) => new GameAction { Kind = "attach", Target = target };
+        public static GameAction EndTurn() => new GameAction { Kind = "end_turn" };
 
         public JObject ToJson()
         {

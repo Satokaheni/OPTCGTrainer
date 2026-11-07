@@ -21,6 +21,7 @@ namespace OptcgBridge
                 ["actor"] = g.iPlayerAction,
                 ["phase"] = gls.e_CurrentState.ToString(),
                 ["counter_amount"] = gls.iCounterAmount,
+                ["effect"] = Effect(gls),
                 ["attacker"] = UidOrNull(Engine.Object(Engine.Attacker, gls)),
                 ["defender"] = UidOrNull(Engine.Object(Engine.Defender, gls)),
                 ["shown"] = Cards(gls, Engine.List(Engine.TopDeck, gls), onField: false),
@@ -78,5 +79,16 @@ namespace OptcgBridge
         }
 
         static JToken UidOrNull(GameObject go) => go == null ? JValue.CreateNull() : (JToken)Engine.Uid(go);
+
+        /// <summary>The effect being resolved, if any: whose card and which step. Null in plain phase decisions.</summary>
+        static JToken Effect(GameplayLogicScript gls)
+        {
+            var aca = gls.acaActive;
+            if (aca == null)
+                return JValue.CreateNull();
+            GameObject actor = null;
+            try { actor = aca.ActorObject(); } catch { }
+            return new JObject { ["card"] = UidOrNull(actor), ["step"] = aca.iActionStep };
+        }
     }
 }

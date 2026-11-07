@@ -5,7 +5,10 @@ using UnityEngine.UI;
 
 namespace OptcgBridge
 {
-    /// <summary>Legal actions for the current decision. Interim version: visible buttons plus raw card clicks.</summary>
+    /// <summary>
+    /// The exact legal actions for the current decision, computed from the engine's own checks.
+    /// Precedence mirrors GameplayLogicScript.HandleMouseClickCard. An empty list means "no input needed yet".
+    /// </summary>
     internal static class ActionEnumerator
     {
         // Buttons that leave the match, open network flows, or only change the view.
@@ -36,27 +39,155 @@ namespace OptcgBridge
 
         public static List<GameAction> Enumerate(GameplayLogicScript gls)
         {
-            var actions = ActiveButtons(gls).Select(GameAction.ForButton).ToList();
-            var actor = gls.Lps_Players[gls.gsv_CurrentGame.iPlayerAction];
-            var opponent = gls.Lps_Players[1 - gls.gsv_CurrentGame.iPlayerAction];
-            var cards = new List<GameObject>();
-            void Add(List<GameObject> zone)
+            var me = gls.CurrentPlayer();
+            var buttons = ActiveButtons(gls).Select(GameAction.ForButton).ToList();
+
+            var choices = Live(Engine.List(Engine.ActionChoices, gls));
+            if (choices.Count > 0)
+                return choices.Select(GameAction.Click).ToList();
+
+            if (gls.e_CurrentState == GameplayState.EndTurnEqualDon)
+                return buttons.Concat(OwnDon(me).Where(d => Engine.ReturnableDon(gls, d)).Select(GameAction.Click)).ToList();
+
+            if (gls.acaActive != null)
             {
-                if (zone != null)
-                    cards.AddRange(zone.Where(go => go != null && go.activeInHierarchy));
+                if (Engine.Flag(Engine.OfferingDownside, gls))
+                    return buttons;
+                var targets = TargetCandidates(gls).Where(go => Engine.ViableTarget(gls, gls.acaActive, go));
+                return buttons.Concat(targets.Select(GameAction.Click)).ToList();
             }
-            Add(actor.Lgo_MyHand);
-            Add(actor.Lgo_MyLeader);
-            Add(actor.Lgo_MyDeploy);
-            Add(actor.Lgo_MyStage);
-            Add(actor.Lgo_MyDonCostArea);
-            Add(opponent.Lgo_MyLeader);
-            Add(opponent.Lgo_MyDeploy);
-            Add(opponent.Lgo_MyStage);
-            Add(Engine.List(Engine.TopDeck, gls));
-            Add(Engine.List(Engine.ActionChoices, gls));
-            actions.AddRange(cards.Distinct().Select(GameAction.Click));
+
+            switch (gls.e_CurrentState)
+            {
+                case GameplayState.PlayerTurn_Action:
+                    return MainPhase(gls, me);
+                case GameplayState.Attack_SelectingTarget:
+                {
+                    var targets = AttackTargets(gls).Select(GameAction.Click).ToList();
+                    // Once an attack is declared the AI commits; Cancel would only let it loop.
+                    return targets.Count > 0 ? targets : buttons;
+                }
+                case GameplayState.Attack_HandlingConfusion:
+                    return buttons.Concat(Live(me.Lgo_MyHand).Select(GameAction.Click))
+                                  .Concat(AttackTargets(gls).Select(GameAction.Click)).ToList();
+                case GameplayState.Attack_WaitOnBlocker:
+                    // The window is open only once the engine shows NoBlocker; before that it is still resolving.
+                    if (!buttons.Any(b => b.Button == nameof(ButtonChoiceType.NoBlocker)))
+                        return new List<GameAction>();
+                    return buttons.Concat(Live(me.Lgo_MyDeploy).Where(go => Engine.CanBlock(gls, go)).Select(GameAction.Click)).ToList();
+                case GameplayState.Attack_WaitOnCounters:
+                    if (!buttons.Any(b => b.Button == nameof(ButtonChoiceType.ResolveAttack)))
+                        return new List<GameAction>();
+                    return buttons.Concat(Live(me.Lgo_MyHand).Where(go => CanCounter(gls, me, go)).Select(GameAction.Click)).ToList();
+                case GameplayState.Action_SelectingDeploySwap:
+                    return buttons.Concat(Live(me.Lgo_MyDeploy).Select(GameAction.Click)).ToList();
+                case GameplayState.Action_AttachingDon:
+                    return buttons.Concat(Live(me.Lgo_MyLeader).Concat(Live(me.Lgo_MyDeploy)).Select(GameAction.Click)).ToList();
+                default:
+                    return buttons;
+            }
+        }
+
+        /// <summary>
+        /// Main phase: select each own card the way a player would, read the buttons the engine offers for it,
+        /// then cancel. The engine's own checks decide what can be played, attacked with or activated.
+        /// </summary>
+        static List<GameAction> MainPhase(GameplayLogicScript gls, PlayerState me)
+        {
+            // Start from the unselected main-phase screen (EndTurn showing), as a player would after pressing
+            // Cancel: a selected card, or a stale lone Cancel button, hides EndTurn.
+            if (Engine.Object(Engine.PendingChoice, gls) != null || !ActiveButtons(gls).Any(b => b.myType == ButtonChoiceType.EndTurn))
+                ActiveButtons(gls).FirstOrDefault(b => b.myType == ButtonChoiceType.Cancel)?.ImClicked();
+            var actions = new List<GameAction>();
+            var baseline = Progress.Signature(gls);
+            foreach (var card in Live(me.Lgo_MyHand).Concat(Live(me.Lgo_MyLeader)).Concat(Live(me.Lgo_MyDeploy)).Concat(Live(me.Lgo_MyStage)))
+            {
+                Engine.ClickCard(gls, card);
+                foreach (var b in ActiveButtons(gls))
+                {
+                    if (b.myType == ButtonChoiceType.Deploy)
+                        actions.Add(GameAction.Deploy(card));
+                    // The engine shows ability buttons on a looser check than it uses when pressed;
+                    // only offer the ones that will actually activate (the dead-button bug class).
+                    else if (b.myType == ButtonChoiceType.CardAction && Engine.CanUseV3Action(gls, card, b.iChoiceInt))
+                        actions.Add(GameAction.Ability(card, b.iChoiceInt));
+                    else if (b.myType == ButtonChoiceType.Attack)
+                        actions.Add(GameAction.Attack(card));
+                }
+                if (Progress.Signature(gls) != baseline)
+                    Restore(gls, baseline);
+            }
+            if (Live(me.Lgo_MyDonCostArea).Any(d => !Engine.Card(d).bTapped))
+                actions.AddRange(Live(me.Lgo_MyLeader).Concat(Live(me.Lgo_MyDeploy)).Select(GameAction.Attach));
+            actions.Add(GameAction.EndTurn());
             return actions;
         }
+
+        static void Restore(GameplayLogicScript gls, string baseline)
+        {
+            var cancel = ActiveButtons(gls).FirstOrDefault(b => b.myType == ButtonChoiceType.Cancel);
+            cancel?.ImClicked();
+            if (Progress.Signature(gls) != baseline)
+                Debug.LogWarning($"[optcg] main-phase probe did not restore state: {baseline} -> {Progress.Signature(gls)}");
+        }
+
+        static IEnumerable<GameObject> AttackTargets(GameplayLogicScript gls)
+        {
+            var attacker = Engine.Object(Engine.Attacker, gls);
+            if (attacker == null)
+                yield break;
+            var opp = gls.OpponentPlayer();
+            int cantAttackCost = Engine.Card(attacker).iCantAttackCostXOrLess;
+            foreach (var target in Live(opp.Lgo_MyLeader).Concat(Live(opp.Lgo_MyDeploy)))
+            {
+                bool reachable = (gls.CardObjectIsOpponentLeader(target) && Engine.CanAttackLeader(gls, attacker))
+                    || (gls.CardObjectInOpponentDeploy(target) && (Engine.CanAttackActive(gls, attacker) || Engine.Card(target).bTapped));
+                if (!reachable || Engine.TargetInvalidByField(gls, target))
+                    continue;
+                var def = Engine.Card(target).cardDef;
+                if (cantAttackCost > 0 && def.cardType == CardType.Character && def.cardCost <= cantAttackCost)
+                    continue;
+                yield return target;
+            }
+        }
+
+        static bool CanCounter(GameplayLogicScript gls, PlayerState me, GameObject go)
+        {
+            if (Engine.CounterAmount(gls, me, go) > 0)
+                return true;
+            var cls = go.GetComponent<CardLogicScript>();
+            return cls.myCard.cardDef.cardType == CardType.Event
+                && Engine.AvailableDon(gls, me) >= gls.GetCardCost(go)
+                && cls.V3Actions().Any(a => a.proc.Counter);
+        }
+
+        /// <summary>Every card an effect could target. Trash is excluded: clicking it opens the trash viewer;
+        /// effects that pick from trash show the candidates in lgo_TopDeck instead.</summary>
+        static IEnumerable<GameObject> TargetCandidates(GameplayLogicScript gls)
+        {
+            var all = new List<GameObject>();
+            foreach (var p in gls.Lps_Players)
+            {
+                all.AddRange(Live(p.Lgo_MyLeader));
+                all.AddRange(Live(p.Lgo_MyDeploy));
+                all.AddRange(Live(p.Lgo_MyStage));
+                all.AddRange(Live(p.Lgo_MyHand));
+                all.AddRange(OwnDon(p));
+                all.AddRange(Live(p.Lgo_MyLifeDeck));
+            }
+            all.AddRange(Live(Engine.List(Engine.TopDeck, gls)));
+            return all.Distinct();
+        }
+
+        static IEnumerable<GameObject> OwnDon(PlayerState p)
+        {
+            var dons = Live(p.Lgo_MyDonCostArea).ToList();
+            foreach (var holder in Live(p.Lgo_MyLeader).Concat(Live(p.Lgo_MyDeploy)))
+                dons.AddRange(Live(holder.GetComponent<CardLogicScript>().lgo_AttachedDon));
+            return dons;
+        }
+
+        static List<GameObject> Live(List<GameObject> zone) =>
+            zone == null ? new List<GameObject>() : zone.Where(go => go != null && go.activeInHierarchy).ToList();
     }
 }
