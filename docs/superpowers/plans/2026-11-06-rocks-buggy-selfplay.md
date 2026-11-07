@@ -1,8 +1,8 @@
-# Luffy vs Buggy Self-Play Implementation Plan
+# Rocks vs Buggy Self-Play Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Train a Red/Green Luffy player and a Buggy player against each other through OPTCGSim's own rules engine, on Zach's Mac, and report when the matchup is done.
+**Goal:** Train a Rocks player and a Buggy player against each other through OPTCGSim's own rules engine, on Zach's Mac, and report when the matchup is done.
 
 **Architecture:**
 - A C# bridge (`OptcgBridge.dll`) is loaded into a patched, headless copy of OPTCGSim. At every real decision it sends the full game state, the legal actions and the new log lines over local TCP. Then it executes the action Python picks.
@@ -14,7 +14,7 @@
 - Mono.Cecil 0.11.6 (patcher, net10.0).
 - Python 3.12 via `uv`; PyTorch, NumPy, TensorBoard, pytest.
 
-**Spec:** `docs/superpowers/specs/2026-11-06-luffy-buggy-selfplay-design.md`. Background: `~/Work/optcg-recon/RECON.md`, `~/Work/optcg-recon/notes/decisions-and-logs.md` (the decision catalog), `~/Work/optcg-spike/SPIKE.md` and the spike's `SpikeBot/Plugin.cs` and `SpikePatcher/Program.cs`, which work and are the starting point for Tasks 1 and 3.
+**Spec:** `docs/superpowers/specs/2026-11-06-rocks-buggy-selfplay-design.md`. Background: `~/Work/optcg-recon/RECON.md`, `~/Work/optcg-recon/notes/decisions-and-logs.md` (the decision catalog), `~/Work/optcg-spike/SPIKE.md` and the spike's `SpikeBot/Plugin.cs` and `SpikePatcher/Program.cs`, which work and are the starting point for Tasks 1 and 3.
 
 ## Global Constraints
 
@@ -32,12 +32,13 @@
   - The actor never sees any deck order, or any face-down life, including its own.
   - Both decklists are visible as counts.
 - **Decks.**
-  - Luffy: `decks/luffy_rg.txt`, a copy of `~/Work/optcg-recon/decks/eb05-meta/01 Luffy RG OP13-001.txt`.
+  - Rocks (this milestone): `decks/rocks.txt`, a copy of `~/Work/optcg-recon/decks/eb05-meta/02 Rocks Blue OP17-039.txt`.
   - Buggy: `decks/buggy_user.txt`, a copy of Zach's `Buggy.txt`.
-  - Sim deck names on install: `luffy_rg`, `buggy_user`.
+  - Staged for later milestones: `decks/luffy_rg.txt` (from `01 Luffy RG OP13-001.txt`) and `decks/robin_gy.txt` (from `11 Robin GY EB05-010.txt`).
+  - Sim deck names on install: the file stem (`rocks`, `buggy_user`, `luffy_rg`, `robin_gy`).
 - **Expected matchup win rates** (meta deck vs Buggy, TCG Match Making chart), each with a ±5-point band:
-  - `luffy_rg` 0.608
   - `rocks` 0.453
+  - `luffy_rg` 0.608
   - `robin_gy` 0.587
 - **Done criteria**, defaults in `TrainConfig`, all configurable:
   - each player's win rate against its own checkpoint from `plateau_lookback` updates ago is at most 0.55, on 2 consecutive evaluations, and
@@ -77,7 +78,7 @@
 optcg-ai/
   .gitignore                     sim/ runs/ data/ python/.venv/ **/bin/ **/obj/ __pycache__/
   README.md                      setup, train, monitor, stop/resume
-  decks/luffy_rg.txt  decks/buggy_user.txt
+  decks/rocks.txt  decks/buggy_user.txt  decks/luffy_rg.txt  decks/robin_gy.txt
   scripts/make_sim_copy.sh       build bridge + patcher, copy app, set bundle id, patch, install dll, sign, install decks
   scripts/train.sh               caffeinate -i wrapper around python -m optcg_ai.train
   patcher/Patcher.csproj, patcher/Program.cs
@@ -214,7 +215,7 @@ Each Card is:
   3. Set `CFBundleIdentifier` to `com.Batsu.OPTCGSim.ai`.
   4. Patch, then copy `OptcgBridge.dll` into the copy's `Managed/`.
   5. `codesign --force --deep -s -`.
-  6. Copy both decks to the copy's data folder as `luffy_rg.txt` and `buggy_user.txt`.
+  6. Copy every `decks/*.txt` to the copy's data folder.
   7. Copy `~/Work/optcg-spike/spike_logs/cards_dump.jsonl` to `data/cards_dump.jsonl`.
 - [ ] **Step 6:** Run `scripts/make_sim_copy.sh && cd python && uv run pytest -m sim tests/sim/test_sim_copy.py -v`. Expected: 3 passed.
 - [ ] **Step 7:** Commit: `git add -A && git commit -m "feat: patcher, bridge loader, reproducible sim copy"`
@@ -285,7 +286,7 @@ Each Card is:
   - `workers.launch(app: Path, port: int, worker: int, log_dir: Path, extra_args: list[str] = []) -> subprocess.Popen`
   - `class WorkerPool(app, port, log_dir, n)`, with `start()`, `restart_dead() -> list[int]`, and `stop()`.
   - Test helper `run_games(policy_factory, n_games: int, workers: int = 1, extra_args=[]) -> RunResult(ends: list[GameEnd], decisions: list[Decision], stats: dict)` in `tests/sim/conftest.py`.
-    - It uses an `AlternatingMatchmaker(("luffy_rg", "buggy_user"))` that swaps `deck_a`/`deck_b` each game.
+    - It uses an `AlternatingMatchmaker(("rocks", "buggy_user"))` that swaps `deck_a`/`deck_b` each game.
     - It wraps the policy to capture every decision.
   - C#:
     - `Engine.Validate()` throws, listing missing members.
@@ -296,7 +297,7 @@ Each Card is:
   - 5 game_ends, all `reason == "win"`, each with `winner in (0, 1)` and `turns >= 3`;
   - every decision has 2 or more actions;
   - `state.players[actor].hand` is non-empty in at least one decision;
-  - the decks alternate seats between games (`luffy_rg` is `deck_a` in games 0, 2, 4).
+  - the decks alternate seats between games (`rocks` is `deck_a` in games 0, 2, 4).
 - [ ] **Step 2:** Run `uv run pytest -m sim tests/sim/test_bridge_games.py::test_random_games_complete -v`. Expected: FAIL.
 - [ ] **Step 3:** Implement the bridge.
   - Port the spike's menu flow (`PlayOffline`, then `SinglePlayer`, then `SoloSelf`), deck setup, and `Rematch` into `GameDriver`.
@@ -390,7 +391,7 @@ Each Card is:
     - The dump has ≥ 2,900 cards.
     - EB04-038's features have the Blocker flag set.
     - OP13-001 is a Leader with colors Red and Green.
-    - `load_deck("decks/luffy_rg.txt").cards.total() == 50`.
+    - `load_deck("decks/rocks.txt").cards.total() == 50`.
   - `test_reveals.py`: one test per rule above, using synthetic lines like `RZ1|10|2|OP16-056|2|0|1|3|1|1|0|0|0`, plus `test_real_log_snippet_has_no_negative_counts`.
   - `test_infofilter.py`, over all recorded fixture decisions, for both seats:
     - `test_no_unknown_opp_hand_ids`: for every opp hand card not in `known_in_hand`, its uid is absent from `uid_index`.
@@ -483,9 +484,9 @@ Each Card is:
   - `NetAgent(net, device, max_batch=64, max_wait_ms=2)` with `async choose(enc) -> (action, logp, value)`. It batches across concurrent requests and samples in train mode, or takes the argmax when `greedy=True`.
   - `TrainConfig`, a dataclass, with CLI flags of the same names:
     - `run`
-    - `players: dict[str,str]`, default `{"luffy_rg": "decks/luffy_rg.txt", "buggy_user": "decks/buggy_user.txt"}`
-    - `meta`, default `"luffy_rg"`
-    - `expected_meta_winrate`, default 0.608
+    - `players: dict[str,str]`, default `{"rocks": "decks/rocks.txt", "buggy_user": "decks/buggy_user.txt"}`
+    - `meta`, default `"rocks"`
+    - `expected_meta_winrate`, default 0.453
     - `workers=4`, `games_per_update=64`, `ppo: PPOConfig`, `league_prob=0.2`
     - `checkpoint_every=5`, `eval_every=10`, `eval_games=40`, `plateau_lookback=50`, `plateau_threshold=0.55`, `band=0.05`
     - `device="cpu"`, `seed=0`, `stop_when_done=False`, `max_hours=None`
@@ -526,7 +527,7 @@ Each Card is:
     - The eval schedule covers all four pairings.
     - The policy records steps only for current-net seats.
     - `abort_game` discards the game's steps.
-    - The done check is true on two consecutive evals at 0.52/0.53 with self-play at 0.60, and false when self-play is 0.70.
+    - With expected 0.453, the done check is true on two consecutive evals at 0.52/0.53 with self-play at 0.46, and false when self-play is 0.60.
   - `tests/sim/test_train_smoke.py`:
     - Run `train.main` with `workers=2`, `games_per_update=4`, `eval_every=1`, `eval_games=2`, `checkpoint_every=1` for 2 updates. Partway through, kill one sim process.
     - Assert that checkpoints for both players exist, that `metrics.csv` has rows for updates 1 and 2, that `disconnects >= 1`, and that the run finished.
@@ -534,18 +535,18 @@ Each Card is:
 - [ ] **Step 2:** Run `uv run pytest tests/test_selfplay.py -v && uv run pytest -m sim tests/sim/test_train_smoke.py -v`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run the same commands. Expected: all pass.
-- [ ] **Step 5:** Write the `README.md` sections: setup (`scripts/make_sim_copy.sh`, `uv sync`), train (`scripts/train.sh --run luffy_v1`), monitor (`uv run tensorboard --logdir runs`), and stop/resume.
+- [ ] **Step 5:** Write the `README.md` sections: setup (`scripts/make_sim_copy.sh`, `uv sync`), train (`scripts/train.sh --run rocks_v1`), monitor (`uv run tensorboard --logdir runs`), and stop/resume.
 - [ ] **Step 6:** Commit: `feat: self-play training loop with league, eval, checkpoints and done check`
 
-### Task 9: Start the Luffy vs Buggy run
+### Task 9: Start the Rocks vs Buggy run
 
-**Files:** none new. `runs/luffy_v1/` is produced.
+**Files:** none new. `runs/rocks_v1/` is produced.
 
 - [ ] **Step 1:** Run the full suite: `cd python && uv run pytest && uv run pytest -m sim`. Expected: all pass.
 - [ ] **Step 2:** Throughput check. Run `scripts/train.sh --run throughput_probe --max-hours 0.1` and read `games_per_hour` from `metrics.csv`. If it's under 1,000 with 4 workers, try 3 and 5 workers and keep the best.
-- [ ] **Step 3:** Start the real run in the background: `scripts/train.sh --run luffy_v1`.
+- [ ] **Step 3:** Start the real run in the background: `scripts/train.sh --run rocks_v1`.
 - [ ] **Step 4:** After 30 minutes, read `metrics.csv` and check that:
   - games are flowing;
   - noops and stalls are under 1% of games;
   - eval win rate against `random` is rising for both players.
-- [ ] **Step 5:** Commit any config tuning: `chore: tune worker count and start luffy_v1`
+- [ ] **Step 5:** Commit any config tuning: `chore: tune worker count and start rocks_v1`

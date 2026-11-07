@@ -1,4 +1,4 @@
-# Self-play AI for OPTCGSim: milestone 1, Red/Green Luffy vs Buggy
+# Self-play AI for OPTCGSim: milestone 1, Rocks vs Buggy
 
 Design agreed with Zach on 2026-11-06. Background research lives in `~/Work/optcg-recon/RECON.md` (with `notes/*.md`) and `~/Work/optcg-spike/SPIKE.md`.
 
@@ -18,7 +18,7 @@ The project trains one meta deck at a time against his Buggy list, on his Mac, a
    - the new log lines.
 
    It then executes the chosen action.
-2. **A Python self-play trainer with one AI player (its own policy/value network) per deck.** The Luffy player (Red/Green Luffy OP13-001, `decks/luffy_rg.txt`) and the Buggy player (Zach's Buggy OP09-042, `decks/buggy_user.txt`) train against each other. The network architecture is deck-agnostic, so a later deck's player can start as a copy of an existing player.
+2. **A Python self-play trainer with one AI player (its own policy/value network) per deck.** The Rocks player (Rocks D. Xebec OP17-039, `decks/rocks.txt`) and the Buggy player (Zach's Buggy OP09-042, `decks/buggy_user.txt`) train against each other. The network architecture is deck-agnostic, so a later deck's player can start as a copy of an existing player.
 3. **Information rules enforced in Python before anything reaches the network.**
 
    The acting side sees:
@@ -33,20 +33,20 @@ The project trains one meta deck at a time against his Buggy list, on his Mac, a
    - face-down life.
 4. **Progress tracking that says when the deck is done.** Done means:
    - each player's win rate, playing the other player's current version, against its own checkpoint from earlier (the plateau look-back) is at most 55% on two consecutive evaluations, and
-   - the meta deck's win rate in self-play settles within ±5 points of its human matchup win rate against Buggy (Luffy: 60.8%).
+   - the meta deck's win rate in self-play settles within ±5 points of its human matchup win rate against Buggy (Rocks: 45.3%, so Buggy is favored about 55/45).
 
-   The human rates come from TCG Match Making's EB05 ranked data (5 Nov 2026), which Zach supplied; see "Deck order". Zach expected about 60/40 for Luffy, which matches. The trainer reports when both conditions hold; Zach decides when to stop.
+   The human rates come from TCG Match Making's EB05 ranked data (5 Nov 2026), which Zach supplied; see "Deck order". The trainer reports when both conditions hold; Zach decides when to stop.
 5. **Timing.** Track wall-clock hours, games played, and games per hour.
 
 ## Deck order
 
-Zach picked three decks that are all favored against his Buggy and that he struggles with, in this order:
+Zach picked three decks he struggles with, in this order:
 
-1. Red/Green Luffy (OP13-001) — this milestone.
-2. Rocks (OP17-039), Blue.
+1. Rocks (OP17-039), Blue — this milestone. Zach moved it first on 2026-11-06. Buggy is favored here, so it's a matchup he should be winning.
+2. Red/Green Luffy (OP13-001).
 3. Green/Yellow Nico Robin (EB05-010).
 
-Each deck's player starts as a copy of the Luffy player. The Buggy player keeps training against earlier opponents. Lists are in `~/Work/optcg-recon/decks/eb05-meta/` (files 01, 02 and 11).
+Each later deck's player starts as a copy of the Rocks player. The Buggy player keeps training against earlier opponents. Lists are in `~/Work/optcg-recon/decks/eb05-meta/` (files 01, 02 and 11).
 
 Expected self-play win rate for each matchup comes from TCG Match Making's EB05 ranked matchup chart (5 Nov 2026, supplied by Zach), as the meta deck's win rate against OP09 Buggy:
 
@@ -58,7 +58,7 @@ Expected self-play win rate for each matchup comes from TCG Match Making's EB05 
 
 Notes on these numbers:
 
-- Zach thought all three were favored against Buggy. The chart agrees for Luffy and Robin, but shows Rocks slightly Buggy-favored. Rocks stays in the order because Zach struggles with it in practice.
+- Luffy and Robin are favored against Buggy. Rocks is slightly Buggy-favored, and Zach agrees he should win it but personally struggles in it.
 - They come from human games with mixed pilot skill. They're a sanity band (±5 points), not a target to force.
 
 The trainer takes the deck pair and the expected rate as configuration, so moving to the next deck is a config change plus a warm start, not new code.
@@ -89,7 +89,7 @@ The trainer takes the deck pair and the expected rate as configuration, so movin
 
 ## Decisions made
 
-- One meta deck at a time, starting with Red/Green Luffy vs Buggy, both sides learned by self-play.
+- One meta deck at a time, starting with Rocks vs Buggy, both sides learned by self-play.
 - One player (network) per deck, not one shared network. Zach chose this to avoid diluting what each player learns. Two refinements were agreed:
   - A new deck's player starts as a copy of an existing player.
   - The Buggy player keeps playing decks it has already faced while it learns new matchups, so it doesn't forget them.
