@@ -24,6 +24,25 @@ def launch(app: Path, port: int, worker: int, log_dir: Path, extra_args: list[st
     return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+class RestartBudget:
+    """Trips when workers keep being relaunched with no game finishing in between: a persistent failure
+    (broken sim, crashing bridge) rather than a one-off crash."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.since_progress = 0
+
+    def restarted(self, n: int) -> None:
+        self.since_progress += n
+
+    def game_finished(self) -> None:
+        self.since_progress = 0
+
+    @property
+    def tripped(self) -> bool:
+        return self.since_progress > self.limit
+
+
 class WorkerPool:
     """A fixed set of sim workers that can be restarted if one dies."""
 

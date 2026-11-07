@@ -24,17 +24,20 @@ from torch.utils.tensorboard import SummaryWriter
 from optcg_ai.agents import NetAgent
 from optcg_ai.cards import CardDB, load_deck
 from optcg_ai.model import PolicyValueNet
-from optcg_ai.ppo import PPOConfig, ppo_update
-from optcg_ai.selfplay import AgentRegistry, LeagueMatchmaker, SelfPlayPolicy, improvement, is_done, meta_won
+from optcg_ai.ppo import PPOConfig, all_finite, ppo_update
+from optcg_ai.selfplay import (
+    NOT_PLATEAUED, AgentRegistry, LeagueMatchmaker, SelfPlayPolicy, is_done, meta_won, plateau_entry,
+)
 from optcg_ai.server import BridgeServer
-from optcg_ai.workers import SIM_DATA_DIR, WorkerPool, install_decks
+from optcg_ai.workers import SIM_DATA_DIR, RestartBudget, WorkerPool, install_decks
 
 REPO = Path(__file__).resolve().parents[2]
 log = logging.getLogger("optcg.train")
 
 METRIC_FIELDS = ["update", "games", "hours", "games_per_hour", "selfplay_meta_winrate",
                  "eval_meta_vs_random", "eval_buggy_vs_random", "eval_old_meta_vs_buggy", "eval_meta_vs_old_buggy",
-                 "improve_meta", "improve_buggy", "done", "decisions", "noops", "stalls", "aborts", "disconnects"]
+                 "improve_meta", "improve_buggy", "done", "decisions", "noops", "stalls", "aborts", "disconnects",
+                 "errors", "timeouts", "probe_fails"]
 
 
 @dataclass
@@ -58,6 +61,7 @@ class TrainConfig:
     stop_when_done: bool = False
     max_hours: float | None = None
     max_updates: int | None = None
+    worker_timeout: float = 600.0  # seconds a worker may stay silent mid-game before it is killed
     warm_start: dict[str, str] = field(default_factory=dict)
     runs_dir: str = str(REPO / "runs")
     d_model: int = 128
@@ -81,7 +85,7 @@ def parse_args(argv: list[str]) -> TrainConfig:
     defaults = TrainConfig(run="")
     for name in ("meta", "expected_meta_winrate", "workers", "games_per_update", "league_prob", "checkpoint_every",
                  "eval_every", "eval_games", "plateau_lookback", "plateau_threshold", "band", "device", "seed",
-                 "max_hours", "max_updates", "runs_dir", "d_model", "layers"):
+                 "max_hours", "max_updates", "runs_dir", "d_model", "layers", "worker_timeout"):
         value = getattr(defaults, name)
         kind = type(value) if value is not None else (float if name == "max_hours" else int)
         p.add_argument("--" + name.replace("_", "-"), type=kind, default=value)
@@ -129,15 +133,20 @@ class Trainer:
             self._load()
         else:
             self._checkpoint()  # update 0: the untrained (or warm-started) players, the first look-back targets
-        # Inference copies on CPU (separate from the training nets when training on another device).
+        # Inference copies on CPU, always separate from the training nets: PPO updates run in a background
+        # thread while the sims keep playing with these, and the trained weights are copied over after.
         self.infer = {p: self._cpu_copy(self.nets[p]) for p in cfg.players}
+        self.exit_code = 0
+        self.broken = False  # a diverged update: never checkpoint those weights
+        self._last_checkpoint = self.update
 
     def _cpu_copy(self, net: PolicyValueNet) -> PolicyValueNet:
-        if self.cfg.device == "cpu":
-            return net
         copy = PolicyValueNet(**net.config)
-        copy.load_state_dict({k: v.cpu() for k, v in net.state_dict().items()})
+        copy.load_state_dict({k: v.detach().cpu().clone() for k, v in net.state_dict().items()})
         return copy.eval()
+
+    def _sync_inference(self, player: str) -> None:
+        self.infer[player].load_state_dict({k: v.detach().cpu() for k, v in self.nets[player].state_dict().items()})
 
     def _ckpt_path(self, player: str, update: int) -> Path:
         return self.dir / "checkpoints" / f"{player}@{update}.pt"
@@ -148,6 +157,7 @@ class Trainer:
                           "update": self.update}, self._ckpt_path(p, self.update))
             if self.update not in self.league[p]:
                 self.league[p].append(self.update)
+        self._last_checkpoint = self.update
         _atomic_json({"update": self.update, "games": self.games, "hours": self.hours, "league": self.league,
                       "selfplay": list(self.selfplay), "improvements": self.improvements,
                       "config": {k: v for k, v in asdict(self.cfg).items() if k != "ppo"}}, self.dir / "state.json")
@@ -184,10 +194,13 @@ class Trainer:
         mm = LeagueMatchmaker((cfg.meta, cfg.buggy), cfg.league_prob, random.Random(cfg.seed + self.update),
                               start_game=self.games * 10)
         mm.league = self.league
-        server = BridgeServer(policy, mm)
+        server = BridgeServer(policy, mm, idle_timeout=cfg.worker_timeout)
         port = await server.start()
         pool = WorkerPool(REPO / "sim" / "OPTCGSim.app", port, self.dir / "sim_logs", cfg.workers)
         pool.start()
+        self._server, self._pool, self._policy = server, pool, policy
+        self._budget = RestartBudget(limit=2 * cfg.workers)
+        self._results_checked = 0
         tb = SummaryWriter(str(self.dir / "tb"))
         metrics_path = self.dir / "metrics.csv"
         new_file = not metrics_path.exists()
@@ -201,24 +214,32 @@ class Trainer:
         log.info("training %s: %s vs %s on %d workers (port %d)", cfg.run, cfg.meta, cfg.buggy, cfg.workers, port)
         try:
             while True:
-                while policy.pending_train_games < cfg.games_per_update:
+                while policy.pending_train_games < cfg.games_per_update and not self._unhealthy():
                     await asyncio.sleep(0.2)
-                    for w in pool.restart_dead():
-                        log.warning("restarted sim worker %d", w)
+                if self.exit_code:
+                    break
                 results_seen = self._count_results(policy, results_seen)
                 trajectories = policy.take_trajectories()
                 stats = {}
                 for p in cfg.players:
                     mine = [t for t in trajectories if t.player == p]
-                    stats[p] = ppo_update(self.nets[p], self.opts[p], mine, cfg.ppo, cfg.device)
-                    if self.infer[p] is not self.nets[p]:
-                        self.infer[p].load_state_dict({k: v.cpu() for k, v in self.nets[p].state_dict().items()})
+                    # In a thread, so the sims keep playing (with the inference copies) during the update.
+                    stats[p] = await asyncio.to_thread(ppo_update, self.nets[p], self.opts[p], mine, cfg.ppo, cfg.device)
+                    if not all_finite(stats[p]):
+                        log.error("PPO update for %s diverged %s; stopping without saving these weights", p, stats[p])
+                        self.broken, self.exit_code = True, 4
+                        break
+                    self._sync_inference(p)
+                if self.exit_code:
+                    break
                 self.update += 1
                 self.hours = hours_at_start + (time.time() - start) / 3600
                 row = {k: "" for k in METRIC_FIELDS}
 
                 if self.update % cfg.eval_every == 0:
                     results_seen = await self._evaluate(policy, mm, pool, row, results_seen)
+                    if self.exit_code:
+                        break
 
                 if self.update % cfg.checkpoint_every == 0:
                     self._checkpoint()
@@ -238,13 +259,30 @@ class Trainer:
                 if cfg.max_hours is not None and self.hours >= cfg.max_hours:
                     break
         finally:
-            if self.update % cfg.checkpoint_every != 0:
+            if not self.broken and self.update != self._last_checkpoint:
                 self._checkpoint()
             metrics_file.close()
             tb.close()
             pool.stop()
             await server.stop()
-        return 0
+        return self.exit_code
+
+    def _unhealthy(self) -> bool:
+        """Relaunch dead workers; stop the run (exit_code) on a changed sim or a relaunch loop."""
+        restarted = self._pool.restart_dead()
+        for w in restarted:
+            log.warning("restarted sim worker %d", w)
+        self._budget.restarted(len(restarted))
+        if len(self._policy.results) > self._results_checked:
+            self._results_checked = len(self._policy.results)
+            self._budget.game_finished()
+        if self._server.fatal:
+            log.error("the sim no longer matches the bridge; rebuild with scripts/make_sim_copy.sh: %s", self._server.fatal)
+            self.exit_code = 3
+        elif self._budget.tripped:
+            log.error("sim workers keep dying with no game finishing; stopping (see %s)", self.dir / "sim_logs")
+            self.exit_code = 2
+        return bool(self.exit_code)
 
     def _count_results(self, policy: SelfPlayPolicy, seen: int) -> int:
         """Fold newly finished training games into the counters; return how many results are consumed."""
@@ -264,10 +302,9 @@ class Trainer:
         while time.time() < deadline:
             seen = self._count_results(policy, seen)
             finished = {m.game for m, _ in policy.results if m.game in ids} | (policy.aborted & ids)
-            if len(finished) >= len(ids):
+            if len(finished) >= len(ids) or self._unhealthy():
                 break
             await asyncio.sleep(0.5)
-            pool.restart_dead()
         evals = [(m, w) for m, w in policy.results if m.game in ids]
 
         def rate(meta_agent_pred, buggy_agent_pred) -> float | None:
@@ -288,11 +325,12 @@ class Trainer:
         row["eval_buggy_vs_random"] = None if random_vs_buggy is None else 1 - random_vs_buggy
         row["eval_old_meta_vs_buggy"] = old_meta
         row["eval_meta_vs_old_buggy"] = vs_old_buggy
-        if old_meta is not None and vs_old_buggy is not None:
-            imp_meta = improvement(current, old_meta)                  # meta's win rate now vs then, same Buggy
-            imp_buggy = improvement(1 - current, 1 - vs_old_buggy)     # Buggy's win rate now vs then, same meta
-            self.improvements.append((imp_meta, imp_buggy))
-            row["improve_meta"], row["improve_buggy"] = imp_meta, imp_buggy
+        # One entry per eval; NOT_PLATEAUED until the look-back is a full plateau_lookback old or if a pairing
+        # produced nothing, so "two consecutive evals" in is_done means exactly that.
+        entry = plateau_entry(self.update, lookback, cfg.plateau_lookback, current, old_meta, vs_old_buggy)
+        self.improvements.append(entry)
+        if entry != NOT_PLATEAUED:
+            row["improve_meta"], row["improve_buggy"] = entry
         row["done"] = "1" if is_done(self.improvements, current, cfg.expected_meta_winrate, cfg.band,
                                      cfg.plateau_threshold) else "0"
         log.info("eval @%d: meta vs random %s, buggy vs random %s, improvements %s, self-play %.3f",
@@ -304,7 +342,8 @@ class Trainer:
         row.update(update=self.update, games=self.games, hours=round(self.hours, 4),
                    games_per_hour=round(self.games / self.hours, 1) if self.hours > 0 else "",
                    selfplay_meta_winrate=current, decisions=sstats["decisions"], noops=sstats["noops"],
-                   stalls=sstats["stalls"], aborts=sstats["aborts"], disconnects=sstats["disconnects"])
+                   stalls=sstats["stalls"], aborts=sstats["aborts"], disconnects=sstats["disconnects"],
+                   errors=sstats["errors"], timeouts=sstats["timeouts"], probe_fails=sstats["probe_fails"])
         for key, value in row.items():
             if key != "update" and isinstance(value, (int, float)) and value is not None:
                 tb.add_scalar(key, value, self.update)

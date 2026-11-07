@@ -156,6 +156,19 @@ def meta_won(m: Matchup, winner_seat: int, meta: str) -> bool:
     return (m.deck_a if winner_seat == 0 else m.deck_b) == meta
 
 
+NOT_PLATEAUED = (float("inf"), float("inf"))  # an eval that cannot count toward a plateau
+
+
+def plateau_entry(update: int, lookback: dict[str, int], plateau_lookback: int, current: float,
+                  old_meta: float | None, vs_old_buggy: float | None) -> tuple[float, float]:
+    """One eval's (improve_meta, improve_buggy). NOT_PLATEAUED until both look-back checkpoints are a full
+    plateau_lookback updates old, or when an eval pairing produced no results, so is_done's "two
+    consecutive evals" really are two consecutive, valid evals."""
+    if any(update - u < plateau_lookback for u in lookback.values()) or old_meta is None or vs_old_buggy is None:
+        return NOT_PLATEAUED
+    return improvement(current, old_meta), improvement(1 - current, 1 - vs_old_buggy)
+
+
 def improvement(current: float, old: float) -> float:
     """Head-to-head-style score from win rates against a common opponent: 0.5 = no change."""
     return 0.5 + (current - old) / 2

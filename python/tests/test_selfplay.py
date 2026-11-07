@@ -9,7 +9,9 @@ from optcg_ai.agents import NetAgent
 from optcg_ai.cards import load_deck
 from optcg_ai.model import PolicyValueNet
 from optcg_ai.protocol import Decision, GameEnd
-from optcg_ai.selfplay import AgentRegistry, LeagueMatchmaker, SelfPlayPolicy, improvement, is_done
+from optcg_ai.selfplay import (
+    NOT_PLATEAUED, AgentRegistry, LeagueMatchmaker, SelfPlayPolicy, improvement, is_done, plateau_entry,
+)
 from optcg_ai.server import Matchup
 from tests.conftest import REPO
 from tests.test_encode import DB, FIXTURES
@@ -122,6 +124,22 @@ def test_abort_discards_the_game():
 def test_improvement_score():
     assert improvement(current=0.60, old=0.40) == pytest.approx(0.60)
     assert improvement(current=0.45, old=0.45) == pytest.approx(0.50)
+
+
+def test_plateau_entry_waits_for_a_full_lookback():
+    early = plateau_entry(update=20, lookback={"m": 0, "b": 0}, plateau_lookback=50,
+                          current=0.45, old_meta=0.45, vs_old_buggy=0.45)
+    assert early == NOT_PLATEAUED
+    real = plateau_entry(update=60, lookback={"m": 10, "b": 10}, plateau_lookback=50,
+                         current=0.50, old_meta=0.40, vs_old_buggy=0.50)
+    assert real == pytest.approx((0.55, 0.50))
+
+
+def test_plateau_entry_for_incomplete_eval_breaks_the_streak():
+    assert plateau_entry(update=60, lookback={"m": 10, "b": 10}, plateau_lookback=50,
+                         current=0.45, old_meta=None, vs_old_buggy=0.45) == NOT_PLATEAUED
+    assert not is_done([(0.52, 0.53), NOT_PLATEAUED], selfplay_meta_winrate=0.46, expected=0.453, band=0.05,
+                       threshold=0.55)
 
 
 def test_done_check():

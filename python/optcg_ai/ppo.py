@@ -37,6 +37,11 @@ class PPOConfig:
     lam: float = 0.95
 
 
+def all_finite(stats: dict[str, float]) -> bool:
+    """False if any PPO statistic is NaN or infinite (the update diverged)."""
+    return all(np.isfinite(v) for v in stats.values())
+
+
 def gae(values: np.ndarray, reward: float, gamma: float, lam: float) -> tuple[np.ndarray, np.ndarray]:
     """Advantages and returns for one trajectory whose only reward arrives after its last step."""
     n = len(values)
