@@ -98,6 +98,10 @@ namespace OptcgBridge
             // Cancel: a selected card, or a stale lone Cancel button, hides EndTurn.
             if (Engine.Object(Engine.PendingChoice, gls) != null || !ActiveButtons(gls).Any(b => b.myType == ButtonChoiceType.EndTurn))
                 ActiveButtons(gls).FirstOrDefault(b => b.myType == ButtonChoiceType.Cancel)?.ImClicked();
+            // The main phase is open for input only once queued effects have started and EndTurn shows;
+            // in the transition frame after a play, macros and EndTurn would be refused.
+            if ((gls.acaPending?.Count ?? 0) > 0 || !ActiveButtons(gls).Any(b => b.myType == ButtonChoiceType.EndTurn))
+                return new List<GameAction>();
             var actions = new List<GameAction>();
             var baseline = Progress.Signature(gls);
             foreach (var card in Live(me.Lgo_MyHand).Concat(Live(me.Lgo_MyLeader)).Concat(Live(me.Lgo_MyDeploy)).Concat(Live(me.Lgo_MyStage)))
