@@ -6,11 +6,23 @@ owner 2 = seat 1. Zones: 0 deck, 1 hand, 2 characters, 3 life, 6 trash, 7 stage,
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import Counter, deque
+from dataclasses import dataclass
 
 HAND, DECK, LIFE = 1, 0, 3
 PUBLIC_ZONES = {2, 6, 7, 8}
+# A reveal's text and the matching draw are logged within this many moves of each other, in either order:
+# "revealed: X" (Rocks D. Xebec) comes right before the draw, "Reveal and Draw X" (Cross Guild) right after.
+REVEAL_WINDOW = 3
 _LINK = re.compile(r'link="([^"]+)"')
+_REVEAL = re.compile(r"reveal", re.IGNORECASE)
+
+
+@dataclass
+class _HandEntry:
+    seat: int
+    card: str
+    known: bool
 
 
 class RevealTracker:
@@ -27,7 +39,8 @@ class RevealTracker:
 
     def reset(self) -> None:
         self._known = [Counter(), Counter()]
-        self._pending: Counter = Counter()
+        self._pending: list[list] = []  # [card_id, moves_left]: revealed, not yet seen entering a hand
+        self._recent: deque[_HandEntry | None] = deque(maxlen=REVEAL_WINDOW)  # last moves; hand entries kept
 
     def known_in_hand(self, seat: int) -> Counter:
         return +self._known[seat]
@@ -36,9 +49,20 @@ class RevealTracker:
         for line in lines:
             if line.startswith("RZ1|"):
                 self._move(line)
-            elif "Reveal" in line:
-                # Cards named after the word "Reveal" are the revealed ones (earlier links name the source card).
-                self._pending.update(_LINK.findall(line[line.index("Reveal"):]))
+            else:
+                m = _REVEAL.search(line)
+                if m:
+                    # Cards named after the word "reveal" are the revealed ones (earlier links name the source).
+                    for card in _LINK.findall(line[m.start():]):
+                        self._reveal(card)
+
+    def _reveal(self, card: str) -> None:
+        for entry in reversed(self._recent):  # the draw may already have been logged
+            if entry is not None and entry.card == card and not entry.known:
+                entry.known = True
+                self._known[entry.seat][card] += 1
+                return
+        self._pending.append([card, REVEAL_WINDOW])
 
     def _move(self, line: str) -> None:
         f = line.split("|")
@@ -49,12 +73,22 @@ class RevealTracker:
         seat = owner - 1
         if seat not in (0, 1):
             return
+        entry = None
         if dz == HAND and oz != HAND:
             other_sees = vp if seat == 1 else ve
-            if self._pending[card] > 0:
-                self._pending[card] -= 1
+            known = oz in PUBLIC_ZONES or (self.trust_visibility_flags and oz in (DECK, LIFE) and other_sees)
+            if not known:
+                for p in self._pending:
+                    if p[0] == card:
+                        self._pending.remove(p)
+                        known = True
+                        break
+            if known:
                 self._known[seat][card] += 1
-            elif oz in PUBLIC_ZONES or (self.trust_visibility_flags and oz in (DECK, LIFE) and other_sees):
-                self._known[seat][card] += 1
+            entry = _HandEntry(seat, card, known)
         elif oz == HAND and dz != HAND and self._known[seat][card] > 0:
             self._known[seat][card] -= 1
+        self._recent.append(entry)
+        for p in self._pending:
+            p[1] -= 1
+        self._pending = [p for p in self._pending if p[1] > 0]

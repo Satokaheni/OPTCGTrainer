@@ -58,6 +58,42 @@ def test_reveal_text_uses_the_revealed_card_not_the_source():
     assert t.known_in_hand(0) == Counter()
 
 
+ROCKS_REVEAL = ('[You] Rocks D. Xebec [<mark><link="OP17-039">OP17-039</link></mark>] revealed: Kyo '
+                '[<mark><link="OP17-045">OP17-045</link></mark>]')
+BUGGY_REVEAL = ('[Opponent] Cross Guild [<mark><link="OP09-057">OP09-057</link></mark>]: <b>Reveal and Draw Mr. 3 '
+                '(Galdino) [<mark><link="OP09-056">OP09-056</link></mark>]</b>')
+
+
+def test_lowercase_revealed_line_marks_next_draw_known():
+    # Rocks D. Xebec's leader logs "revealed: X", then draws X.
+    t = RevealTracker()
+    t.feed([ROCKS_REVEAL, move(1, "OP17-045", oz=0, dz=1)])
+    assert t.known_in_hand(0) == Counter({"OP17-045": 1})
+
+
+def test_reveal_text_after_the_draw_marks_it_known():
+    # Cross Guild's search logs the draw first, then "Reveal and Draw X".
+    t = RevealTracker()
+    t.feed([move(2, "OP09-056", oz=0, dz=1, seq=446), BUGGY_REVEAL])
+    assert t.known_in_hand(1) == Counter({"OP09-056": 1})
+
+
+def test_reveal_does_not_attach_to_a_later_unrelated_draw():
+    t = RevealTracker()
+    t.feed([ROCKS_REVEAL])
+    t.feed([move(1, "OP17-049", oz=0, dz=1, seq=s) for s in range(2, 6)])  # the revealed card never comes
+    t.feed([move(1, "OP17-045", oz=0, dz=1, seq=9)])  # a later secret draw of the same card
+    assert t.known_in_hand(0) == Counter()
+
+
+def test_reveal_after_draw_ignores_older_draws():
+    t = RevealTracker()
+    t.feed([move(2, "OP09-056", oz=0, dz=1, seq=1)])
+    t.feed([move(2, "OP09-048", oz=0, dz=1, seq=s) for s in range(2, 6)])
+    t.feed([BUGGY_REVEAL])
+    assert t.known_in_hand(1) == Counter(), "an old secret draw is not the revealed card"
+
+
 def test_leaving_hand_forgets_one_copy_with_floor_zero():
     t = RevealTracker()
     t.feed([move(2, "OP16-056", oz=2, dz=1), move(2, "OP16-056", oz=1, dz=6), move(2, "OP16-056", oz=1, dz=6)])
