@@ -1,0 +1,17 @@
+[package]
+name = "optcg_core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+optcg_cards.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[features]
+# Test-only builders: `testing::Scenario` and `setup::new_game_unchecked` skip the deck check.
+testing = ["optcg_cards/testing"]
+
+[dev-dependencies]
+optcg_cards = { workspace = true, features = ["testing"] }
+optcg_core = { workspace = true, features = ["testing"] }

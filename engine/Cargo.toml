@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/cards",
+    "crates/core",
+    "crates/simfmt",
+    "crates/conform",
+    "crates/cli",
+    "crates/play",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = "1"
+clap = { version = "4", features = ["derive"] }
+
+optcg_cards = { path = "crates/cards" }
+optcg_core = { path = "crates/core" }
+optcg_simfmt = { path = "crates/simfmt" }
+optcg_play = { path = "crates/play" }
+
+[profile.dev]
+debug = "line-tables-only"

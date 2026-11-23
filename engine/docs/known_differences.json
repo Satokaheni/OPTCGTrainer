@@ -1,0 +1,244 @@
+[
+  {
+    "id": "D001",
+    "kind": "offered_not_allowed",
+    "title": "Buggy's leader ability offered without 5 DON!! to pay for it",
+    "cards": [
+      "OP09-042"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3, 8-3-1-4, 8-3-1-5 and 8-4-1-3; rules Q&A data/rules/qa/rules.txt:347-353; sim behaviour from bridge/ActionEnumerator.cs (FirstStepRuns)",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D002",
+    "kind": "offered_not_allowed",
+    "title": "Attack offered when the attacker has no target it can reach",
+    "cards": [
+      "OP17-048"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1, 7-1-1-2, 3-7-4 and 10-1-6-1; sim behaviour from bridge/ActionEnumerator.cs (Attack button comment)",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D003",
+    "kind": "bridge_doesnt_list",
+    "title": "Ordering looked-at cards put back on the deck",
+    "cards": [
+      "OP09-056",
+      "OP09-057",
+      "OP17-050"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-1-7, 3-2-3 and 11-3-2; sim prompts decompiled-1.45a/GameplayLogicScript.cs:31871 and 31879; sim behaviour confirmed by Zach",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D004",
+    "kind": "rule_fix",
+    "title": "Life cards placed right after each player's own mulligan instead of after both",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 5-2-1-6 and 5-2-1-7; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:23255-23262 and 23349-23361 (PopulateLifeDeck); seen in saved games 1000000 and 1000010",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D005",
+    "kind": "reading",
+    "title": "A player whose deck reaches 0 loses at the rule check after each move, not halfway through a step",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 1-2-2, 9-1-2 and 9-2-1-2; official Q&A data/rules/qa/P.txt:109-113 and data/rules/qa/OP09.txt:161-217; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:33627 and 31136 (EmptyDeckCheck once per frame)",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D006",
+    "kind": "rule_fix",
+    "title": "Both decks empty at once: the sim makes seat 0 lose, the rules make both players lose",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 9-2-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:31144-31160 (if / else if)",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D007",
+    "kind": "offered_not_allowed",
+    "title": "Cancel offered while choosing an attack target",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-1-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:24563-24566; bridge/ActionEnumerator.cs:66-68",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D008",
+    "kind": "rule_fix",
+    "title": "The hit Life card is already in hand during the [Trigger] question",
+    "cards": [
+      "OP09-057",
+      "OP06-058"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:26014 (DrawLifeForCurrent) and 27540 (BeginTriggerPhase); 10 recorded prompts",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D009",
+    "kind": "reading",
+    "title": "A Character counter always adds to the card being attacked",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-3-1-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:9855-9866 (DiscardCardForCounter); 122 recorded Character counters",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D010",
+    "kind": "rule_fix",
+    "title": "A [Trigger] card is in the trash while its effect runs, instead of in no area",
+    "cards": [
+      "OP09-057",
+      "OP06-058"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-3; 10 recorded [Trigger] uses with 20 effect decisions",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D011",
+    "kind": "offered_not_allowed",
+    "title": "The order question lists effects that can't go first",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-6-1 and 8-6-1-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:21207 (InvalidV3ActionChoice); bridge/ActionEnumerator.cs action choices",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D012",
+    "kind": "rule_fix",
+    "title": "A [When Attacking] effect still resolves after its attacker left the field",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-1-3; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:33236 (ClearInvalidV3 omits OnAttack)",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D013",
+    "kind": "rule_fix",
+    "title": "The owner, not the resolving player, orders the Characters Gravity Blade puts on the deck bottom",
+    "cards": [
+      "OP06-058"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-1-7 and 3-1-8; official Q&A data/rules/qa/OP06.txt (OP06-058); sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:2466-2525",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D014",
+    "kind": "reading",
+    "title": "A can't-attack lock ends at the end of the locked card's owner's turn",
+    "cards": [
+      "OP16-056",
+      "OP17-054"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-6-1-2; official Q&A OP09-093; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:23608",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D015",
+    "kind": "rule_fix",
+    "title": "The sim keeps the sick mark on cards that left the field",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-1-6; 1,599 deck and 2,068 trash card states marked sick in the 24 saved games",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D016",
+    "kind": "offered_not_allowed",
+    "title": "A replacement offered that can't be carried out (Kyo with fewer than 2 cards in hand)",
+    "cards": [
+      "OP17-045"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-5; official Q&A data/rules/qa/OP17.txt:112-115; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:17672-17900 and 2633-2860",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D017",
+    "kind": "reading",
+    "title": "The remover is the controller of the removing effect, including a step handed to the opponent",
+    "cards": [
+      "OP17-045",
+      "ST25-003"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:2250, 2481, 2490",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D018",
+    "kind": "offered_not_allowed",
+    "title": "A second replacement asked for a removal already replaced",
+    "cards": [
+      "OP17-045",
+      "ST25-003"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-3; sim behaviour by code reading, decompiled-1.45a/GameplayLogicScript.cs:18176-18191 and 33244",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D019",
+    "kind": "rule_fix",
+    "title": "A battle's power boosts end before the [Trigger] question instead of at the end of the battle",
+    "cards": [
+      "OP17-040"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-4-1-1-2, 7-1-5-3 and 7-1-5-4; sim ResetCombatPower (decompiled-1.45a/GameplayLogicScript.cs:27197) called at :27726 before BeginTriggerPhase; game 1000002 move 43",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D020",
+    "kind": "left_rules",
+    "title": "A second replacement carried out for a removal already replaced",
+    "cards": [
+      "OP17-045",
+      "ST25-003"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-3; sim behaviour from recordings engine/recordings/22.json.gz moves 152-155 and 43.json.gz moves 205-212 (26 games in all); decompiled-1.45a/GameplayLogicScript.cs:18176-18191",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D021",
+    "kind": "picked_no_effect",
+    "title": "A decision recorded after a player's deck has run out",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 1-2-2, 9-1-2 and 9-2-1-2; sim EmptyDeckCheck (decompiled-1.45a/GameplayLogicScript.cs:31136) runs once per frame, before input (:33627); recordings engine/recordings/0, 59, 111, 164 and 498 (.json.gz), each one last decision",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D022",
+    "kind": "rule_fix",
+    "title": "The battle ends while a replacement for a [Trigger]'s removal still waits",
+    "cards": [
+      "OP06-058",
+      "OP17-045"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-4-1-1-2, 7-1-5, 8-1-3-4-4 and 10-1-5-3; sim behaviour from recordings engine/recordings/122.json.gz moves 158-162, 517.json.gz moves 83-88 and 543.json.gz moves 125-130",
+    "date": "2026-11-14",
+    "status": "provisional"
+  },
+  {
+    "id": "D023",
+    "kind": "reading",
+    "title": "A just-played Character stays marked sick until its owner's next turn starts, as in the sim",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-7-4; sim behaviour seen in all 24 saved games; engine core/src/rules/turn.rs",
+    "date": "2026-11-14",
+    "status": "provisional"
+  }
+]

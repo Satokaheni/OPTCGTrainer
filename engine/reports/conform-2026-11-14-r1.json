@@ -1,0 +1,792 @@
+{
+  "causes": [
+    {
+      "cause": "reveals: the cards known in seat 1's hand differ",
+      "count": 23,
+      "games": [
+        1000000,
+        1000001,
+        1000002,
+        1000003,
+        1000004,
+        1000005,
+        1000006,
+        1000007,
+        1000008,
+        1000009,
+        1000010,
+        1000011,
+        1000013,
+        1000014,
+        1000015,
+        1000016,
+        1000017,
+        1000018,
+        1000019,
+        1000020,
+        1000021,
+        1000022,
+        1000023
+      ],
+      "what": "Reveals"
+    },
+    {
+      "cause": "table: players.deck.cost (ST25-003) [PlayerTurn_Action]",
+      "count": 1,
+      "games": [
+        1000012
+      ],
+      "what": "Table"
+    }
+  ],
+  "games": [
+    {
+      "decisions": 19,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 18,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP08-051": 1
+        },
+        "got": {},
+        "step": 19,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 6,
+        "log": 2,
+        "search": 0
+      },
+      "game": 1000000,
+      "left_rules": null,
+      "matched": 19,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000000.json",
+      "total_decisions": 73,
+      "unsupported": {}
+    },
+    {
+      "decisions": 26,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 25,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-040": 1
+        },
+        "got": {},
+        "step": 25,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 9,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000001,
+      "left_rules": null,
+      "matched": 26,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000001.json",
+      "total_decisions": 85,
+      "unsupported": {}
+    },
+    {
+      "decisions": 21,
+      "excused": {
+        "D003": 5,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 20,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-046": 1
+        },
+        "got": {},
+        "step": 20,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 5,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000002,
+      "left_rules": null,
+      "matched": 21,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000002.json",
+      "total_decisions": 103,
+      "unsupported": {}
+    },
+    {
+      "decisions": 21,
+      "excused": {
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 20,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-052": 1
+        },
+        "got": {},
+        "step": 20,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 11,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000003,
+      "left_rules": null,
+      "matched": 21,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000003.json",
+      "total_decisions": 127,
+      "unsupported": {}
+    },
+    {
+      "decisions": 23,
+      "excused": {
+        "D003": 2,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 22,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-044": 1
+        },
+        "got": {},
+        "step": 23,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 6,
+        "log": 2,
+        "search": 0
+      },
+      "game": 1000004,
+      "left_rules": null,
+      "matched": 23,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000004.json",
+      "total_decisions": 82,
+      "unsupported": {}
+    },
+    {
+      "decisions": 10,
+      "excused": {
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 9,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-049": 1
+        },
+        "got": {},
+        "step": 9,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 7,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000005,
+      "left_rules": null,
+      "matched": 10,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000005.json",
+      "total_decisions": 130,
+      "unsupported": {}
+    },
+    {
+      "decisions": 21,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 20,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-040": 1
+        },
+        "got": {},
+        "step": 21,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 6,
+        "log": 2,
+        "search": 0
+      },
+      "game": 1000006,
+      "left_rules": null,
+      "matched": 21,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000006.json",
+      "total_decisions": 154,
+      "unsupported": {}
+    },
+    {
+      "decisions": 14,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 13,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-044": 1
+        },
+        "got": {},
+        "step": 13,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 3,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000007,
+      "left_rules": null,
+      "matched": 14,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000007.json",
+      "total_decisions": 187,
+      "unsupported": {}
+    },
+    {
+      "decisions": 18,
+      "excused": {
+        "D003": 1,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 17,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-056": 1
+        },
+        "got": {},
+        "step": 18,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 7,
+        "log": 3,
+        "search": 0
+      },
+      "game": 1000008,
+      "left_rules": null,
+      "matched": 18,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000008.json",
+      "total_decisions": 139,
+      "unsupported": {}
+    },
+    {
+      "decisions": 15,
+      "excused": {
+        "D003": 1,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 14,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-045": 1
+        },
+        "got": {},
+        "step": 14,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 6,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000009,
+      "left_rules": null,
+      "matched": 15,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000009.json",
+      "total_decisions": 114,
+      "unsupported": {}
+    },
+    {
+      "decisions": 17,
+      "excused": {
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 16,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-055": 1
+        },
+        "got": {},
+        "step": 17,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 8,
+        "log": 3,
+        "search": 0
+      },
+      "game": 1000010,
+      "left_rules": null,
+      "matched": 17,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000010.json",
+      "total_decisions": 123,
+      "unsupported": {}
+    },
+    {
+      "decisions": 19,
+      "excused": {
+        "D003": 4,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 18,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-048": 1
+        },
+        "got": {},
+        "step": 18,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 8,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000011,
+      "left_rules": null,
+      "matched": 19,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000011.json",
+      "total_decisions": 112,
+      "unsupported": {}
+    },
+    {
+      "decisions": 11,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "table: players.deck.cost (ST25-003) [PlayerTurn_Action]",
+        "decision": 10,
+        "detail": "after filling 2 missed moves: players[0].deck[0].cost differs",
+        "expected": {
+          "cost": 8,
+          "don": 0,
+          "face_up": false,
+          "id": "ST25-003",
+          "power": 7000,
+          "rested": false,
+          "sick": false,
+          "silenced": false,
+          "uid": 350
+        },
+        "got": {
+          "cost": 1,
+          "don": 0,
+          "face_up": false,
+          "id": "OP09-056",
+          "power": 2000,
+          "rested": false,
+          "sick": false,
+          "silenced": false,
+          "uid": 40
+        },
+        "step": 11,
+        "what": "Table"
+      },
+      "filled": {
+        "auto": 0,
+        "log": 2,
+        "search": 0
+      },
+      "game": 1000012,
+      "left_rules": null,
+      "matched": 10,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000012.json",
+      "total_decisions": 119,
+      "unsupported": {}
+    },
+    {
+      "decisions": 15,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 14,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-055": 1
+        },
+        "got": {},
+        "step": 14,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 3,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000013,
+      "left_rules": null,
+      "matched": 15,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000013.json",
+      "total_decisions": 187,
+      "unsupported": {}
+    },
+    {
+      "decisions": 23,
+      "excused": {
+        "D003": 1,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 22,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-052": 1
+        },
+        "got": {},
+        "step": 23,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 5,
+        "log": 3,
+        "search": 0
+      },
+      "game": 1000014,
+      "left_rules": null,
+      "matched": 23,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000014.json",
+      "total_decisions": 192,
+      "unsupported": {}
+    },
+    {
+      "decisions": 10,
+      "excused": {
+        "D003": 1,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 9,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-049": 1
+        },
+        "got": {},
+        "step": 9,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 3,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000015,
+      "left_rules": null,
+      "matched": 10,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000015.json",
+      "total_decisions": 186,
+      "unsupported": {}
+    },
+    {
+      "decisions": 16,
+      "excused": {
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 15,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-056": 1
+        },
+        "got": {},
+        "step": 16,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 5,
+        "log": 3,
+        "search": 0
+      },
+      "game": 1000016,
+      "left_rules": null,
+      "matched": 16,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000016.json",
+      "total_decisions": 211,
+      "unsupported": {}
+    },
+    {
+      "decisions": 14,
+      "excused": {
+        "D003": 4,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 13,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-044": 1
+        },
+        "got": {},
+        "step": 13,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 3,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000017,
+      "left_rules": null,
+      "matched": 14,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000017.json",
+      "total_decisions": 254,
+      "unsupported": {}
+    },
+    {
+      "decisions": 19,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 18,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP08-051": 1
+        },
+        "got": {},
+        "step": 19,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 4,
+        "log": 2,
+        "search": 0
+      },
+      "game": 1000018,
+      "left_rules": null,
+      "matched": 19,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000018.json",
+      "total_decisions": 128,
+      "unsupported": {}
+    },
+    {
+      "decisions": 15,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 14,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-055": 1
+        },
+        "got": {},
+        "step": 14,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 3,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000019,
+      "left_rules": null,
+      "matched": 15,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000019.json",
+      "total_decisions": 193,
+      "unsupported": {}
+    },
+    {
+      "decisions": 22,
+      "excused": {
+        "D003": 1,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 21,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-050": 1
+        },
+        "got": {},
+        "step": 22,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 9,
+        "log": 3,
+        "search": 0
+      },
+      "game": 1000020,
+      "left_rules": null,
+      "matched": 22,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000020.json",
+      "total_decisions": 122,
+      "unsupported": {}
+    },
+    {
+      "decisions": 30,
+      "excused": {
+        "D003": 3,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 29,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-040": 1
+        },
+        "got": {},
+        "step": 29,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 9,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000021,
+      "left_rules": null,
+      "matched": 30,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000021.json",
+      "total_decisions": 146,
+      "unsupported": {}
+    },
+    {
+      "decisions": 24,
+      "excused": {
+        "D003": 4,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 23,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-046": 1
+        },
+        "got": {},
+        "step": 23,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 5,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000022,
+      "left_rules": null,
+      "matched": 24,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000022.json",
+      "total_decisions": 177,
+      "unsupported": {}
+    },
+    {
+      "decisions": 11,
+      "excused": {
+        "D003": 2,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "reveals: the cards known in seat 1's hand differ",
+        "decision": 10,
+        "detail": "the cards of seat 1's hand the other seat has seen differ",
+        "expected": {
+          "OP17-046": 1
+        },
+        "got": {},
+        "step": 10,
+        "what": "Reveals"
+      },
+      "filled": {
+        "auto": 3,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000023,
+      "left_rules": null,
+      "matched": 11,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000023.json",
+      "total_decisions": 218,
+      "unsupported": {}
+    }
+  ],
+  "stamp": "conform-2026-11-14-r1",
+  "totals": {
+    "clean": 0,
+    "decisions": 434,
+    "excused": {
+      "D003": 53,
+      "D004": 24
+    },
+    "failed": 24,
+    "games": 24,
+    "left_rules": 0,
+    "matched": 433,
+    "not_compared": 0
+  }
+}

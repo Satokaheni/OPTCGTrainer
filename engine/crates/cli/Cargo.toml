@@ -1,0 +1,15 @@
+[package]
+name = "optcg"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+optcg_core.workspace = true
+optcg_cards.workspace = true
+optcg_simfmt.workspace = true
+optcg_play.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+optcg_cards = { workspace = true, features = ["testing"] }

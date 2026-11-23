@@ -1,0 +1,22 @@
+[package]
+name = "optcg_conform"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+optcg_simfmt.workspace = true
+optcg_core.workspace = true
+optcg_cards.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+clap.workspace = true
+
+[features]
+# `ReplayOptions::panic_at_decision`, for the test that a panic is caught per game.
+testing = []
+
+[dev-dependencies]
+optcg_cards = { workspace = true, features = ["testing"] }
+optcg_core = { workspace = true, features = ["testing"] }
+optcg_conform = { path = ".", features = ["testing"] }

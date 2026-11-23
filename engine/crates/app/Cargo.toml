@@ -1,0 +1,21 @@
+[package]
+name = "optcg_app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "optcg-app"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = ["ui", "system_font_discovery", "jpeg"] }
+clap.workspace = true
+optcg_cards.workspace = true
+optcg_core.workspace = true
+optcg_play.workspace = true
+
+[dev-dependencies]
+# Test-only builders: `Scenario` and `Session::around` build positions random games don't reach.
+optcg_core = { workspace = true, features = ["testing"] }
+optcg_play = { workspace = true, features = ["testing"] }
+serde_json.workspace = true

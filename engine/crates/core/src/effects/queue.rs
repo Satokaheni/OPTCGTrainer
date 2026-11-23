@@ -1,0 +1,295 @@
+//! Which waiting effect resolves next (sim `CheckPendingActions` 33450, `CreateActionChoices`
+//! 32507, `InvalidV3ActionChoice` 21207, `ClearInvalidPending` 33271, `StartUsingV3Action` 31957),
+//! and what the turn does once none is left.
+
+use super::steps::Flow;
+use super::{ActiveEffect, ORDER_BASE, Suspended};
+use crate::actions::{Action, Decision};
+use crate::events::Event;
+use crate::ids::{Seat, Uid, ZoneKind};
+use crate::phase::Step;
+use crate::state::{Game, Place};
+
+enum Next {
+    Start(usize),
+    Ask,
+}
+
+impl Game {
+    /// Resolves effects until one asks something, the players must order them, or none is left;
+    /// then lets the turn go on. Called after every move.
+    pub(crate) fn run_effects(&mut self, ev: &mut Vec<Event>) {
+        loop {
+            if matches!(self.step, Step::Over(_)) || self.effects.active.is_some() {
+                return;
+            }
+            self.drop_invalid_pending();
+            self.carry_out_saves(ev);
+            if self.effects.active.is_some() {
+                return;
+            }
+            if !self.effects.pending.is_empty() {
+                match self.next_effect() {
+                    Next::Start(i) => self.start_effect(i, ev),
+                    Next::Ask => return,
+                }
+                continue;
+            }
+            if !self.settle(ev) {
+                return;
+            }
+        }
+    }
+
+    /// Sim `ClearInvalidV3`: a negated card's effects (except `temp` ones, 33289), and a
+    /// Character's [On Play], attack reactions and Leader-attack effects once it has left the
+    /// field, no longer resolve. CR 8-1-3-1-3 adds its [When Attacking] effects, which the sim keeps
+    /// (D012). A replacement effect goes once no waiting move is left for it to replace. An effect
+    /// that stepped aside has started already and always goes on.
+    fn drop_invalid_pending(&mut self) {
+        let pending = std::mem::take(&mut self.effects.pending);
+        self.effects.pending = pending
+            .into_iter()
+            .filter(|p| {
+                if p.resume.is_some() {
+                    return true;
+                }
+                let c = self.card(p.source);
+                let act = self.action_of(p.source, p.action);
+                let proc = &act.proc;
+                let left = self.kind_of(p.source) == optcg_cards::CardKind::Character
+                    && !self.in_zone(p.source, ZoneKind::Characters)
+                    && (proc.on_play
+                        || proc.on_attack
+                        || proc.on_opponent_attack
+                        || proc.my_leader_attacks
+                        || proc.my_leader_attacked);
+                let nothing_to_replace = proc.is_replacement()
+                    && !self
+                        .effects
+                        .saves
+                        .iter()
+                        .any(|s| self.covers(p.source, p.action, s));
+                (!c.silenced || act.temp) && !left && !nothing_to_replace
+            })
+            .collect();
+    }
+
+    /// Who orders the waiting effects: the turn player while any of theirs has the lowest stack
+    /// number, else the other player (CR 8-6-1).
+    fn chooser(&self) -> Seat {
+        let lowest = self.lowest_stack();
+        let tp = self.turn_player;
+        if self
+            .effects
+            .pending
+            .iter()
+            .any(|p| p.seat == tp && p.stack == lowest)
+        {
+            tp
+        } else {
+            tp.other()
+        }
+    }
+
+    fn lowest_stack(&self) -> u32 {
+        self.effects
+            .pending
+            .iter()
+            .map(|p| p.stack)
+            .min()
+            .unwrap_or(0)
+    }
+
+    /// The chooser's waiting effects, in queue order: index `i` is offered as
+    /// `Pick(ORDER_BASE + i)`.
+    fn choice_list(&self) -> Vec<usize> {
+        let seat = self.chooser();
+        (0..self.effects.pending.len())
+            .filter(|&i| self.effects.pending[i].seat == seat)
+            .collect()
+    }
+
+    /// Sim `InvalidV3ActionChoice`: not while another waiting effect has a lower stack number, and
+    /// a [Trigger] first.
+    fn may_start(&self, i: usize) -> bool {
+        let p = &self.effects.pending[i];
+        let trigger = |q: &super::PendingEffect| self.action_of(q.source, q.action).proc.trigger;
+        !self
+            .effects
+            .pending
+            .iter()
+            .enumerate()
+            .any(|(j, q)| j != i && (q.stack < p.stack || trigger(q) && !trigger(p)))
+    }
+
+    fn next_effect(&self) -> Next {
+        if self.effects.pending.len() == 1 {
+            return Next::Start(0);
+        }
+        let valid: Vec<usize> = self
+            .choice_list()
+            .into_iter()
+            .filter(|&i| self.may_start(i))
+            .collect();
+        // Sim `CreateActionChoices` 32507 starts only the turn player's lone choice by itself; the
+        // other player always clicks theirs.
+        match valid[..] {
+            [i] if self.chooser() == self.turn_player => Next::Start(i),
+            [_] => Next::Ask,
+            [] => Next::Start(
+                (0..self.effects.pending.len())
+                    .find(|&i| self.effects.pending[i].stack == self.lowest_stack())
+                    .expect("some effect has the lowest number"),
+            ),
+            _ => Next::Ask,
+        }
+    }
+
+    fn start_effect(&mut self, i: usize, ev: &mut Vec<Event>) {
+        let p = self.effects.pending.remove(i);
+        if let Some(s) = p.resume {
+            let Suspended { effect, next } = *s;
+            self.effects.active = Some(ActiveEffect {
+                stack: p.stack,
+                ..effect
+            });
+            self.effects.stack += 1;
+            self.drive(Flow::Enter(next), ev);
+            return;
+        }
+        let steps = self.action_of(p.source, p.action).steps.len();
+        self.effects.active = Some(ActiveEffect {
+            stack: p.stack,
+            seat: p.seat,
+            ..self.fresh_effect(p.source, p.action)
+        });
+        self.effects.stack += 1;
+        ev.push(Event::EffectStarted {
+            uid: p.source,
+            action: p.action,
+        });
+        self.drive(
+            if steps == 0 {
+                Flow::Finish
+            } else {
+                Flow::Setup
+            },
+            ev,
+        );
+    }
+
+    /// The cards of the effects the chooser may put first, as the sim's action-choice cards.
+    pub fn action_choices(&self) -> Vec<Uid> {
+        if self.effects.active.is_some() || self.effects.pending.len() < 2 {
+            return Vec::new();
+        }
+        self.choice_list()
+            .into_iter()
+            .map(|i| self.effects.pending[i].source)
+            .collect()
+    }
+
+    pub(crate) fn order_decision(&self) -> Decision {
+        let mut d = Decision::new(self.chooser(), self.phase());
+        for (k, i) in self.choice_list().into_iter().enumerate() {
+            if self.may_start(i) {
+                let name = &self
+                    .db
+                    .def(self.card(self.effects.pending[i].source).card)
+                    .name;
+                d.offer(
+                    Action::Pick(ORDER_BASE + k as Uid),
+                    format!("Resolve {name}'s effect first"),
+                );
+            }
+        }
+        d
+    }
+
+    pub(crate) fn answer_order(&mut self, a: Action, ev: &mut Vec<Event>) {
+        let Action::Pick(handle) = a else {
+            unreachable!("the order prompt offers picks only: {a:?}");
+        };
+        let i = self.choice_list()[(handle - ORDER_BASE) as usize];
+        self.start_effect(i, ev);
+    }
+
+    /// The turn goes on with no effect left. Returns whether anything changed.
+    ///
+    /// - The attacked player's effects are done: the Block Step.
+    /// - CR 7-1-1-4, 7-1-2-3, 7-1-3-1-3: an attacking or attacked card that left the field ends
+    ///   the battle.
+    /// - CR 10-1-5-3: a resolved [Trigger] card is trashed, then the battle ends.
+    fn settle(&mut self, ev: &mut Vec<Event>) -> bool {
+        match self.step {
+            Step::BeforeBlocker { attacker, target } => {
+                self.step = Step::Blocker { attacker, target };
+                true
+            }
+            Step::Blocker {
+                attacker,
+                target: other,
+            }
+            | Step::Counter {
+                attacker,
+                defender: other,
+            } if !self.on_field(attacker) || !self.on_field(other) => {
+                self.counter_amount = 0;
+                self.end_battle(ev);
+                true
+            }
+            Step::TriggerResolving { card, .. } => {
+                if self.zone_of_opt(card).is_none() {
+                    self.land(card, ZoneKind::Trash, Place::Last);
+                    ev.push(Event::Moved {
+                        uid: card,
+                        from: ZoneKind::Life,
+                        to: ZoneKind::Trash,
+                        visible_to: [true, true],
+                    });
+                }
+                self.end_battle(ev);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::events::Event;
+    use crate::ids::{Seat, ZoneKind};
+    use crate::testing::{Scenario, uid, vanilla_db};
+
+    /// Sim `TriggerEffect` 29109: a [Trigger] is numbered one below the current stack, so it goes
+    /// before an effect that has waited since an earlier effect started (`InvalidV3ActionChoice`
+    /// would otherwise refuse both, and the older one would start).
+    #[test]
+    fn trigger_goes_before_an_effect_waiting_from_earlier() {
+        let mut g = Scenario::new(vanilla_db(), ["L1", "L2"])
+            .deck(Seat::P0, &["C1", "C1", "C1"])
+            .deck(Seat::P1, &["C1", "C1", "C1"])
+            .field(Seat::P0, &["F1"])
+            .hand(Seat::P0, &["F5"])
+            .build();
+        let (older, trigger) = (
+            uid(&g, Seat::P0, ZoneKind::Characters, "F1"),
+            uid(&g, Seat::P0, ZoneKind::Hand, "F5"),
+        );
+        g.queue_effect(older, 0, Seat::P0);
+        g.effects.stack += 1;
+        g.queue_trigger(trigger);
+        let mut ev = Vec::new();
+        g.run_effects(&mut ev);
+        let started: Vec<_> = ev
+            .iter()
+            .filter_map(|e| match e {
+                Event::EffectStarted { uid, .. } => Some(*uid),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started, [trigger, older]);
+    }
+}

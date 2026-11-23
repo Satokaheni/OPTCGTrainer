@@ -1,0 +1,54 @@
+== sim suite Sat Nov 14 05:56:19 CST 2026
+.......s.......s...................                                      [100%]
+33 passed, 2 skipped in 747.73s (0:12:27)
+== fixture diff Sat Nov 14 06:08:47 CST 2026
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/000_Start_WaitOnMulliganChoice.json and tests/fixtures/decisions/000_Start_WaitOnMulliganChoice.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/001_Start_WaitOnMulliganChoice.json and tests/fixtures/decisions/001_Start_WaitOnMulliganChoice.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/002_PlayerTurn_Action.json and tests/fixtures/decisions/002_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/003_PlayerTurn_Action.json and tests/fixtures/decisions/003_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/004_PlayerTurn_Action.json and tests/fixtures/decisions/004_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/005_PlayerTurn_Action.json and tests/fixtures/decisions/005_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/006_PlayerTurn_Action.json and tests/fixtures/decisions/006_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/007_PlayerTurn_Action.json and tests/fixtures/decisions/007_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/008_PlayerTurn_Action.json and tests/fixtures/decisions/008_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/009_PlayerTurn_Action.json and tests/fixtures/decisions/009_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/010_Attack_WaitOnBlocker.json and tests/fixtures/decisions/010_Attack_WaitOnBlocker.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/011_Attack_WaitOnCounters.json and tests/fixtures/decisions/011_Attack_WaitOnCounters.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/012_Attack_WaitOnCounters.json and tests/fixtures/decisions/012_Attack_WaitOnCounters.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/013_Attack_WaitOnCounters.json and tests/fixtures/decisions/013_Attack_WaitOnCounters.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/014_PlayerTurn_Action.json and tests/fixtures/decisions/014_PlayerTurn_Action.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/015_Attack_WaitOnCounters.json and tests/fixtures/decisions/015_Attack_WaitOnCounters.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/016_Attack_WaitOnBlocker.json and tests/fixtures/decisions/016_Attack_WaitOnBlocker.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/017_Attack_WaitOnCounters.json and tests/fixtures/decisions/017_Attack_WaitOnCounters.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/018_Attack_WaitOnCounters.json and tests/fixtures/decisions/018_Attack_WaitOnCounters.json differ
+Files /private/tmp/claude-501/-Users-zachstallbohm-Work/a69fb53b-89c9-4152-82d3-f54a9db64542/scratchpad/fixtures-backup/decisions/019_Attack_WaitOnCounters.json and tests/fixtures/decisions/019_Attack_WaitOnCounters.json differ
+diff lines:       65
+== python unit suite Sat Nov 14 06:08:47 CST 2026
+........................................................................ [ 83%]
+........................................................................ [ 93%]
+..........................................                               [100%]
+690 passed, 35 deselected in 139.29s (0:02:19)
+== recording Sat Nov 14 06:11:08 CST 2026
+2026-11-14 06:26:54,372 INFO optcg.record: 500 games recorded, 0 aborted
+2026-11-14 06:27:32,393 INFO optcg.record: 525 games recorded, 0 aborted
+2026-11-14 06:28:08,366 INFO optcg.record: 550 games recorded, 0 aborted
+2026-11-14 06:28:42,384 INFO optcg.record: 575 games recorded, 0 aborted
+2026-11-14 06:29:15,295 INFO optcg.record: 600 games recorded, 0 aborted
+2026-11-14 06:30:29,100 INFO optcg.record: 650 games recorded, 0 aborted
+2026-11-14 06:31:09,887 INFO optcg.record: 675 games recorded, 0 aborted
+2026-11-14 06:31:51,882 INFO optcg.record: 700 games recorded, 0 aborted
+2026-11-14 06:33:13,402 INFO optcg.record: 750 games recorded, 0 aborted
+2026-11-14 06:33:47,313 INFO optcg.record: 775 games recorded, 0 aborted
+2026-11-14 06:35:05,866 INFO optcg.record: 825 games recorded, 0 aborted
+2026-11-14 06:35:49,629 INFO optcg.record: 850 games recorded, 0 aborted
+2026-11-14 06:36:37,297 INFO optcg.record: 875 games recorded, 0 aborted
+2026-11-14 06:37:25,988 INFO optcg.record: 900 games recorded, 0 aborted
+2026-11-14 06:38:07,569 INFO optcg.record: 925 games recorded, 0 aborted
+2026-11-14 06:38:45,182 INFO optcg.record: 950 games recorded, 0 aborted
+2026-11-14 06:39:30,446 INFO optcg.record: 975 games recorded, 0 aborted
+2026-11-14 06:40:19,869 INFO optcg.record: 1000 games recorded, 0 aborted
+2026-11-14 06:40:19,869 WARNING optcg.record: every worker has exited and the playlist is empty, with games unaccounted for
+2026-11-14 06:40:19,882 INFO optcg.record: done: 1000 recorded, 0 aborted, 0 not saved (folder full)
+== done Sat Nov 14 06:40:20 CST 2026
+    1000
+ 62M	../engine/recordings

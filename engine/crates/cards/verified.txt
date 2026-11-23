@@ -1,0 +1,39 @@
+# Cards whose sim effect data has been checked against their official card text.
+#
+# A card with actions or effect text plays only if its id is listed here; `check_deck` refuses any
+# other with "not text-checked", even when every setting it uses is implemented. A card gets in
+# when someone has read its official text (and its official Q&A), compared it with the card's sim
+# effect data step by step, and has a card test in `optcg_core` that plays that text. A card whose
+# data disagrees with its text needs a `card_fix` first.
+#
+# One card id per line. E1: the Rocks and Buggy decks.
+OP17-039
+OP08-051
+OP17-050
+OP17-045
+OP17-052
+OP17-054
+OP17-046
+OP17-044
+EB05-028
+OP17-049
+OP17-040
+OP17-048
+OP17-118
+OP17-055
+OP17-056
+OP09-042
+OP09-056
+OP16-056
+ST25-001
+ST25-002
+ST25-005
+OP09-048
+OP16-051
+ST33-004
+P-084
+ST25-003
+EB05-021
+OP09-051
+OP09-057
+OP06-058

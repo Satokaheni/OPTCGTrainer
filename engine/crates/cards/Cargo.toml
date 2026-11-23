@@ -1,0 +1,15 @@
+[package]
+name = "optcg_cards"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[features]
+# Test-only card databases (`testing::test_db` cards skip the text check).
+testing = []
+
+[dev-dependencies]
+optcg_cards = { workspace = true, features = ["testing"] }

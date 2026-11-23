@@ -1,0 +1,718 @@
+{
+  "causes": [
+    {
+      "cause": "table: players.hand [Life_ActivateTrigger]",
+      "count": 1,
+      "games": [
+        1000002
+      ],
+      "what": "Table"
+    }
+  ],
+  "games": [
+    {
+      "decisions": 73,
+      "excused": {
+        "D003": 3,
+        "D004": 1,
+        "D013": 1,
+        "D015": 32
+      },
+      "failure": null,
+      "filled": {
+        "auto": 26,
+        "log": 2,
+        "search": 0
+      },
+      "game": 1000000,
+      "left_rules": null,
+      "matched": 73,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000000.json",
+      "total_decisions": 73,
+      "unsupported": {}
+    },
+    {
+      "decisions": 85,
+      "excused": {
+        "D003": 3,
+        "D004": 1,
+        "D013": 1,
+        "D015": 27
+      },
+      "failure": null,
+      "filled": {
+        "auto": 26,
+        "log": 10,
+        "search": 0
+      },
+      "game": 1000001,
+      "left_rules": null,
+      "matched": 85,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000001.json",
+      "total_decisions": 85,
+      "unsupported": {}
+    },
+    {
+      "decisions": 44,
+      "excused": {
+        "D003": 5,
+        "D004": 1
+      },
+      "failure": {
+        "cause": "table: players.hand [Life_ActivateTrigger]",
+        "decision": 43,
+        "detail": "players[0].hand differs (nothing bridges the gap: the log names no missed move, no single option can be played, and a search of up to 6 moves finds no run that reaches the recorded table)",
+        "expected": [
+          {
+            "cost": 7,
+            "don": 0,
+            "face_up": true,
+            "id": "OP06-058",
+            "power": 0,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 500
+          },
+          {
+            "cost": 4,
+            "don": 0,
+            "face_up": true,
+            "id": "ST25-002",
+            "power": 1000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 140
+          },
+          {
+            "cost": 4,
+            "don": 0,
+            "face_up": true,
+            "id": "OP16-056",
+            "power": 5000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 70
+          },
+          {
+            "cost": 4,
+            "don": 0,
+            "face_up": true,
+            "id": "ST25-001",
+            "power": 5000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 120
+          },
+          {
+            "cost": 8,
+            "don": 0,
+            "face_up": true,
+            "id": "ST25-003",
+            "power": 7000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 340
+          },
+          {
+            "cost": 6,
+            "don": 0,
+            "face_up": true,
+            "id": "ST33-004",
+            "power": 6000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 280
+          },
+          {
+            "cost": 1,
+            "don": 0,
+            "face_up": true,
+            "id": "OP09-057",
+            "power": 0,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 470
+          }
+        ],
+        "got": [
+          {
+            "cost": 7,
+            "don": 0,
+            "face_up": true,
+            "id": "OP06-058",
+            "power": 0,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 500
+          },
+          {
+            "cost": 4,
+            "don": 0,
+            "face_up": true,
+            "id": "ST25-002",
+            "power": 1000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 140
+          },
+          {
+            "cost": 4,
+            "don": 0,
+            "face_up": true,
+            "id": "OP16-056",
+            "power": 5000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 70
+          },
+          {
+            "cost": 4,
+            "don": 0,
+            "face_up": true,
+            "id": "ST25-001",
+            "power": 5000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 120
+          },
+          {
+            "cost": 8,
+            "don": 0,
+            "face_up": true,
+            "id": "ST25-003",
+            "power": 7000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 340
+          },
+          {
+            "cost": 6,
+            "don": 0,
+            "face_up": true,
+            "id": "ST33-004",
+            "power": 6000,
+            "rested": false,
+            "sick": false,
+            "silenced": false,
+            "uid": 280
+          }
+        ],
+        "step": 43,
+        "what": "Table"
+      },
+      "filled": {
+        "auto": 10,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000002,
+      "left_rules": null,
+      "matched": 43,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000002.json",
+      "total_decisions": 103,
+      "unsupported": {}
+    },
+    {
+      "decisions": 127,
+      "excused": {
+        "D003": 3,
+        "D004": 1,
+        "D013": 1,
+        "D015": 99
+      },
+      "failure": null,
+      "filled": {
+        "auto": 34,
+        "log": 3,
+        "search": 0
+      },
+      "game": 1000003,
+      "left_rules": null,
+      "matched": 127,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000003.json",
+      "total_decisions": 127,
+      "unsupported": {}
+    },
+    {
+      "decisions": 82,
+      "excused": {
+        "D003": 2,
+        "D004": 1,
+        "D015": 9
+      },
+      "failure": null,
+      "filled": {
+        "auto": 25,
+        "log": 6,
+        "search": 0
+      },
+      "game": 1000004,
+      "left_rules": null,
+      "matched": 82,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000004.json",
+      "total_decisions": 82,
+      "unsupported": {}
+    },
+    {
+      "decisions": 130,
+      "excused": {
+        "D003": 4,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D013": 1,
+        "D015": 66
+      },
+      "failure": null,
+      "filled": {
+        "auto": 41,
+        "log": 12,
+        "search": 0
+      },
+      "game": 1000005,
+      "left_rules": null,
+      "matched": 130,
+      "not_compared": 0,
+      "source": "../runs/rocks_v1/human_games/1000005.json",
+      "total_decisions": 130,
+      "unsupported": {}
+    },
+    {
+      "decisions": 154,
+      "excused": {
+        "D003": 3,
+        "D004": 1,
+        "D013": 1,
+        "D015": 109
+      },
+      "failure": null,
+      "filled": {
+        "auto": 47,
+        "log": 2,
+        "search": 0
+      },
+      "game": 1000006,
+      "left_rules": null,
+      "matched": 154,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000006.json",
+      "total_decisions": 154,
+      "unsupported": {}
+    },
+    {
+      "decisions": 187,
+      "excused": {
+        "D003": 4,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D015": 87
+      },
+      "failure": null,
+      "filled": {
+        "auto": 59,
+        "log": 7,
+        "search": 0
+      },
+      "game": 1000007,
+      "left_rules": null,
+      "matched": 187,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000007.json",
+      "total_decisions": 187,
+      "unsupported": {}
+    },
+    {
+      "decisions": 139,
+      "excused": {
+        "D003": 1,
+        "D004": 1,
+        "D015": 51
+      },
+      "failure": null,
+      "filled": {
+        "auto": 36,
+        "log": 5,
+        "search": 0
+      },
+      "game": 1000008,
+      "left_rules": null,
+      "matched": 139,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000008.json",
+      "total_decisions": 139,
+      "unsupported": {}
+    },
+    {
+      "decisions": 114,
+      "excused": {
+        "D003": 2,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D015": 9
+      },
+      "failure": null,
+      "filled": {
+        "auto": 36,
+        "log": 8,
+        "search": 0
+      },
+      "game": 1000009,
+      "left_rules": null,
+      "matched": 114,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000009.json",
+      "total_decisions": 114,
+      "unsupported": {}
+    },
+    {
+      "decisions": 123,
+      "excused": {
+        "D003": 1,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D015": 64
+      },
+      "failure": null,
+      "filled": {
+        "auto": 40,
+        "log": 12,
+        "search": 0
+      },
+      "game": 1000010,
+      "left_rules": null,
+      "matched": 123,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000010.json",
+      "total_decisions": 123,
+      "unsupported": {}
+    },
+    {
+      "decisions": 112,
+      "excused": {
+        "D003": 6,
+        "D004": 1
+      },
+      "failure": null,
+      "filled": {
+        "auto": 40,
+        "log": 3,
+        "search": 0
+      },
+      "game": 1000011,
+      "left_rules": null,
+      "matched": 112,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000011.json",
+      "total_decisions": 112,
+      "unsupported": {}
+    },
+    {
+      "decisions": 119,
+      "excused": {
+        "D003": 4,
+        "D004": 1,
+        "D013": 1,
+        "D015": 42
+      },
+      "failure": null,
+      "filled": {
+        "auto": 25,
+        "log": 14,
+        "search": 0
+      },
+      "game": 1000012,
+      "left_rules": null,
+      "matched": 119,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000012.json",
+      "total_decisions": 119,
+      "unsupported": {}
+    },
+    {
+      "decisions": 187,
+      "excused": {
+        "D003": 7,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D013": 1,
+        "D015": 113
+      },
+      "failure": null,
+      "filled": {
+        "auto": 42,
+        "log": 0,
+        "search": 0
+      },
+      "game": 1000013,
+      "left_rules": null,
+      "matched": 187,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000013.json",
+      "total_decisions": 187,
+      "unsupported": {}
+    },
+    {
+      "decisions": 192,
+      "excused": {
+        "D003": 4,
+        "D004": 1,
+        "D015": 101
+      },
+      "failure": null,
+      "filled": {
+        "auto": 42,
+        "log": 8,
+        "search": 0
+      },
+      "game": 1000014,
+      "left_rules": null,
+      "matched": 192,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000014.json",
+      "total_decisions": 192,
+      "unsupported": {}
+    },
+    {
+      "decisions": 186,
+      "excused": {
+        "D003": 5,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D015": 87
+      },
+      "failure": null,
+      "filled": {
+        "auto": 39,
+        "log": 17,
+        "search": 0
+      },
+      "game": 1000015,
+      "left_rules": null,
+      "matched": 186,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000015.json",
+      "total_decisions": 186,
+      "unsupported": {}
+    },
+    {
+      "decisions": 211,
+      "excused": {
+        "D003": 4,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D013": 1,
+        "D015": 139
+      },
+      "failure": null,
+      "filled": {
+        "auto": 29,
+        "log": 10,
+        "search": 0
+      },
+      "game": 1000016,
+      "left_rules": null,
+      "matched": 211,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000016.json",
+      "total_decisions": 211,
+      "unsupported": {}
+    },
+    {
+      "decisions": 254,
+      "excused": {
+        "D003": 5,
+        "D004": 1,
+        "D013": 1,
+        "D015": 213
+      },
+      "failure": null,
+      "filled": {
+        "auto": 51,
+        "log": 7,
+        "search": 0
+      },
+      "game": 1000017,
+      "left_rules": null,
+      "matched": 254,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000017.json",
+      "total_decisions": 254,
+      "unsupported": {}
+    },
+    {
+      "decisions": 128,
+      "excused": {
+        "D003": 3,
+        "D004": 1,
+        "D013": 1,
+        "D015": 41
+      },
+      "failure": null,
+      "filled": {
+        "auto": 31,
+        "log": 12,
+        "search": 0
+      },
+      "game": 1000018,
+      "left_rules": null,
+      "matched": 128,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000018.json",
+      "total_decisions": 128,
+      "unsupported": {}
+    },
+    {
+      "decisions": 193,
+      "excused": {
+        "D003": 4,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D013": 1,
+        "D015": 108
+      },
+      "failure": null,
+      "filled": {
+        "auto": 48,
+        "log": 2,
+        "search": 0
+      },
+      "game": 1000019,
+      "left_rules": null,
+      "matched": 193,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000019.json",
+      "total_decisions": 193,
+      "unsupported": {}
+    },
+    {
+      "decisions": 122,
+      "excused": {
+        "D003": 1,
+        "D004": 1,
+        "D015": 29
+      },
+      "failure": null,
+      "filled": {
+        "auto": 33,
+        "log": 5,
+        "search": 0
+      },
+      "game": 1000020,
+      "left_rules": null,
+      "matched": 122,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000020.json",
+      "total_decisions": 122,
+      "unsupported": {}
+    },
+    {
+      "decisions": 146,
+      "excused": {
+        "D003": 5,
+        "D004": 1,
+        "D013": 1,
+        "D015": 83
+      },
+      "failure": null,
+      "filled": {
+        "auto": 43,
+        "log": 10,
+        "search": 0
+      },
+      "game": 1000021,
+      "left_rules": null,
+      "matched": 146,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000021.json",
+      "total_decisions": 146,
+      "unsupported": {}
+    },
+    {
+      "decisions": 177,
+      "excused": {
+        "D003": 5,
+        "D004": 1,
+        "D008": 1,
+        "D010": 2,
+        "D013": 1,
+        "D015": 83
+      },
+      "failure": null,
+      "filled": {
+        "auto": 39,
+        "log": 6,
+        "search": 0
+      },
+      "game": 1000022,
+      "left_rules": null,
+      "matched": 177,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000022.json",
+      "total_decisions": 177,
+      "unsupported": {}
+    },
+    {
+      "decisions": 218,
+      "excused": {
+        "D003": 4,
+        "D004": 1,
+        "D015": 114
+      },
+      "failure": null,
+      "filled": {
+        "auto": 36,
+        "log": 12,
+        "search": 0
+      },
+      "game": 1000023,
+      "left_rules": null,
+      "matched": 218,
+      "not_compared": 0,
+      "source": "../runs/rocks_v3/human_games/1000023.json",
+      "total_decisions": 218,
+      "unsupported": {}
+    }
+  ],
+  "stamp": "conform-2026-11-14-r3",
+  "totals": {
+    "clean": 23,
+    "decisions": 3503,
+    "excused": {
+      "D003": 88,
+      "D004": 24,
+      "D008": 9,
+      "D010": 18,
+      "D013": 13,
+      "D015": 1706
+    },
+    "failed": 1,
+    "games": 24,
+    "left_rules": 0,
+    "matched": 3502,
+    "not_compared": 0
+  }
+}
