@@ -1,0 +1,85 @@
+topic: >-
+  Look-ahead (search) for AI in imperfect-information card games, used with a learned policy/value net:
+  determinization (PIMC) vs information-set MCTS vs belief-based search, how hidden cards and the opponent's deck
+  are sampled, strategy fusion, keeping the search from peeking, search at only some decisions (counters/blocks),
+  few-simulation search on a laptop, and whether search is used only at play time or also for training targets.
+  Context: One Piece TCG AI (Rocks deck) trained by PPO self-play on a slow Unity sim (~2,000 games/h); it loses by
+  mis-timing counters (spends them at 4-5 life, short ~2,000 power on the final hit); a Rust engine with ~7 us seeded
+  "copy as a seat sees it" (unknown cards redrawn from both decklists minus seen cards) and a Python link is coming;
+  the net runs in Python (~0.63 ms per call); the AI must never see the human's hidden cards.
+
+items:
+  # Batch 1: closest matches and the main questions
+  - name: Rubin 2026, unsound search with policy and value nets in Legends of Code and Magic
+    category: Card-game search with a net
+    description: arXiv 2609.06816 (single-author preprint). New Rust engine; nets see only their own side; beam search over own-turn plans, W sampled opponent worlds, one opponent reply turn rolled out with the policy, value head at the leaf. Greedy 26.8% -> 51.35% vs ByteRL; worlds saturate near 32; decklist assumption measured (uniform 50.5 / prior 56.6 / exact 59.6); exploitability.
+  - name: Kaggle Pokemon TCG AI Battle Challenge 2026
+    category: Card-game search with a net
+    description: Real-TCG competition (cabt engine, CPU only). Top three were search-free RL policies at huge scale; Makkkelyie's policy-guided determinized search (uncertainty-gated, top-k, common random numbers, ladder deck prior) gave no measurable gain over the policy but helped a weak heuristic agent; strategy writeups ("Real but Conditional"); pkm-cabt-ppo (PPO + ISMCTS expert iteration). Check how much is verified.
+  - name: Ataraxos and the update-equivalence framework (mirror descent search)
+    category: Belief-based search
+    description: Sokota et al. 2025 (arXiv 2511.07312), superhuman Stratego; also Dou Dizhu (+0.107 from search, beat PerfectDou and DouZero) and Hanabi. Learned belief net samples hidden state; one KL-regularized mirror-descent step on the current decision using policy rollouts from sampled states; play-time search only; Update-Equivalence Framework (ICLR 2024) behind it.
+  - name: AlphaZe** and MAPLE
+    category: Net-guided search with hidden information
+    description: Bluml et al. 2023, AlphaZero-like baselines with PIMC for imperfect-information games are surprisingly strong; MAPLE (IEEE CoG 2026) pools net evaluations from several sampled worlds in one tree, between PIMC and IS-MCTS (+291 Elo Phantom Go, +136 Dark Hex over PIMC-AlphaZero).
+  - name: Information Set MCTS and re-determinizing ISMCTS
+    category: Information Set MCTS
+    description: Cowling, Powley, Whitehouse 2012 (SO-ISMCTS, MO-ISMCTS); Goodman 2019 (arXiv 1902.06075), where plain ISMCTS leaked the searcher's private information into its model of the other player and the fix re-samples from the acting player's view at each node.
+  - name: Hearthstone and other card-game search agents
+    category: Card-game search
+    description: Zhang & Buro 2017 (rollout policies, chance-node bucketing); Swiechowski et al. 2018 (MCTS + supervised learning); Dockhorn et al. 2018/2020 opponent hand and deck prediction for MCTS; Hearthstone AI Competition (partial-observation SabberStone); Tales of Tribute competition and Loos 2026 thesis (distilled search hits a ceiling); Duelyst II planning (McKenney & Ruml 2023).
+  - name: Magic The Gathering determinized MCTS and learned deck belief
+    category: Card-game search
+    description: Ward & Cowling 2009 and Cowling, Ward, Powley 2012 ensemble determinization; forge-mtgx PR 150 learned opponent-deck belief for redraws (exact hidden counts, shown cards never redrawn, lineage holdout); unverified results.
+  - name: Choosing when to search
+    category: Selective search
+    description: When to Plan (Labiosa & Hanna, RLJ 2026), a learned meta-policy choosing between the fast policy and a planner; plus any evidence on triggers (policy uncertainty, top-k margin, game condition such as an attack at low life) for searching only some decisions.
+  # Batch 2: cheap search, training targets, critics, PIMC basics
+  - name: Gumbel AlphaZero and cheap-search tools
+    category: Cheap search
+    description: Danihelka et al. 2022 policy improvement with very few simulations; Grill et al. 2020 MCTS as regularized policy optimization; Stochastic MuZero for chance nodes; mctx and LightZero code; whether anyone combined Gumbel search with determinization.
+  - name: AlphaZero and Expert Iteration
+    category: Search for training targets
+    description: Silver et al. 2018; Anthony et al. 2017. Search outputs as policy targets, value targets, how the net and search improve each other, and costs.
+  - name: KataGo training tricks and MuZero Reanalyse
+    category: Search for training targets
+    description: Wu 2019 playout cap randomization and other efficiency tricks; Schrittwieser et al. 2021 Reanalyse (re-labelling stored games with the newest net's search).
+  - name: No-search counterpoints (ByteRL, DeepNash)
+    category: Search vs more games
+    description: ByteRL (Xi et al. 2023), whose authors found training-time search lost to generating more games; Learning to Beat ByteRL (Haluska & Schmid 2024) on exploitability of search-free policies; DeepNash (R-NaD, no search). For weighing search against more PPO games.
+  - name: PerfectDou and Suphx
+    category: Value and critic
+    description: PerfectDou (NeurIPS 2022) critic sees all hands in training only; Suphx oracle guiding and run-time policy adaptation (pMCPA); Bertram et al. 2024 sampling information sets for value targets. Sharper value heads for search leaves.
+  - name: Bridge PIMC (GIB, Ben) and why PIMC works
+    category: Determinization
+    description: Ginsberg 2001 GIB; Long et al. 2010 "Understanding the Success of PIMC" (leaf correlation, bias, disambiguation); Ben, the open-source neural bridge engine with double-dummy card play that runs on a laptop.
+  - name: PIMC fixes (alpha-mu, EPIMC, mixed beliefs)
+    category: Determinization
+    description: Cazenave & Ventos alpha-mu; Arjonilla, Cazenave, Saffidine 2024 EPIMC (postponing reasoning); Mixture of Public and Private Distributions (arXiv 2405.14346).
+  - name: Skat (Kermit), learned card inference and GO-MCTS
+    category: Determinization
+    description: Buro, Long et al. Kermit; Solinas, Rebstock, Buro 2019 learned card-location inference and policy-based inference; GO-MCTS (Rebstock et al. 2024), planning in observation space with a transformer so no hidden states are drawn.
+  # Batch 3: the rest
+  - name: DeltaDou
+    category: Net-guided search with hidden information
+    description: Jiang et al. 2019, AlphaZero-like Dou Dizhu with Bayesian inference of hidden cards and fictitious-play MCTS.
+  - name: Hanabi SPARTA, Learned Belief Search and RL Search
+    category: Belief-based search
+    description: Lerer et al. 2020 (search with a fixed blueprint, deviation threshold); Hu et al. 2021 (learned belief model); Fickinger et al. 2021 (decision-time policy fine-tuning on simulated rollouts).
+  - name: Pluribus and DeepStack depth-limited search
+    category: Belief-based search
+    description: Brown & Sandholm 2019; Moravcik et al. 2017. Cheap play-time search on a few CPUs, blueprint continuation strategies, depth limits.
+  - name: ReBeL, Student of Games and Obscuro
+    category: Belief-based search
+    description: Brown et al. 2020 public belief states with CFR and a value net; Schmid et al. 2023 growing-tree CFR; Obscuro / KLUSS (Zhang & Sandholm, ICLR 2026), sound search when beliefs can't be listed.
+  - name: Pokemon Showdown search bots
+    category: Net-guided search with hidden information
+    description: Foul Play (MCTS over hidden information, won the NeurIPS 2025 PokeAgent Gen 9 OU final), PokeChamp 2025, PokeAgent Challenge (arXiv 2603.15563); opponent hidden-set inference plus search.
+  - name: Cicero and piKL
+    category: Opponent model in search
+    description: Jacob et al. 2022; Bakhtin et al. 2022/2023. Planning with a human-imitation model of the other players (where a ranked-player net could fit).
+
+execution:
+  batch_size: 4
+  items_per_agent: 2
+  output_dir: ./lookahead_hidden_card_games/results

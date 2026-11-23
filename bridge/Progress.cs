@@ -33,6 +33,8 @@ namespace OptcgBridge
             sb.Append("|pc:").Append(pending != null ? pending.GetInstanceID().ToString() : "");
             sb.Append("|don:").Append(Count(Engine.List(Engine.DonToAttach, gls)));
             sb.Append("|btn:").Append(string.Join(",", ActionEnumerator.ActiveButtons(gls).Select(b => b.myType + ":" + b.iChoiceInt)));
+            // after |pc: on purpose: a person's drags reorder the put-back without the game moving (GameSignature)
+            sb.Append("|put:").Append(PutBack.Signature(gls));
             return sb.ToString();
         }
 

@@ -70,3 +70,34 @@ def test_every_action_card_visible(fx):
         for key in ("card", "target"):
             if key in a:
                 assert a[key] in v[actor].uid_index, (a, fx["state"]["phase"])
+
+
+def _with_opp_hand():
+    """A fixture where the actor's opponent holds cards (so a hidden uid exists to leak)."""
+    return next(f for f in (json.loads(p.read_text()) for p in FIXTURES)
+                if f["state"]["players"][1 - f["state"]["actor"]]["hand"])
+
+
+def test_effect_targets_only_include_cards_the_seat_can_see():
+    fx = _with_opp_hand()
+    st = fx["state"]
+    seat = st["actor"]
+    src = st["players"][seat]["leader"]["uid"]
+    visible = st["players"][1 - seat]["leader"]["uid"]
+    hidden = st["players"][1 - seat]["hand"][0]["uid"]
+    st["effect"] = {"card": src, "step": 0, "targets": [visible, hidden]}
+    _, v = views(fx)
+    assert v[seat].effect_source.uid == src
+    assert [c.uid for c in v[seat].effect_targets] == [visible]
+
+
+def test_old_states_without_targets_still_build():
+    fx = _with_opp_hand()
+    st = fx["state"]
+    seat = st["actor"]
+    st["effect"] = {"card": st["players"][seat]["leader"]["uid"], "step": 0}
+    _, v = views(fx)
+    assert v[seat].effect_targets == [] and v[seat].effect_source is not None
+    st["effect"] = None
+    _, v = views(fx)
+    assert v[seat].effect_source is None and v[seat].effect_targets == []

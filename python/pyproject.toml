@@ -21,5 +21,8 @@ packages = ["optcg_ai"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["sim: needs the patched sim copy (run with -m sim)"]
+markers = [
+    "sim: needs the patched sim copy (run with -m sim)",
+    "window: opens a visible sim window; runs only when -m names it (-m \"sim and window\")",
+]
 addopts = "-m 'not sim'"

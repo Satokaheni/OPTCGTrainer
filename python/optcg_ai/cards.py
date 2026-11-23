@@ -84,6 +84,11 @@ class CardDB:
         return cls(defs)
 
     @property
+    def ids(self) -> list[str]:
+        """Card ids in index order: ids[i - 1] has index i."""
+        return list(self._ids)
+
+    @property
     def size(self) -> int:
         """Number of known cards; valid indices are 0..size."""
         return len(self._ids)

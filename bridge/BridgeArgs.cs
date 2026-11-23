@@ -13,6 +13,32 @@ namespace OptcgBridge
         public int StallFrames = 600;
         /// <summary>Test hook: report no legal actions so the stall path can be exercised.</summary>
         public bool DebugNoActions;
+        /// <summary>The seat a person plays through the UI; the bridge only acts for the other seat.</summary>
+        public int? HumanSeat;
+        /// <summary>Test only: a scripted stand-in plays the human seat with random legal actions, one input per frame.</summary>
+        public int? ScriptedHumanSeed;
+        /// <summary>Test only: frames the scripted human waits between the inputs of one action.</summary>
+        public int ScriptedHumanPause;
+        /// <summary>Test only: share of the stand-in's actions that start with a stray input (a click on any card,
+        /// or a shown button the bridge didn't list), as a person's would.</summary>
+        public float ScriptedHumanNoise;
+        /// <summary>Test only: one screenshot per turn and a view.log of where each seat's hand is drawn.</summary>
+        public string ScreenshotDir;
+        /// <summary>Test only: each decision's state includes what the human-seat window shows.</summary>
+        public bool DebugView;
+        /// <summary>Human-seat mode: wait at least this long after the last move (either seat's) before each AI move,
+        /// so a person can follow the AI's turn.</summary>
+        public int AiDelayMs;
+        /// <summary>Test only: concede for the human seat once this turn is reached (as if Concede were clicked).</summary>
+        public int DebugConcedeAtTurn;
+        /// <summary>Test only: request a concede while waiting between games (as if clicked then).</summary>
+        public bool DebugConcedeWhileWaiting;
+        /// <summary>Test only: once per sim process, request a concede the first time an answer from the trainer has
+        /// been awaited for 30 frames (as if Concede were clicked while Rocks was thinking).</summary>
+        public bool DebugConcedeWhileThinking;
+        /// <summary>Send single-option decisions to the trainer too (marked forced) and play its reply, instead of
+        /// playing them unseen, so a recorder sees every move of the game.</summary>
+        public bool SendForced;
 
         public static BridgeArgs Parse(string[] argv)
         {
@@ -28,6 +54,17 @@ namespace OptcgBridge
                     case "-optcgMaxDecisions": a.MaxDecisions = int.Parse(next); i++; break;
                     case "-optcgStallFrames": a.StallFrames = int.Parse(next); i++; break;
                     case "-optcgDebugNoActions": a.DebugNoActions = true; break;
+                    case "-optcgHumanSeat": a.HumanSeat = int.Parse(next); i++; break;
+                    case "-optcgScriptedHuman": a.ScriptedHumanSeed = int.Parse(next); i++; break;
+                    case "-optcgScriptedHumanPause": a.ScriptedHumanPause = int.Parse(next); i++; break;
+                    case "-optcgScriptedHumanNoise": a.ScriptedHumanNoise = float.Parse(next, System.Globalization.CultureInfo.InvariantCulture); i++; break;
+                    case "-optcgScreenshots": a.ScreenshotDir = next; i++; break;
+                    case "-optcgDebugView": a.DebugView = true; break;
+                    case "-optcgAiDelayMs": a.AiDelayMs = int.Parse(next); i++; break;
+                    case "-optcgDebugConcedeAtTurn": a.DebugConcedeAtTurn = int.Parse(next); i++; break;
+                    case "-optcgDebugConcedeWhileWaiting": a.DebugConcedeWhileWaiting = true; break;
+                    case "-optcgDebugConcedeWhileThinking": a.DebugConcedeWhileThinking = true; break;
+                    case "-optcgSendForced": a.SendForced = true; break;
                 }
             }
             return a;

@@ -1,0 +1,12 @@
+ts	phase	decision	why	evidence	result
+2026-11-14T12:07	preflight	R1 later tasks may add mod/pub use lines to lib.rs	new modules must be declared	T2/T3 file lists omit play/src/lib.rs	ruling
+2026-11-14T12:07	preflight	R2 lead writes the ledger, workers propose entries	E1 practice, one writer	T1 step 6 vs Global Constraints	ruling
+2026-11-14T12:07	preflight	R3 T2 data types derive Clone Debug PartialEq, Playtest/Flag serde	T4 clones GameSetup inside UiCommand	T2 interface block lists no derives	ruling
+2026-11-14T12:07	preflight	R4 cases.rs uses pub(crate) Session internals, no new public calls	bot labels must stay off the app API	check_case needs labels for either actor	ruling
+2026-11-14T12:07	preflight	R5 lead adds optcg_play to cli manifest before T3/T4, T4 owns manifest+lock after	two workers must not rewrite Cargo.lock at once	T3 and T4 run in parallel	ruling
+2026-11-14T12:07	preflight	R6 keep E1 event wording, T3 test matches "opening hand"	engine changes only via Task 6	events.rs who() gives "You kept their opening hand."	ruling
+2026-11-14T12:32	T1 review	R7 fix minors 1-8 + trigger tray title in a round before T2	hidden-card gate on tray (c) and suite time matter to every later task	reviewer Approved with 10 minors	fix round 1 dispatched
+2026-11-14T13:06	T2 review	R9 only_choice is Zach-only; bot decisions all wait the same delay	bot option count depends on hidden cards -> timing leak (plan-mandated defect found by reviewer)	opus review Important 1	plan + T4 brief corrected, fix round dispatched
+2026-11-14T13:17	T3/T4	R10 T4 run() = DefaultPlugins+LogicPlugin+start-screen plugin; T5 adds UiPlugin and a start-screen shot	start screen needs a plugin before T5; T4 has no screenshot path	plan T4 says run() includes T5 UiPlugin	ruling
+2026-11-14T13:39	Zach	R12 card pictures copied from the sim folder into engine/card-art (read-only source), boxes show art with chips, bot hand as card backs	Zach asked for art like the sim; sim folder has every picture locally, no web needed	StreamingAssets/Cards/<set>/<id>.jpg|png + _small.jpg; 30 cards ~4 MB	spec decision 16, plan + T5 brief updated
+2026-11-14T16:15	final	E2 built, all reviews clean; handed to Zach for play-test	5 tasks + final review + fix wave all clean	lead re-ran: 464/0/1 and app 30/0	waiting on Zach

@@ -1,9 +1,12 @@
-sim/
-runs/
-data/
+/sim/
+/runs/
+/data/
 python/.venv/
 **/bin/
 **/obj/
 __pycache__/
 .pytest_cache/
 .DS_Store
+
+# Plan workspaces (ledgers, briefs, snapshots, review diffs): local scratch, hundreds of MB.
+/.superpowers/

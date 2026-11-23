@@ -1,0 +1,137 @@
+field_categories:
+  - name: Basic Info
+    fields:
+      - name: name
+        description: System, paper or method name
+        detail_level: brief
+      - name: year_and_authors
+        description: Year and lab or authors; peer reviewed or preprint/community
+        detail_level: brief
+      - name: game
+        description: Game or task it was built for
+        detail_level: brief
+      - name: hidden_information
+        description: What is hidden (hands, deck order, opponent's deck list) and how much
+        detail_level: brief
+      - name: sources
+        description: Paper, blog and code links actually read (URLs)
+        detail_level: brief
+      - name: code_engine_availability
+        description: Whether code, engine and weights are public, and the license
+        detail_level: brief
+
+  - name: Search Method
+    fields:
+      - name: search_family
+        description: PIMC/determinization, ISMCTS, belief-based (CFR, mirror descent), AlphaZero-style MCTS, beam search, rollouts only
+        detail_level: moderate
+      - name: search_unit_and_horizon
+        description: What is searched (one action, a whole own-turn plan, through the opponent's reply turn, to game end) and where leaves are scored
+        detail_level: moderate
+      - name: hidden_card_sampling
+        description: How hidden cards are drawn (uniform from remaining cards, hard consistency filters, likelihood-weighted by the opponent's observed choices, learned belief model) and how many worlds per decision
+        detail_level: detailed
+      - name: opponent_decklist_assumption
+        description: Whether the opponent's deck list is assumed exactly known, drawn from a meta/ladder prior conditioned on leader and revealed cards, a learned deck belief, or uniform over the card pool; measured effect if any
+        detail_level: moderate
+      - name: strategy_fusion_and_fixes
+        description: Whether the search wrongly assumes it will know hidden cards later, how much that hurt, and any fix
+        detail_level: moderate
+      - name: pimc_property_measurements
+        description: Leaf correlation, bias and disambiguation measured for the game (Long et al. 2010), ideally per decision type
+        detail_level: brief
+      - name: opponent_model_in_search
+        description: How the opponent's moves are predicted inside the search (same policy, fixed blueprint, human-imitation model, minimax)
+        detail_level: moderate
+      - name: opponent_observation_in_simulation
+        description: Whether the simulated opponent acts on its own seat view in the sampled world or on the full sampled state (opponent omniscience)
+        detail_level: moderate
+      - name: chance_nodes
+        description: How draws and shuffles are handled (afterstates, sampling, bucketing)
+        detail_level: brief
+      - name: depth_and_leaf_evaluation
+        description: Rollouts vs value net at leaves, depth limits, and what depth helped
+        detail_level: moderate
+      - name: action_factoring_for_multiselect
+        description: How subset choices (which counters to commit, attack order) are broken down (pointer net with STOP, action prefixes, full enumeration)
+        detail_level: moderate
+      - name: sample_sharing_and_variance_reduction
+        description: Whether candidate actions share the same worlds (common random numbers) and where extra worlds stop helping
+        detail_level: moderate
+      - name: search_regularization_to_blueprint
+        description: KL or magnet regularization toward the policy, or a deviation threshold, to keep noisy search from overriding a good policy
+        detail_level: moderate
+
+  - name: Net Integration
+    fields:
+      - name: policy_prior_use
+        description: How the policy net guides the search (prior, candidate pruning, rollout policy)
+        detail_level: moderate
+      - name: value_net_use
+        description: What the leaf value is trained on (game outcome, PPO critic, perfect-information critic) and whether it is calibrated on states the search reaches
+        detail_level: moderate
+      - name: search_for_training_targets
+        description: Play time only vs expert iteration / reanalyse (search outputs as training targets), and the measured difference
+        detail_level: detailed
+      - name: cheap_search_tricks
+        description: Few simulations (Gumbel), playout caps, batching net calls, CPU inference
+        detail_level: moderate
+      - name: training_throughput_vs_search_tradeoff
+        description: Whether training-time search beat simply generating more self-play games for the same compute
+        detail_level: moderate
+
+  - name: Cost and Scale
+    fields:
+      - name: compute_per_decision
+        description: Simulations or worlds per move, time per move, hardware, engine speed (simulations per second)
+        detail_level: moderate
+      - name: training_compute
+        description: Games played, hardware, wall-clock for training
+        detail_level: brief
+      - name: laptop_feasibility
+        description: Whether one laptop (CPU, Python net ~0.63 ms per call, Rust engine) could run it at play time and in training
+        detail_level: moderate
+
+  - name: Selective Search
+    fields:
+      - name: which_decisions_and_trigger
+        description: Whether every decision is searched or only some, and what triggers search (game phase, policy uncertainty, top-k margin, learned meta-policy, game condition such as an attack at low life)
+        detail_level: moderate
+
+  - name: Results
+    fields:
+      - name: strength_gain_from_search
+        description: Gain over the same net without search, with numbers
+        detail_level: detailed
+      - name: results_vs_humans_or_baselines
+        description: Results against humans or the best earlier programs
+        detail_level: moderate
+      - name: evaluation_protocol_and_power
+        description: Games played, confidence intervals, seat alternation, opponent pool; whether small gains could be seen
+        detail_level: brief
+      - name: exploitability_probe
+        description: Whether a best-response attack was run against the searching agent and what it found
+        detail_level: brief
+      - name: deck_specificity
+        description: Whether weights or search are tied to one deck, and how much deck choice mattered compared with search
+        detail_level: brief
+      - name: known_failures
+        description: Strategy fusion, overconfidence, opponent omniscience, hidden-info leaks, no gain over a strong policy, exploitability; what caused each and the fix
+        detail_level: detailed
+
+  - name: Fair Play
+    fields:
+      - name: hidden_info_leak_safeguards
+        description: How the search was kept from seeing the real hidden cards (seat views, dummy cards, holdouts, tests)
+        detail_level: moderate
+      - name: rng_and_seed_isolation
+        description: Whether sampled copies use random streams independent of the live game's seed, so the real deck order can't leak
+        detail_level: brief
+
+  - name: Relevance
+    fields:
+      - name: relevance_to_our_setup
+        description: How it maps to Rocks's counter and block decisions using Rust seat copies (~7 us, seeded, unknown cards redrawn from both decklists minus seen cards) and the existing PPO policy/value net on one laptop; the one thing to copy
+        detail_level: detailed
+
+uncertain: []

@@ -26,6 +26,7 @@ namespace OptcgBridge
                     ["worker"] = Args.Worker,
                     ["pid"] = Process.GetCurrentProcess().Id,
                     ["sim_version"] = Application.version,
+                    ["human_seat"] = Args.HumanSeat.HasValue ? (JToken)Args.HumanSeat.Value : JValue.CreateNull(),
                 });
                 var first = client.Receive();
                 if ((string)first["type"] == "quit")
@@ -44,8 +45,9 @@ namespace OptcgBridge
 
         void Update()
         {
-            // The sim resets the frame cap in its own Awake; keep it uncapped.
-            Application.targetFrameRate = -1;
+            // The sim resets the frame cap in its own Awake; keep it uncapped for self-play, and at 60 when a
+            // person is watching a window.
+            Application.targetFrameRate = Args.HumanSeat.HasValue && !Application.isBatchMode ? 60 : -1;
             if (driver == null)
                 return;
             try

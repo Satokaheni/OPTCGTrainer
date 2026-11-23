@@ -1,0 +1,107 @@
+categories:
+  - name: Basic Info
+    fields:
+      - name: name
+        description: System, paper or method name
+        detail_level: brief
+      - name: year_and_organization
+        description: Year and lab or authors
+        detail_level: brief
+      - name: game
+        description: Game or task it was built for
+        detail_level: brief
+      - name: information_type
+        description: Perfect or imperfect information, and what is hidden
+        detail_level: brief
+      - name: sources
+        description: Paper, blog and code links actually read (URLs)
+        detail_level: brief
+
+  - name: Human Data
+    fields:
+      - name: data_source_and_size
+        description: Where the human or replay data came from and how much (games, decisions)
+        detail_level: moderate
+      - name: skill_filter
+        description: Rating threshold, top players only, winners only, or none; how much data was left after filtering and what the filter changed
+        detail_level: moderate
+      - name: what_is_learned_from_it
+        description: Policy only, value only, or both
+        detail_level: brief
+      - name: label_quality_problems
+        description: Whether replays hide the player's hand or reasons, so observed play may not be strong play; how they dealt with it
+        detail_level: moderate
+      - name: distribution_shift
+        description: Whether states in the human data match the states the self-play policy visits, and any fix
+        detail_level: moderate
+
+  - name: Mixing Method
+    fields:
+      - name: mixing_method
+        description: Pretraining only, cross-entropy on human moves inside the RL loss, KL to a frozen human-trained net, distillation with a decaying weight, advantage-weighted copying, value only, or none
+        detail_level: detailed
+      - name: pull_target
+        description: Pull toward a frozen reference net's distribution (KL) versus raw action labels (cross-entropy), and toward the live net versus a snapshot
+        detail_level: moderate
+      - name: pull_direction_and_form
+        description: KL(pi||ref) versus KL(ref||pi) or cross-entropy, and why
+        detail_level: moderate
+      - name: weight_and_scale
+        description: The pull weight value(s) and how it relates to the size of the RL loss (advantage normalization, loss magnitude)
+        detail_level: moderate
+      - name: schedule
+        description: Constant, linear decay, or decay on a trigger; when the pull starts (from scratch or on an already-trained agent)
+        detail_level: moderate
+      - name: which_net_gets_the_pull
+        description: Policy head, value head, or both; shared trunk or separate nets
+        detail_level: brief
+      - name: rare_decision_handling
+        description: How rare but high-stakes decisions (like counters or defensive plays) are weighted in the human-data loss
+        detail_level: moderate
+
+  - name: RL Setup
+    fields:
+      - name: rl_algorithm
+        description: PPO, IMPALA/V-trace, Deep Monte-Carlo, R-NaD, policy gradient, etc.
+        detail_level: brief
+      - name: self_play_setup
+        description: Plain self-play, league, prioritized fictitious self-play, population, fixed opponents
+        detail_level: moderate
+      - name: compute_and_scale
+        description: Games played, hardware, wall-clock; whether a single laptop could approach it
+        detail_level: moderate
+
+  - name: Results
+    fields:
+      - name: versus_self_play_alone
+        description: Whether the human-data version beat self-play alone, and whether there is an equal-compute ablation
+        detail_level: detailed
+      - name: versus_human_data_only
+        description: How it compared with pure imitation of the human data
+        detail_level: moderate
+      - name: exploitability
+        description: Whether the final agent loses badly to an adversary trained against it
+        detail_level: brief
+
+  - name: Failure Modes
+    fields:
+      - name: failures_reported
+        description: Drift toward average play, value overfitting, distribution mismatch, policy collapse, forgetting, exploitability; what caused each
+        detail_level: detailed
+      - name: fixes_that_worked
+        description: What they changed to fix each failure
+        detail_level: detailed
+
+  - name: Hidden Information Handling
+    fields:
+      - name: hidden_information_handling
+        description: Oracle critic or oracle guiding, belief modeling, perfect-training-imperfect-execution, or nothing special
+        detail_level: moderate
+
+  - name: Relevance
+    fields:
+      - name: relevance_to_our_setup
+        description: How it maps to our case (PPO self-play TCG AI on one laptop, two nets, cross-entropy pull of 0.1 toward mixed-skill ranked moves plus a ranked value loss, added at update 600, made both nets weaker and made Rocks waste counters); the one change it suggests we try
+        detail_level: detailed
+
+uncertain: []

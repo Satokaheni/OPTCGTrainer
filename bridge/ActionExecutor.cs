@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
@@ -9,38 +10,38 @@ namespace OptcgBridge
     {
         public static void Execute(GameplayLogicScript gls, GameAction a)
         {
+            foreach (var input in Steps(gls, a))
+                input();
+        }
+
+        /// <summary>The same inputs as Execute, one call per click or button press, so a stand-in for a
+        /// person can spread them over frames. Each input looks up its button or DON card when it runs.</summary>
+        public static IEnumerable<Action> Steps(GameplayLogicScript gls, GameAction a)
+        {
             switch (a.Kind)
             {
                 case "button":
-                    a.ButtonObj.ImClicked();
-                    break;
+                    return new Action[] { () => a.ButtonObj.ImClicked() };
                 case "click":
-                    Engine.ClickCard(gls, a.Card);
-                    break;
+                    if (PutBack.Arranging(gls) && PutBack.Cards(gls).Contains(a.Card))
+                        return new Action[] { () => PutBack.Place(gls, a.Card) };
+                    return new Action[] { () => Engine.ClickCard(gls, a.Card) };
                 case "deploy":
-                    Engine.ClickCard(gls, a.Card);
-                    Press(gls, ButtonChoiceType.Deploy);
-                    break;
+                    return new Action[] { () => Engine.ClickCard(gls, a.Card), () => Press(gls, ButtonChoiceType.Deploy) };
                 case "ability":
-                    Engine.ClickCard(gls, a.Card);
-                    Press(gls, ButtonChoiceType.CardAction, a.Choice);
-                    break;
+                    return new Action[] { () => Engine.ClickCard(gls, a.Card), () => Press(gls, ButtonChoiceType.CardAction, a.Choice) };
                 case "attack":
-                    Engine.ClickCard(gls, a.Card);
-                    Press(gls, ButtonChoiceType.Attack);
-                    break;
+                    return new Action[] { () => Engine.ClickCard(gls, a.Card), () => Press(gls, ButtonChoiceType.Attack) };
                 case "attach":
-                {
-                    var don = gls.CurrentPlayer().Lgo_MyDonCostArea
-                        .FirstOrDefault(d => d != null && d.activeInHierarchy && !Engine.Card(d).bTapped)
-                        ?? throw new InvalidOperationException("no active DON to attach");
-                    Engine.ClickCard(gls, don);
-                    Engine.ClickCard(gls, a.Target);
-                    break;
-                }
+                    return new Action[]
+                    {
+                        () => Engine.ClickCard(gls, gls.CurrentPlayer().Lgo_MyDonCostArea
+                            .FirstOrDefault(d => d != null && d.activeInHierarchy && !Engine.Card(d).bTapped)
+                            ?? throw new InvalidOperationException("no active DON to attach")),
+                        () => Engine.ClickCard(gls, a.Target),
+                    };
                 case "end_turn":
-                    Press(gls, ButtonChoiceType.EndTurn);
-                    break;
+                    return new Action[] { () => Press(gls, ButtonChoiceType.EndTurn) };
                 default:
                     throw new ArgumentException("unknown action kind " + a.Kind);
             }

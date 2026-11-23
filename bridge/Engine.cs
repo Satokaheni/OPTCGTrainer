@@ -24,6 +24,10 @@ namespace OptcgBridge
         public static readonly FieldInfo PendingChoice = G.GetField("go_PendingChoice", Any);
         public static readonly FieldInfo DonToAttach = G.GetField("lgo_DonToAttach", Any);
         public static readonly FieldInfo OfferingDownside = G.GetField("bOfferingDownside", Any);
+        public static readonly FieldInfo SaveQueue = G.GetField("lgo_SaveQueue", Any);
+        public static readonly FieldInfo TopDeckingToTop = G.GetField("bTopDeckingToTop", Any);
+        static readonly MethodInfo ArrangingTopDeckMethod = G.GetMethod("V3ArrangingTopDeck", Any, null, new[] { typeof(ActivatedCardAction) }, null);
+        static readonly MethodInfo RefreshTopDeckMethod = G.GetMethod("RefreshTopDeckPositions", Any, null, new[] { typeof(bool) }, null);
         public static readonly MethodInfo ClickCardMethod = G.GetMethod("HandleMouseClickCard", Any, null, new[] { Go }, null);
         public static readonly MethodInfo RematchMethod = G.GetMethod("Rematch", Any, null, Type.EmptyTypes, null);
         static readonly MethodInfo CanBlockMethod = G.GetMethod("CardCanBlock", Any, null, new[] { Go }, null);
@@ -35,12 +39,14 @@ namespace OptcgBridge
         static readonly MethodInfo TargetInvalidByFieldMethod = G.GetMethod("AttackTargetIsInvalidDueToField", Any, null, new[] { Go }, null);
         static readonly MethodInfo AvailableDonMethod = G.GetMethod("AvailableDon", Any, null, new[] { typeof(PlayerState) }, null);
         static readonly MethodInfo CanUseV3ActionMethod = G.GetMethod("CanUseV3Action", Any, null, new[] { Go, typeof(int) }, null);
+        static readonly MethodInfo CanUseV3ActionStepMethod = G.GetMethod("CanUseV3ActionStep", Any, null, new[] { typeof(ActivatedCardAction) }, null);
+        static readonly MethodInfo ShowFocusedCardMethod = G.GetMethod("ShowFocusedCard", Any, null, Type.EmptyTypes, null);
 
         static readonly (string name, MemberInfo member)[] Required =
         {
             ("s_EnemySelectedDeck", EnemyDeck), ("lgo_ActionChoices", ActionChoices), ("lgo_TopDeck", TopDeck),
             ("go_Attacker", Attacker), ("go_Defender", Defender), ("go_PendingChoice", PendingChoice),
-            ("lgo_DonToAttach", DonToAttach), ("bOfferingDownside", OfferingDownside),
+            ("lgo_DonToAttach", DonToAttach), ("bOfferingDownside", OfferingDownside), ("lgo_SaveQueue", SaveQueue),
             ("HandleMouseClickCard(GameObject)", ClickCardMethod), ("Rematch()", RematchMethod),
             ("CardCanBlock(GameObject)", CanBlockMethod), ("CardsCounterAmount(PlayerState,GameObject)", CounterAmountMethod),
             ("CheckCardIsViableTargetV3(ActivatedCardAction,GameObject,int)", ViableTargetMethod),
@@ -48,6 +54,10 @@ namespace OptcgBridge
             ("CardCanAttackActive(GameObject)", CanAttackActiveMethod),
             ("AttackTargetIsInvalidDueToField(GameObject)", TargetInvalidByFieldMethod), ("AvailableDon(PlayerState)", AvailableDonMethod),
             ("CanUseV3Action(GameObject,int)", CanUseV3ActionMethod),
+            ("CanUseV3ActionStep(ActivatedCardAction)", CanUseV3ActionStepMethod),
+            ("ShowFocusedCard()", ShowFocusedCardMethod),
+            ("bTopDeckingToTop", TopDeckingToTop), ("V3ArrangingTopDeck(ActivatedCardAction)", ArrangingTopDeckMethod),
+            ("RefreshTopDeckPositions(bool)", RefreshTopDeckMethod),
         };
 
         public static void Validate()
@@ -62,6 +72,11 @@ namespace OptcgBridge
         public static bool Flag(FieldInfo f, GameplayLogicScript gls) => (bool)f.GetValue(gls);
         public static void ClickCard(GameplayLogicScript gls, GameObject go) => ClickCardMethod.Invoke(gls, new object[] { go });
         public static void Rematch(GameplayLogicScript gls) => RematchMethod.Invoke(gls, null);
+        /// <summary>The engine's per-frame hover preview (img_CardPreview) for go_FocusedObject.</summary>
+        public static void ShowFocusedCard(GameplayLogicScript gls) => ShowFocusedCardMethod.Invoke(gls, null);
+        /// <summary>This V3 step lays looked-at cards out to be put back in order (top/bottom of deck, or life).</summary>
+        public static bool ArrangingTopDeck(GameplayLogicScript gls, ActivatedCardAction aca) => (bool)ArrangingTopDeckMethod.Invoke(gls, new object[] { aca });
+        public static void RefreshTopDeck(GameplayLogicScript gls) => RefreshTopDeckMethod.Invoke(gls, new object[] { false });
 
         // The engine only ever evaluates these on cards a player could click in context. Asked about other
         // cards they can throw; a throw means "not a legal choice", exactly as a click there would do nothing.
@@ -73,6 +88,30 @@ namespace OptcgBridge
         public static bool TargetInvalidByField(GameplayLogicScript gls, GameObject target) => Ask(TargetInvalidByFieldMethod, gls, true, target);
         /// <summary>The check ActivateCardAction runs when an ability button is pressed (stricter than the one that shows it).</summary>
         public static bool CanUseV3Action(GameplayLogicScript gls, GameObject card, int index) => Ask(CanUseV3ActionMethod, gls, false, card, index);
+
+        /// <summary>
+        /// False when the ability would end before doing anything: its first step is Required and fails the check
+        /// the engine runs when that step starts (CanUseV3ActionStep, which counts the step's DON!! cost; the
+        /// button check does not). Asked on a probe activation built the way QueueUpV3ActionDetailed builds one.
+        /// </summary>
+        public static bool FirstStepRuns(GameplayLogicScript gls, GameObject card, int index)
+        {
+            var cls = card.GetComponent<CardLogicScript>();
+            var first = cls.V3Actions()[index].steps[0];
+            if (!first.details.Required)
+                return true;  // a failed optional first step is skipped and the ability goes on
+            var probe = new ActivatedCardAction
+            {
+                GLS = gls,
+                iPlayerID = gls.Lps_Players.IndexOf(gls.FindCardOwner(card)),
+                iActorID = cls.myCard.deckUniqueID,
+                iActionIdx = index,
+                iActionStep = 0,
+                llTargetIDs = first.target.Select(_ => new List<int>()).ToList(),
+                lPrevTargets = new List<int>(),
+            };
+            return Ask(CanUseV3ActionStepMethod, gls, false, probe);
+        }
         public static int CounterAmount(GameplayLogicScript gls, PlayerState owner, GameObject go)
         {
             try { return (int)CounterAmountMethod.Invoke(gls, new object[] { owner, go }); }

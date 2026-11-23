@@ -1,0 +1,72 @@
+topic: >-
+  How game AIs combine human or ranked-replay games with self-play reinforcement learning (PPO/actor-critic),
+  especially imperfect-information card games: how the human data is used (direct move copying in the loss vs KL to a
+  frozen human-trained net vs pretraining only vs value only), how strong the pull is, filtering by player skill, what
+  went wrong, and whether it beat self-play alone. Context: One Piece TCG AI on one laptop; PPO self-play with two
+  nets (Rocks and Buggy decks); adding a cross-entropy pull of 0.1 toward ranked players' moves (all skill levels,
+  winners and losers) plus a value loss on ranked results, started at update 600 of an already-trained run, made both
+  nets weaker against their own earlier versions and made Rocks play counters that still lost the battle.
+
+items:
+  - name: AlphaStar
+    category: Human data then self-play
+    description: DeepMind 2019, StarCraft II. Supervised learning on human replays (MMR-filtered), then RL with a KL term to the frozen supervised policy, human-statistics conditioning, league training.
+  - name: Cicero and DiL-piKL
+    category: Human-anchored RL
+    description: Meta 2022, Diplomacy (imperfect info). RL and planning regularized toward a frozen human-imitation anchor policy with a tuned KL strength (arXiv 2210.05492 no-press paper, Cicero Science paper).
+  - name: KL-regularized search toward human play (Jacob et al. 2022)
+    category: Human-anchored RL
+    description: "Modeling Strong and Human-Like Gameplay with KL-Regularized Search" (chess, Go, Hanabi); results by regularization strength, strength vs human-likeness trade-off.
+  - name: Human-regularized PPO for driving (HR-PPO)
+    category: Human-anchored RL
+    description: Cornelisse and Vinitsky, RLC 2024 (arXiv 2403.19648). Self-play PPO plus lambda x KL(pi || pi_BC) to a frozen behavior-cloning net trained on human demos; closest published match to PPO self-play plus a human anchor.
+  - name: Suphx
+    category: Human data then self-play
+    description: Microsoft 2020, Riichi Mahjong (imperfect info, arXiv 2003.13590). Supervised from top-ranked Tenhou players, then self-play policy gradient with entropy regularization, oracle guiding (training sees hidden tiles), global reward prediction; check ablations on whether human data only initializes.
+  - name: AlphaGo (2016)
+    category: Human data then self-play
+    description: Supervised policy from KGS human games, then RL policy gradient. The value net trained on human game outcomes overfit (successive positions in one game are strongly correlated), so they used one position per self-play game; the SL policy was a better search prior than the RL policy.
+  - name: Honor of Kings / JueWu
+    category: Human data then self-play
+    description: Tencent MOBA AI. Supervised learning from human games then large-scale RL; how human data was weighted and whether it was dropped later.
+  - name: Maia (chess)
+    category: Skill filtering
+    description: Human-move prediction by rating band; how the skill level of the imitated players changes what is learned and how strong the copied play is.
+  - name: DouZero and PerfectDou
+    category: Pure self-play card games
+    description: Dou Dizhu card game. DouZero pure self-play Deep Monte-Carlo with no human data; PerfectDou trains with hidden cards visible (perfect-training-imperfect-execution) and plays without them.
+  - name: DeepNash
+    category: Pure self-play imperfect info
+    description: DeepMind 2022, Stratego. Pure model-free self-play with R-NaD (regularized Nash dynamics) on imperfect information; the regularization is toward its own earlier policy, not human data.
+  - name: OpenAI Five
+    category: Pure self-play PPO
+    description: Dota 2. Long-run PPO self-play, failure modes seen, model surgery when changing an already-trained agent.
+  - name: Kickstarting and the forgetting view of fine-tuning
+    category: Methods
+    description: Schmitt et al. 2018 kickstarting (distillation from a teacher with a decaying weight) and "Fine-tuning RL models is secretly a forgetting mitigation problem" (arXiv 2402.02868), which compares a fixed-weight BC loss with kickstarting.
+  - name: Advantage-weighted imitation (AWR, AWAC, CRR)
+    category: Methods
+    description: Copying only offline actions that look better than expected under the learned value; relevance to copying ranked moves of mixed quality.
+  - name: Reincarnating RL
+    category: Methods
+    description: Agarwal et al. 2022. Reusing prior computation, adding data or losses to an already-trained agent (our case: pull started at update 600).
+  - name: BC plus PPO combined-loss studies
+    category: Methods
+    description: PPO+Demonstrations (arXiv 2007.03328, plain BC+PPO failed on some tasks, fixed by demo prioritization) and combined BC+RL losses (arXiv 1910.04281, ad hoc weights); how the BC weight scales against the PPO loss.
+  - name: Collectible card game AIs (Hearthstone, Legends of Runeterra, Magic, Yu-Gi-Oh)
+    category: Card games
+    description: TCG-specific findings, including from-scratch RL for Hearthstone ("Mastering Strategy Card Game (Hearthstone) with Improved Techniques", arXiv 2303.05197) and any use of human or ladder replays.
+  - name: ByteRL and Learning to Beat ByteRL
+    category: Card games
+    description: Legends of Code and Magic (arXiv 2404.16689). BC-then-RL card-game agent strong against humans but highly exploitable; the adversary used BC followed by RL fine-tuning, with a small ablation on BC before RL.
+  - name: Tichu PPO with BC pretraining
+    category: Card games
+    description: Wyss, University of Bern 2024 thesis. PPO with behavior-cloning pretraining on expert data for a four-player imperfect-information card game, small compute; "pretraining only" without a KL term.
+  - name: Big 2 self-play PPO
+    category: Pure self-play card games
+    description: Self-play RL under imperfect information in Big 2 (ICML 2026). Pure PPO self-play card game with entropy regularization, no human data.
+
+execution:
+  batch_size: 4
+  items_per_agent: 2
+  output_dir: ./human_data_with_selfplay/results

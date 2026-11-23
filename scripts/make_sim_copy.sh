@@ -5,7 +5,8 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-ORIG_APP="$HOME/Downloads/1.44a_Mac/OPTCGSim.app"
+# The untouched sim to copy; tests/conftest.py reads the same variable and default.
+ORIG_APP="${OPTCG_ORIG_APP:-$HOME/Downloads/1.45b_Mac/OPTCGSim.app}"
 ORIG_MANAGED="$ORIG_APP/Contents/Resources/Data/Managed"
 SIM_APP="$REPO/sim/OPTCGSim.app"
 BUNDLE_ID="com.Batsu.OPTCGSim.ai"
@@ -29,6 +30,7 @@ rm -rf "$SIM_APP"
 mkdir -p "$REPO/sim"
 ditto "$ORIG_APP" "$SIM_APP"
 plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$SIM_APP/Contents/Info.plist"
+chmod +x "$SIM_APP/Contents/MacOS/OPTCGSim"  # the 1.45b download came without execute bits
 
 echo "== patch game code and install bridge"
 SIM_MANAGED="$SIM_APP/Contents/Resources/Data/Managed"

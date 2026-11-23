@@ -1,8 +1,9 @@
 """Apply the information rules: turn the sim's omniscient state into what one seat may know.
 
 The seat sees the whole board, both trashes, hand sizes, face-up life, both decklists (as counts), and
-opponent hand cards that are known (see RevealTracker). Never: the opponent's other hand cards, any deck
-order, or any face-down life, including its own.
+opponent hand cards that are known (see RevealTracker). Of the decks' order, only the cards it saw go in
+(decks_known.py): its own put-backs, and cards sent from a face-up zone into a deck. Never: the opponent's other
+hand cards, any other deck order, or any face-down life, including its own.
 """
 from __future__ import annotations
 
@@ -66,6 +67,16 @@ class SeatView:
     my_leader_id: str
     opp_leader_id: str
     uid_index: dict[int, CardView] = field(default_factory=dict)
+    # The card whose effect is resolving, and the cards that effect is aimed at (only the ones this seat can see).
+    effect_source: CardView | None = None
+    effect_targets: list[CardView] = field(default_factory=list)
+    # Cards each deck is known (to this seat) to hold: card id -> depths, 0 = the top (decks_known.py).
+    my_deck_known: dict[str, list[int]] = field(default_factory=dict)
+    opp_deck_known: dict[str, list[int]] = field(default_factory=dict)
+    # At a put-back (the actor's own): how many of the shown cards are already placed, first ones first, and whether
+    # they go on top of the deck (else the bottom).
+    placed: int = 0
+    to_top: bool = False
 
 
 def _side(p: dict, index: dict[int, CardView]) -> SideView:
@@ -120,6 +131,16 @@ def build_view(state: dict, seat: int, tracker: RevealTracker, decks: dict[int, 
     my_pool = decks[seat].cards - Counter(c["id"] for c in me_raw["hand"]) - _seen(me_raw)
     opp_pool = decks[1 - seat].cards - _seen(opp_raw) - opp_known
 
+    effect = state.get("effect") or {}
+    tracker.sync(state)
+
+    def deck_known(owner: int, pool: Counter) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for card, depth in tracker.decks.known(owner, seat):
+            if card in pool:  # a card can only be known in the deck if it is one not seen elsewhere
+                out.setdefault(card, []).append(depth)
+        return out
+
     def lookup(uid):
         return index.get(uid) if uid is not None else None
 
@@ -131,4 +152,8 @@ def build_view(state: dict, seat: int, tracker: RevealTracker, decks: dict[int, 
         in_effect=state.get("effect") is not None,
         my_leader_id=me.leader.card_id if me.leader else "", opp_leader_id=opp.leader.card_id if opp.leader else "",
         uid_index=index,
+        effect_source=lookup(effect.get("card")),
+        effect_targets=[v for v in (lookup(u) for u in effect.get("targets") or []) if v is not None],
+        my_deck_known=deck_known(seat, my_pool), opp_deck_known=deck_known(1 - seat, opp_pool),
+        placed=int(state.get("placed") or 0) if shown else 0, to_top=bool(state.get("to_top")) if shown else False,
     )

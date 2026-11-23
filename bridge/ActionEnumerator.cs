@@ -37,7 +37,9 @@ namespace OptcgBridge
             return result;
         }
 
-        public static List<GameAction> Enumerate(GameplayLogicScript gls)
+        /// <param name="aiPicksPutBacks">At a put-back, offer the order (one pick per unplaced card, PutBack.cs).
+        /// False for a person's seat: they drag the cards, and the order is read back from the log afterwards.</param>
+        public static List<GameAction> Enumerate(GameplayLogicScript gls, bool aiPicksPutBacks = true)
         {
             var me = gls.CurrentPlayer();
             var buttons = ActiveButtons(gls).Select(GameAction.ForButton).ToList();
@@ -53,6 +55,11 @@ namespace OptcgBridge
             {
                 if (Engine.Flag(Engine.OfferingDownside, gls))
                     return buttons;
+                if (PutBack.Arranging(gls))
+                {
+                    var unplaced = aiPicksPutBacks ? PutBack.Unplaced(gls) : new List<GameObject>();
+                    return buttons.Concat(unplaced.Count >= 2 ? unplaced.Select(GameAction.Click) : Enumerable.Empty<GameAction>()).ToList();
+                }
                 var targets = TargetCandidates(gls).Where(go => Engine.ViableTarget(gls, gls.acaActive, go));
                 return buttons.Concat(targets.Select(GameAction.Click)).ToList();
             }
@@ -63,13 +70,13 @@ namespace OptcgBridge
                     return MainPhase(gls, me);
                 case GameplayState.Attack_SelectingTarget:
                 {
-                    var targets = AttackTargets(gls).Select(GameAction.Click).ToList();
+                    var targets = AttackTargets(gls, Engine.Object(Engine.Attacker, gls)).Select(GameAction.Click).ToList();
                     // Once an attack is declared the AI commits; Cancel would only let it loop.
                     return targets.Count > 0 ? targets : buttons;
                 }
                 case GameplayState.Attack_HandlingConfusion:
                     return buttons.Concat(Live(me.Lgo_MyHand).Select(GameAction.Click))
-                                  .Concat(AttackTargets(gls).Select(GameAction.Click)).ToList();
+                                  .Concat(AttackTargets(gls, Engine.Object(Engine.Attacker, gls)).Select(GameAction.Click)).ToList();
                 case GameplayState.Attack_WaitOnBlocker:
                     // The window is open only once the engine shows NoBlocker; before that it is still resolving.
                     if (!buttons.Any(b => b.Button == nameof(ButtonChoiceType.NoBlocker)))
@@ -116,11 +123,15 @@ namespace OptcgBridge
                 {
                     if (b.myType == ButtonChoiceType.Deploy)
                         actions.Add(GameAction.Deploy(card));
-                    // The engine shows ability buttons on a looser check than it uses when pressed;
-                    // only offer the ones that will actually activate (the dead-button bug class).
-                    else if (b.myType == ButtonChoiceType.CardAction && Engine.CanUseV3Action(gls, card, b.iChoiceInt))
+                    // The engine shows ability buttons on a looser check than it uses when pressed, and the
+                    // press-time check skips the first step's cost (Buggy's Leader with under 5 DON!!); only
+                    // offer the ones that will actually do something (the dead-button bug class).
+                    else if (b.myType == ButtonChoiceType.CardAction && Engine.CanUseV3Action(gls, card, b.iChoiceInt)
+                             && Engine.FirstStepRuns(gls, card, b.iChoiceInt))
                         actions.Add(GameAction.Ability(card, b.iChoiceInt));
-                    else if (b.myType == ButtonChoiceType.Attack)
+                    // The Attack button also shows when no target is reachable (a just-played [Rush: Character]
+                    // with no rested opposing Character); that attack cancels straight back to this screen.
+                    else if (b.myType == ButtonChoiceType.Attack && AttackTargets(gls, card).Any())
                         actions.Add(GameAction.Attack(card));
                 }
                 if (Progress.Signature(gls) != baseline)
@@ -146,9 +157,8 @@ namespace OptcgBridge
             }
         }
 
-        static IEnumerable<GameObject> AttackTargets(GameplayLogicScript gls)
+        static IEnumerable<GameObject> AttackTargets(GameplayLogicScript gls, GameObject attacker)
         {
-            var attacker = Engine.Object(Engine.Attacker, gls);
             if (attacker == null)
                 yield break;
             var opp = gls.OpponentPlayer();

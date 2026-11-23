@@ -11,16 +11,22 @@ namespace OptcgBridge
     /// </summary>
     internal static class StateWriter
     {
+        /// <summary>Test only (-optcgDebugView): add what the human-seat window shows, after hiding.</summary>
+        public static bool IncludeView;
+
         public static JObject Write(GameplayLogicScript gls)
         {
             var g = gls.gsv_CurrentGame;
-            return new JObject
+            var state = new JObject
             {
                 ["turn"] = g.iTurnNumber,
                 ["turn_player"] = g.iPlayerTurn,
                 ["actor"] = g.iPlayerAction,
                 ["phase"] = gls.e_CurrentState.ToString(),
                 ["counter_amount"] = gls.iCounterAmount,
+                // Field powers follow the turn rule above (saved games from before 2026-11-08 lack this and never
+                // counted DON); Python corrects the old ones when it loads them.
+                ["power_on_owners_turn"] = true,
                 ["effect"] = Effect(gls),
                 ["attacker"] = UidOrNull(Engine.Object(Engine.Attacker, gls)),
                 ["defender"] = UidOrNull(Engine.Object(Engine.Defender, gls)),
@@ -28,6 +34,15 @@ namespace OptcgBridge
                 ["action_choices"] = ActionChoices(gls),
                 ["players"] = new JArray(Player(gls, gls.Lps_Players[0]), Player(gls, gls.Lps_Players[1])),
             };
+            if (PutBack.Arranging(gls))
+            {
+                // a put-back: the first "placed" shown cards are already in order, and whether they go on top
+                state["placed"] = PutBack.Placed(gls);
+                state["to_top"] = PutBack.ToTop(gls);
+            }
+            if (IncludeView && HiddenView.Instance != null)
+                state["view"] = HiddenView.Instance.DebugView();
+            return state;
         }
 
         static JObject Player(GameplayLogicScript gls, PlayerState p)
@@ -38,7 +53,7 @@ namespace OptcgBridge
                 ["leader"] = p.Lgo_MyLeader != null && p.Lgo_MyLeader.Count > 0 ? Card(gls, p.Lgo_MyLeader[0], onField: true) : null,
                 ["characters"] = Cards(gls, p.Lgo_MyDeploy, onField: true),
                 ["stage"] = Cards(gls, p.Lgo_MyStage, onField: true),
-                ["hand"] = Cards(gls, p.Lgo_MyHand, onField: false),
+                ["hand"] = HandCards(gls, p),
                 ["life"] = Cards(gls, p.Lgo_MyLifeDeck, onField: false),
                 ["trash"] = Cards(gls, p.Lgo_MyTrash, onField: false),
                 ["deck"] = Cards(gls, p.Lgo_MyDeck, onField: false),
@@ -46,6 +61,20 @@ namespace OptcgBridge
                 ["don_active"] = donArea.Count(d => d != null && !d.GetComponent<CardLogicScript>().myCard.bTapped),
                 ["don_rested"] = donArea.Count(d => d != null && d.GetComponent<CardLogicScript>().myCard.bTapped),
             };
+        }
+
+        /// <summary>Hand cards, each with "counter": what using it as a counter adds now, as the engine computes it
+        /// (conditions included; 0 for cards without one, and for events, whose counter is an effect).</summary>
+        static JArray HandCards(GameplayLogicScript gls, PlayerState p)
+        {
+            var cards = new JArray();
+            foreach (var go in (p.Lgo_MyHand ?? new List<GameObject>()).Where(go => go != null))
+            {
+                var card = Card(gls, go, onField: false);
+                card["counter"] = Engine.CounterAmount(gls, p, go);
+                cards.Add(card);
+            }
+            return cards;
         }
 
         static JArray Cards(GameplayLogicScript gls, List<GameObject> zone, bool onField) =>
@@ -59,8 +88,10 @@ namespace OptcgBridge
             int power = def?.cardPower ?? 0, cost = def?.cardCost ?? 0;
             if (onField)
             {
-                // Current values include buffs and DON; printed values are kept for hidden or zoned cards.
-                try { power = gls.CardPower(go, bAttacking: false); } catch { }
+                // Current values, as the engine's own effect checks take them: on the owner's turn with attached DON
+                // and [Your Turn] effects, on the other turn with [Opponent's Turn] effects. Printed values are kept
+                // for hidden or zoned cards.
+                try { power = gls.CardPower(go, gls.CardOwnersTurn(go)); } catch { }
                 try { cost = gls.GetCardCost(go); } catch { }
             }
             return new JObject
@@ -95,7 +126,11 @@ namespace OptcgBridge
             return result;
         }
 
-        /// <summary>The effect being resolved, if any: whose card and which step. Null in plain phase decisions.</summary>
+        /// <summary>The effect being resolved, if any: whose card, which step, and what it is aimed at. Targets are
+        /// the engine's chosen targets for this effect (V3 cards keep them as card ids per target slot, older cards as
+        /// objects), the previous step's targets, and the cards a Kyo-style "instead" effect would save (the save
+        /// queue): distinct, in that order. Null in plain phase decisions. Python keeps only targets the deciding
+        /// seat can see.</summary>
         static JToken Effect(GameplayLogicScript gls)
         {
             var aca = gls.acaActive;
@@ -103,7 +138,30 @@ namespace OptcgBridge
                 return JValue.CreateNull();
             GameObject actor = null;
             try { actor = aca.ActorObject(); } catch { }
-            return new JObject { ["card"] = UidOrNull(actor), ["step"] = aca.iActionStep };
+            var targets = new JArray();
+            var seen = new HashSet<int>();
+            void AddId(int id)
+            {
+                if (id != 0 && seen.Add(id))
+                    targets.Add(id);
+            }
+            void Add(GameObject go)
+            {
+                if (go != null && go.GetComponent<CardLogicScript>() != null)
+                    AddId(Engine.Uid(go));
+            }
+            foreach (var slot in aca.llTargetIDs ?? new List<List<int>>())
+                foreach (var id in slot ?? new List<int>())
+                    AddId(id);
+            Add(aca.goMainTarget);
+            foreach (var go in aca.lgoTargets ?? new List<GameObject>())
+                Add(go);
+            foreach (var id in aca.lPrevTargets ?? new List<int>())
+                AddId(id);
+            Add(aca.goSaveTarget);
+            foreach (var go in Engine.List(Engine.SaveQueue, gls) ?? new List<GameObject>())
+                Add(go);
+            return new JObject { ["card"] = UidOrNull(actor), ["step"] = aca.iActionStep, ["targets"] = targets };
         }
     }
 }

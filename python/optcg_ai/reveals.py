@@ -5,9 +5,12 @@ owner 2 = seat 1. Zones: 0 deck, 1 hand, 2 characters, 3 life, 6 trash, 7 stage,
 """
 from __future__ import annotations
 
+import copy
 import re
 from collections import Counter, deque
 from dataclasses import dataclass
+
+from optcg_ai.decks_known import DeckTracker
 
 HAND, DECK, LIFE = 1, 0, 3
 PUBLIC_ZONES = {2, 6, 7, 8}
@@ -26,7 +29,9 @@ class _HandEntry:
 
 
 class RevealTracker:
-    """known_in_hand(seat) = cards in `seat`'s hand that the other seat has seen and not seen leave.
+    """known_in_hand(seat) = cards in `seat`'s hand that the other seat is sure are still there (seen entering, and no
+    leave since that could have been them). A face-down leave forgets one copy of each known card, because the other
+    seat can't tell which one went.
 
     trust_visibility_flags: use the RZ1 vp/ve flags for draws from deck or life. True only for real
     multiplayer logs. In solo mode (all training games) the sim shows both hands face up, so every draw
@@ -38,6 +43,7 @@ class RevealTracker:
         self.reset()
 
     def reset(self) -> None:
+        self.decks = DeckTracker()  # which cards each deck is known to hold, and where (decks_known.py)
         self._known = [Counter(), Counter()]
         self._pending: list[list] = []  # [card_id, moves_left]: revealed, not yet seen entering a hand
         self._recent: deque[_HandEntry | None] = deque(maxlen=REVEAL_WINDOW)  # last moves; hand entries kept
@@ -45,7 +51,26 @@ class RevealTracker:
     def known_in_hand(self, seat: int) -> Counter:
         return +self._known[seat]
 
+    def redacted(self, viewer: int) -> RevealTracker:
+        """A copy holding only what `viewer` can know, to deal guessed games from (the live tracker reads every log
+        line, both seats', with real card ids):
+        - deck cards known only to the other seat (its put-backs, cards it put in from its hand) become unknown;
+        - the other seat's recent unseen draws are forgotten, so a reveal in a guessed game can't be matched to the
+          card he really drew.
+        Kept: cards known in either hand (both seats saw them), pending reveals (logged for both), the viewer's own
+        draws, and whether a put-back is under way (its effect is public)."""
+        out = copy.deepcopy(self)
+        out.decks = self.decks.redacted(viewer)
+        out._recent = deque((e if e is None or e.known or e.seat == viewer else None for e in out._recent),
+                            maxlen=REVEAL_WINDOW)
+        return out
+
+    def sync(self, state: dict) -> None:
+        """Check the deck tracking against this board (each deck's count)."""
+        self.decks.sync(state)
+
     def feed(self, lines: list[str]) -> None:
+        self.decks.feed(lines)
         for line in lines:
             if line.startswith("RZ1|"):
                 self._move(line)
@@ -86,8 +111,15 @@ class RevealTracker:
             if known:
                 self._known[seat][card] += 1
             entry = _HandEntry(seat, card, known)
-        elif oz == HAND and dz != HAND and self._known[seat][card] > 0:
-            self._known[seat][card] -= 1
+        elif oz == HAND and dz != HAND:
+            other_sees = vp if seat == 1 else ve
+            if dz in PUBLIC_ZONES or (self.trust_visibility_flags and other_sees):
+                if self._known[seat][card] > 0:
+                    self._known[seat][card] -= 1
+            else:  # left face down: the other seat can't tell which card went, so any known one may have
+                for c in self._known[seat]:
+                    if self._known[seat][c] > 0:
+                        self._known[seat][c] -= 1
         self._recent.append(entry)
         for p in self._pending:
             p[1] -= 1
