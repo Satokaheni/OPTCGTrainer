@@ -10,3 +10,7 @@ __pycache__/
 
 # Plan workspaces (ledgers, briefs, snapshots, review diffs): local scratch, hundreds of MB.
 /.superpowers/
+
+# Kept on this Mac only, out of the public repo: the sim patcher and the replay collector.
+/patcher/
+/scripts/replays/
