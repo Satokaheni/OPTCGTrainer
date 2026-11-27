@@ -1,209 +1,135 @@
-# OPTCG self-play AI
+# OPTCG Trainer
 
-Trains AI players for the One Piece Card Game by having them play each other through OPTCGSim's own rules engine, headless, on this Mac. Milestone 1 is Rocks (OP17-039) vs Zach's Buggy list.
+AI opponents for the One Piece Card Game, trained by self-play, plus a Rust rules engine built so they can think ahead.
 
-- Design: `docs/superpowers/specs/2026-11-06-rocks-buggy-selfplay-design.md`
-- Background research: `~/Work/optcg-recon/RECON.md`
+The first AI plays Rocks (OP17-039) against a Buggy deck. Red/Green Luffy and Green/Yellow Robin come next. This is a fan project, not affiliated with Bandai or with the OPTCGSim simulator.
 
-## How it works
+## What's in it
 
-- `scripts/make_sim_copy.sh` copies OPTCGSim into `sim/` and patches the copy's game code.
-  - The copy loads `bridge/` (C#) and never uploads anything (match logs, analytics, reports).
-  - It has its own app ID, so its data lives in `~/Library/Application Support/com.Batsu.OPTCGSim.ai`, apart from the real install.
-  - The original in `~/Downloads` is never modified.
-- The bridge plays solo games. At each real decision it sends Python the game state and the exact legal moves, using the engine's own checks, then plays the move Python picks.
-- Python (`python/optcg_ai/`) does the rest:
-  - applies the information rules: no peeking at the opponent's hand, deck order or face-down life;
-  - runs one network per deck;
-  - trains them against each other with PPO.
-- What a network sees of each card it may know about: its printed stats, a learned vector for that card, its zone and state (power, cost, rested, DON, sick, negated), whether it is attacking, being attacked, or the source or a target of the effect being resolved, and its official text. The text is read word by word, in four parts (name, types, effect, trigger): timing tags like `[On Play]` are one word each, numbers keep their exact values ("cost 8 or less" stays 8), and types and names inside the text (`{Cross Guild}`, `[Buggy]`) are the same words as the cards' own types and names. A card the seat can't identify has no text. `rocks_v1`'s networks predate this and still load and play as they were.
+| Part | Folder | What it does |
+|---|---|---|
+| Self-play trainer | `python/optcg_ai/` | PPO with a league of past checkpoints and one policy-value network per deck. The network reads each card's official text. It learns from self-play, from games people play against it, and optionally from recorded ranked games. |
+| Look-ahead | `python/optcg_ai/lookahead/` | Search at play time, in the spirit of AlphaZero but for a game with hidden cards (see below). |
+| Rules engine | `engine/` | Our own engine in Rust: the official Comprehensive Rules, an effect interpreter, seat copies, a checker that replays recorded simulator games, and a test board. See [engine/README.md](engine/README.md). |
+| Simulator bridge | `bridge/` | C# that runs inside the OPTCGSim fan simulator. It sends Python the game state and the exact legal moves, plays the move Python picks, and lets a person play against the AI in the sim's own window. |
+| Decks | `decks/` | Rocks, Buggy, Luffy and Robin. |
+| Designs and plans | `docs/` | The roadmap, plus a design and a step-by-step plan for every piece, with the decisions and review notes kept beside them. |
+| Research | `lookahead_hidden_card_games/` | A survey of 22 approaches to search in hidden-information games (determinization, information-set MCTS, ReBeL, Student of Games, Gumbel AlphaZero and more) that the look-ahead design draws on. |
 
-## Setup
+## How it fits together
 
-```bash
-scripts/make_sim_copy.sh
+```
+OPTCGSim (a patched local copy)               Rust engine (engine/)
+  └─ bridge/ (C#)                               └─ seat copies, fast play-outs
+       │ state + legal moves, JSON over TCP          │ Python link (milestone E3, next)
+       ▼                                             ▼
+python/optcg_ai: server → policy-value nets → PPO trainer, league, play sessions
+                                 └─ lookahead/: guessed games, lethal check, search
 ```
 
+Training runs through the simulator today: four headless copies on one Mac. The Rust engine is taking over from it. It already plays every Rocks and Buggy card by the official rules, at about 376,000 rules steps a second on one core. It replays 1,000 recorded simulator games, and every difference from the sim is listed and explained. Its Python link is next.
+
+## Hidden information
+
+The AI sees only what its seat could see: never the opponent's hand, deck order or face-down Life. That holds in its inputs, in its training data and inside the look-ahead. Recorded games that show both hands are cut down to one seat's view before anything learns from them. The engine keeps the same rule: a seat copy of a game holds none of the real game's hidden cards.
+
+## The look-ahead
+
+On its own, the network mistimes counters. From one look at the board it can't work out how much DON!! the opponent can still attach, or how many attackers are left. So the look-ahead thinks ahead at every decision, on its own turn and the opponent's:
+
+1. **Guessed games.** It deals many copies of the current game as its seat sees it. The cards it can't see are redrawn from the opponent's decklist, minus every card already seen.
+2. **Lethal check.** When the opponent could win this turn, it first looks for a choice that stops every winning line.
+3. **Step 1: flat search.** Each candidate move is played forward in the guessed games, with the trained networks playing both sides, to a stopping point where the position is scored. The move with the best average wins.
+4. **Step 2: a search tree.** Gumbel AlphaZero-style search, made for a small number of simulations. It ships only if it beats step 1.
+5. **A clock.** It gets 15 minutes per game for its own-turn decisions, like a ranked player.
+
+Built so far: the guessed games, the lethal check, the clock, step 1 and the agent that runs them, all tested on a small toy game. Running them on real positions waits on the engine's Python link. Design: [docs/superpowers/specs/2026-11-21-lookahead-design.md](docs/superpowers/specs/2026-11-21-lookahead-design.md). Plan: [docs/superpowers/plans/2026-11-21-lookahead.md](docs/superpowers/plans/2026-11-21-lookahead.md).
+
+## What you need
+
+- macOS. Everything was built and tested on an Apple Silicon Mac.
+- Python 3.12 or later, with [uv](https://docs.astral.sh/uv/).
+- Rust (stable), for the engine.
+- The .NET SDK, for the bridge.
+- OPTCGSim 1.45b for Mac, for anything that runs through the simulator.
+
+### Not in this repo
+
+- **OPTCGSim itself.** It is someone else's program; get it from its own site.
+- **The sim patcher.** The bridge runs in a patched copy of the sim, one that loads the bridge and sends nothing off the machine. The patcher isn't published, so `scripts/make_sim_copy.sh` won't work from a fresh clone.
+- **`data/cards_dump.jsonl`**: the card and effect data, dumped from the sim by the bridge.
+- **`data/card_text.jsonl`**: the official card text. Make it with `scripts/fetch_card_text.sh` (about 1 MB, one page a second from the official card list).
+- **`runs/`**: checkpoints, saved games and reports.
+
+The trainer and the engine both load the two data files, so neither runs without them. Some engine tests also replay saved games from `runs/`. For now, most of this repo is for reading: the code, the tests and the designs.
+
+## Quick start
+
+With the data files in `data/`. Python, from `python/`:
+
 ```bash
-cd python && uv sync
+uv sync
+uv run pytest
+uv run pytest -m sim
 ```
 
-Card text comes from the official card list (en.onepiece-cardgame.com), saved once to `data/card_text.jsonl` (about 1 MB, 63 page reads a second apart). Rerun it when new sets come out:
+The first `pytest` runs the unit tests. The second runs the real-sim tests and needs the patched sim in `sim/`.
+
+Engine, from `engine/`:
 
 ```bash
-scripts/fetch_card_text.sh
+cargo test --workspace --exclude optcg_app -q
+./play.sh
 ```
 
-Rerun `make_sim_copy.sh` after changing `bridge/` or after a sim update. Its `check` step fails loudly if the sim changed something the patch relies on. It copies `~/Downloads/1.45a_Mac/OPTCGSim.app`; set `OPTCG_ORIG_APP` to build from another version (the tests read the same variable). The training card database (`data/cards_dump.jsonl`) stays the 1.44a dump, so card indices stay stable across sim versions: 1.45a adds the OP18 cards and changes no card in the Rocks or Buggy lists.
+`play.sh` builds and opens the test board, where you play the random bot on the Rust engine.
 
-## Train
-
-```bash
-scripts/train.sh --run rocks_v1
-```
-
-Useful flags:
-
-- `--workers 4`: sim copies at once (4 is about this Mac's limit)
-- `--games-per-update 64`
-- `--eval-every 10`
-- `--max-hours 8`
-- `--max-games 12400`: stop after this many training games
-- `--stop-when-done`
-- `--max-decisions 1500`: a game that runs this long is cut off and scored as a loss for whoever made most of its last 200 decisions, so dragging out a lost game never pays
-- `--max-abort-rate 0.05`: the watchdog (below) stops the run when more of the last 200 games than this were cut off or aborted
-- `--restore-to clean` (or an update number): rewind the run to its last clean checkpoint and continue from there
-- `--device mps`: run updates on the GPU; inference stays on CPU
-
-Everything for a run goes in `runs/<run>/`:
-
-- `metrics.csv`: one row per update
-- `tb/`: TensorBoard charts
-- `checkpoints/<player>@latest.pt`: weights plus optimizer, what `--resume` loads
-- `checkpoints/<player>@<update>.pt`: weights-only snapshots, used as league opponents and for the 50-update look-back. Older ones are pruned to every 50th update.
-- `state.json`
-- `sim_logs/`: each sim copy's debug log, deleted when the copy is recycled (every 250 games) or the run stops. A copy that crashes leaves `worker<i>.crash.log` (its last 5 MB).
-- `events.log`
-- `DONE.json`: written when the matchup is done
-
-The first `rocks_v2` run (both players new, reading card text) has a fixed budget, then a report before anything longer:
+Training, play and reports, from the repo root (these need the patched sim):
 
 ```bash
-scripts/train.sh --run rocks_v2 --max-games 12400 --max-hours 5
-```
-
-## Monitor
-
-```bash
-cd python && uv run tensorboard --logdir ../runs
-```
-
-Or read `runs/<run>/metrics.csv`. The columns that matter:
-
-| Column | Meaning |
-| --- | --- |
-| `eval_meta_vs_random`, `eval_buggy_vs_random` | Each player's win rate against a random-move opponent. Should climb toward 1.0 early. |
-| `selfplay_meta_winrate` | The meta deck's win rate in current-vs-current games (last 500). Expected near 0.453 for Rocks vs Buggy (TCG Match Making data). |
-| `improve_meta`, `improve_buggy` | Each player compared with its own checkpoint from 50 updates earlier, against the same opponent. 0.5 means no change. |
-| `done` | 1 once both improvement scores are ≤ 0.55 on two evals in a row and self-play is within ±0.05 of the expected rate. |
-| `noops`, `stalls`, `aborts`, `disconnects` | Health counters. These should stay near zero. |
-
-### Watchdog
-
-A run stops itself, with a checkpoint and a Mac notification, when:
-
-- more than 5% of the last 200 games were cut off or aborted (every case so far was a bridge bug: a button that does nothing, which the policy learned to press);
-- the sim no longer matches the bridge, sim copies keep crashing, or a PPO update diverges;
-- copying is hurting Buggy or Rocks (exit code 6): the message starts `copying is hurting <who> (<pulls>): `. It covers Rocks when a ranked pull is on (`--ranked`), and Buggy when either pull is on (his games, ranked games); the message names the pulls. While a player's updates pull it toward those decisions, how sure it is of its own self-play moves (`buggy_sureness` / `meta_sureness` in `metrics.csv`) falls more than 10 points below the look-back snapshot's on the same decisions, or from update 50 its `improve_buggy` / `improve_meta` is below 0.5 by more than noise on two evals in a row. This halt needs no code fix but a decision, and the run stays stopped until Zach and Claude make it. If the pull itself is too strong, with no bug, the run stays stopped and Zach decides: don't relaunch with a lower pull without him. Don't restart with `--restore-to clean`: the checkpoint where it tripped counts as clean (no game was cut off), and `--resume` keeps the old best, so either would trip again. Once Zach has decided, rewind to the last eval before the falling sureness started, with less copying (or none). If it was Buggy's `buggy_sureness` (his games):
-
-  ```bash
-  scripts/train.sh --run rocks_v2 --restore-to <update> --retry-unchanged --imitation-coef 0.05
-  ```
-
-  If it was Rocks's `meta_sureness` (the ranked pull), lower or drop the ranked pull the same way, with `--ranked` as an absolute path:
-
-  ```bash
-  scripts/train.sh --run rocks_v2 --restore-to <update> --retry-unchanged --ranked-coef 0.05 --ranked /Users/zachstallbohm/Work/optcg-ai/data/replays/examples
-  ```
-
-  The tripwire's best then counts only evals up to that update.
-
-The reason is in the notification and in `events.log` (`stopping: ...`), including what the cut-off games kept repeating and the last clean checkpoint. A checkpoint is clean when no game was cut off since the one before it; `state.json` lists them under `clean`, and the newest is never pruned. After fixing the cause, rebuild the sim copy and rewind:
-
-```bash
-scripts/train.sh --run rocks_v1 --restore-to clean
-```
-
-That loads the clean snapshot's weights with fresh optimizers, deletes the later snapshots, moves the later `metrics.csv` rows to `metrics.rolled_back.csv`, and trains on from there with the watchdog on. The game and hour counts go back to that snapshot too, so `--max-games` and `--max-hours` count only the training the weights kept. A restore also starts a new lineage: games Zach played against a Rocks the restore threw away are no longer reused by Rocks (Buggy and the you bot still copy his decisions in them).
-
-A restart without a fix would only break the same way, so a run that stopped itself writes `halt.json` (the reason, plus a hash of the patched sim, the bridge and the trainer source) and refuses `--resume` or `--restore-to` until one of those has changed. A halt that needed no code change (sim copies crashing because the Mac ran low on memory, say) restarts with `--retry-unchanged`. Each restart after a halt appends a line to `halts.jsonl`: when it stopped, why, where it restarted from, and which files changed.
-
-When Claude starts the run as a background task in its session, the run ending wakes Claude, which follows the loop: read the reason, find the cause, fix it with a failing test first, rebuild the sim copy, restore to the last clean checkpoint, restart in the background. If the cause can't be found or the fix needs a decision only you can make, the run stays stopped and Claude tells you.
-
-## Stop and resume
-
-Stop with Ctrl-C, or let `--max-hours` / `--stop-when-done` end the run. For a run started in the background, stop the trainer's Python process (not the `caffeinate`/`uv` wrappers):
-
-```bash
-pkill -TERM -f 'bin/python3 -m optcg_ai.train --run rocks_v1'
-```
-
-Either way it finishes the update in progress (this can take a few minutes), writes a checkpoint, and shuts down the sim copies. Continue with:
-
-```bash
-scripts/train.sh --run rocks_v1 --resume
-```
-
-## Play against the AI
-
-Play your Buggy list against the latest Rocks AI in a window of the patched sim. Stop any training run on the same run first: both write the same checkpoints.
-
-```bash
+scripts/train.sh --run rocks_v1 --max-hours 5
 scripts/play.sh --run rocks_v1
+scripts/report.sh --run rocks_v1
 ```
 
-That is a batch of 6 games; `--games N` for another number. Going first alternates game by game, carrying on from your earlier sessions (`play_record.json`), so you go first in your very first game and a batch stays half first, half second.
+`play.sh` opens the sim's window to play Buggy against the latest Rocks AI. `report.sh` measures a run against a fixed baseline. The full guide, with every flag, the watchdog that stops bad runs, and resuming, is [docs/training-guide.md](docs/training-guide.md).
 
-In the window:
+## Layout
 
-- You are the bottom seat. Rocks's hand, both decks and face-down life show card backs, its search results stay hidden, and its moves come about one second apart.
-- Rocks only moves on its own decisions. Your clicks only count on yours: during Rocks's turn the window ignores them, so the trash viewer opens only on your own decisions.
-- Concede (where Back to Main was) ends the game as a loss; it still counts and trains Rocks.
-- Removed: turn restart/back/forward, save-state, Cancel Match, Download Combat Log (it would show Rocks's draws), bug-report and OPBounty.
-- Take as long as you like on a decision. The window only gives up if it hears nothing for 15 minutes; that game is dropped and a new window opens for the next one.
-
-Neither AI changes during a session: you play the same Rocks in every game of the batch. After each game you get a notification with the result and your record, e.g. "You won going first. Record 2-1 (first 1-1, second 1-0)", and the game is saved to `runs/<run>/human_games/` (every move, with the options you had, and Rocks's moves with the probability and value it gave them). The next game starts straight away.
-
-Your games train the AIs later, in self-play (`scripts/train.sh --run <run> --resume`):
-- Rocks trains on each of your games in its next 10 updates (`--human-reuse-updates`), next to its self-play games. (Learning from one game at a time pushed down every move of each loss, good ones included, and made it much weaker.)
-- `--ranked DIR` adds a small pull toward ranked-replay examples (`--ranked-coef 0.1`, `--ranked-passes 0.1`) to each trained player's PPO updates; without it a run is unchanged. A frozen player gets none. The path must be absolute (`train.sh` runs from `python/`, so a repo-relative path points at the wrong folder); a missing folder, or one with no usable day for any trained player, refuses to start.
-- Buggy is pulled toward your decisions with a real choice only inside its PPO updates, at weight 0.1 and about one pass over them per update (`--imitation-coef`, `--imitation-passes`), so its own games keep it playing well. (Copying on its own made it close to random: 0% against Rocks.) The tripwire above stops a run if the pull hurts. Your first 6 games (2026-11-07) were saved before the bridge reported effect targets, so on those decisions no card is marked as an effect's target; later games carry the mark.
-
-After the batch, the "you" bot (trained only to copy you) is rebuilt from the current Buggy and copies all your decisions so far (`--you-bc-epochs 8`). It and the Buggy AI then play Rocks (`--measure-games 200` each); the you bot joins Rocks's training (20% of its games) only if it wins at least as often as the Buggy AI (`checkpoints/you_admission.json`).
-
-A broken game (a crash, the window closed, a state where you can't act for a while, or 15 minutes with no move) is dropped: nothing saved, a line in `runs/<run>/play_broken.log` (the window's log stays in `runs/<run>/play_logs/`), and the next game uses the same first player. Two broken games in a row end the session. A click the bridge can't record (Cancel after Attack, an ability that can't run) just happens as it would in the sim; it isn't recorded and never breaks the game. Ctrl-C stops after the current game. A run with a pending `halt.json` refuses to start a session until training has been fixed and rewound (`--restore-to clean`).
-
-After the batch it writes `runs/<run>/sessions/<date-time>.md`:
-
-- your record, split by going first and second;
-- how many of your decisions the you bot copied, and how often it picked what you picked on this session's games before training on them;
-- the you bot's and the Buggy AI's win rates against Rocks, each with its ±95% range, and whether the you bot joins Rocks's training.
-
-`runs/<run>/play_record.json` keeps every game's result across sessions.
-
-## Training report
-
-Before you play again, and before any overnight run, compare a run with `rocks_v1` at update 127:
-
-```bash
-scripts/report.sh --run rocks_v2
+```
+bridge/        C# bridge that runs inside the sim
+decks/         deck lists
+docs/          roadmap.md, training-guide.md, designs (superpowers/specs/) and plans (superpowers/plans/)
+engine/        Rust rules engine: crates/, docs/differences.md, reports/
+python/        the AI: the optcg_ai package and its tests
+scripts/       train, play, report, build the sim copy, fetch card text
+lookahead_hidden_card_games/   the search survey
+human_data_with_selfplay/      outline for a survey on mixing human games into self-play
 ```
 
-It plays about 800 headless games (about 20-25 minutes on 4 sim copies) and writes `runs/<run>/reports/<date-time>.md`:
+Every piece was designed and planned in writing before it was built, then reviewed. `docs/superpowers/` holds those documents; the folder is named after the Claude Code workflow that produced them.
 
-- Rocks's self-play win rate against the expected 45.3%;
-- the new Buggy against the old Rocks, the new Rocks against the old Buggy, and the old pair (200 games each, ±95%), with whether "today's level" is reached (new Buggy at least 11%, new Rocks at least 89%);
-- the misplays you listed, counted for both players in 100 new and 100 old self-play games and in your games: DON on a card that already attacked, DON on a character played that turn, attacks into higher power, counters that couldn't stop the hit, a "during this battle" boost on a card not in the battle, removal aimed at a character while Kyo is active;
-- how Buggy treats Alvida (taken when on offer, discarded or trashed), new and old, and its chance on your Alvida picks (it trains on those, so that one may be memory);
-- how sure Buggy is of its own moves, new and old;
-- any card whose official text disagrees with the sim's effect data.
+## Status and roadmap
 
-## Next decks
+Done:
 
-Next comes Luffy, then Robin. A new deck's player starts from the Rocks player's weights; Buggy keeps its own:
+- Self-play training for Rocks against Buggy, with a league and a watchdog.
+- Playing against the AI in the sim's window, with those games feeding back into training.
+- Reading the official card text, and learning from recorded ranked games.
+- Engine milestones E1 (every Rocks and Buggy card, checked against 1,000 simulator games) and E2 (the test board).
+- The look-ahead's first phase.
 
-```bash
-scripts/train.sh --run luffy_v1 --players '{"luffy_rg": "decks/luffy_rg.txt", "buggy_user": "decks/buggy_user.txt"}' --meta luffy_rg --expected-meta-winrate 0.608 --warm-start '{"luffy_rg": "runs/rocks_v1/checkpoints/rocks@<N>.pt", "buggy_user": "runs/rocks_v1/checkpoints/buggy_user@<N>.pt"}'
-```
+Next:
 
-## Tests
+1. E3: the engine's Python link.
+2. The look-ahead on real positions, then on in every game against a person, then the search tree.
+3. Training on the engine instead of the sim.
+4. Replays you can step back through and retry from any decision.
+5. A game review that points out mistakes.
+6. Luffy and Robin.
 
-```bash
-cd python && uv run pytest
-```
+Details: [docs/roadmap.md](docs/roadmap.md).
 
-```bash
-cd python && uv run pytest -m sim
-```
+## Credits
 
-The first command runs the unit tests. The second runs the real-sim tests and needs `sim/`.
+One Piece and the One Piece Card Game belong to their owners (Eiichiro Oda/Shueisha, Toei Animation, Bandai). OPTCGSim is a separate fan project by its own author. This project is not affiliated with or endorsed by any of them.
