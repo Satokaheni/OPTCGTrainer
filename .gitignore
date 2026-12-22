@@ -14,3 +14,8 @@ __pycache__/
 # Kept on this Mac only, out of the public repo: the sim patcher and the replay collector.
 /patcher/
 /scripts/replays/
+
+# Backups of the engine and the bridge before each update: local only.
+docs/superpowers/plans/.*.tgz
+# Pictures of the board that show real card art: card pictures stay on this Mac.
+docs/superpowers/specs/2026-12-20-playing-page-pictures/*.png
