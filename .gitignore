@@ -18,4 +18,4 @@ __pycache__/
 # Backups of the engine and the bridge before each update: local only.
 docs/superpowers/plans/.*.tgz
 # Pictures of the board that show real card art: card pictures stay on this Mac.
-docs/superpowers/specs/2026-12-20-playing-page-pictures/*.png
+docs/superpowers/specs/*playing-page-pictures*/*.png
