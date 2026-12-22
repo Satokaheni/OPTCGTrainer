@@ -53,6 +53,11 @@ impl Game {
                 self.move_noted(top, ZoneKind::Life, Place::First, ev);
             }
         }
+        // No effect has run yet, so power "for this turn" is only what a table imported at the opening was
+        // matched to (`match_shown_power`): it was read before any turn and is not the first turn's.
+        for c in &mut self.cards {
+            c.power_this_turn = 0;
+        }
         self.begin_turn(first, ev);
     }
 
@@ -61,9 +66,17 @@ impl Game {
         self.turn += 1;
         self.turn_player = seat;
         // CR 10-2-13: [Once Per Turn] counts per turn, for both players' cards (sim
-        // `PlayerTurn_Untap` 30193 refreshes both), and so does the turn's history.
+        // `PlayerTurn_Untap` 30193 refreshes both), and so does the turn's history. The same
+        // refresh (`RefreshCardOncePerTurns` 7230) ends a base power an effect set and the
+        // [Banish], [Double Attack] and "can also attack active Characters" an effect gave, which only matter in
+        // their owner's turn.
         for c in &mut self.cards {
             c.used = 0;
+            c.end_queued = 0;
+            c.base_power_change = 0;
+            c.banish = false;
+            c.double_attack = false;
+            c.can_attack_active = false;
         }
         self.history = Default::default();
         ev.push(Event::TurnStarted {
@@ -101,30 +114,63 @@ impl Game {
         for uid in on_field {
             let c = self.card_mut(uid);
             returned += std::mem::take(&mut c.don);
-            c.rested = false;
+            // CR 6-2-3: a frozen card stays as it is, and the mark ends (sim 8369, 8393).
+            if std::mem::take(&mut c.frozen) {
+                // stays as it is
+            } else {
+                c.rested = false;
+            }
             // CR 3-7-4 only bars attacking, which needs the owner's own turn, so this matches the
             // sim's lifetime: sick through the opponent's turn, cleared at the owner's refresh.
             c.sick = false;
+            c.first_turn = false;
         }
         if returned > 0 {
             ev.push(Event::DonReturned { seat, n: returned });
         }
+        // A held rested DON!! stays rested, and every hold ends (sim 8404).
+        let held = std::mem::take(&mut self.held[seat.index()]);
         let don = &mut self.don[seat.index()];
-        don.active += don.rested + returned;
-        don.rested = 0;
+        don.active += don.rested - held.rested + returned;
+        don.rested = held.rested;
         ev.push(Event::Refreshed { seat });
     }
 
-    /// The End Phase (CR 6-6), then the other player's turn. No [End of Your Turn] effects exist
-    /// yet. Effects that last "during this turn" end (CR 6-6-1-3), and a "can't attack" ends at the
-    /// end of its card's owner's turn, as the sim clears it then (`CheckEndOfTurnActions` 23608).
-    pub(super) fn end_turn(&mut self, ev: &mut Vec<Event>) {
+    /// The End Phase (CR 6-6), then the other player's turn. The turn player's [End of Your Turn]
+    /// effects wait first, and the turn ends when nothing waits any more (`finish_end_turn`, from
+    /// `settle`, which first looks again for effects that the ones resolved made possible).
+    /// Effects that last "during this turn" end (CR 6-6-1-3). What lasts to the end of its
+    /// card's owner's turn ends only at the end of a turn of that owner, as the sim clears it then
+    /// (`CheckEndOfTurnActions` 23608, 23636, 23669): a "can't attack", a negation, and the mark on
+    /// a Leader that stops its owner's [On Play] effects. A [Blocker] given until the end of the
+    /// opponent's turn ends at the end of any turn that isn't its owner's
+    /// (`CheckOpponentEndOfTurnActions` 23525), and so does power given to the same moment
+    /// (`cardPowerToOppTurnEnd` 24672); what was given in a turn that isn't its owner's lasts
+    /// through the next such turn (D036).
+    pub(super) fn end_turn(&mut self, _ev: &mut Vec<Event>) {
+        self.step = Step::EndingTurn;
+        self.queue_end_of_turn();
+    }
+
+    pub(crate) fn finish_end_turn(&mut self, ev: &mut Vec<Event>) {
         let seat = self.turn_player;
         for c in &mut self.cards {
+            let owners_turn = c.owner == seat;
             c.power_this_turn = 0;
-            c.silenced = false;
+            c.silenced &= c.silenced_to_end && !owners_turn;
+            c.silenced_to_end &= !owners_turn;
             c.unblockable = false;
-            c.cant_attack &= c.owner != seat;
+            c.cant_attack &= !owners_turn;
+            if owners_turn {
+                c.cant_rest = std::mem::take(&mut c.cant_rest_later);
+            }
+            c.cost_change = 0;
+            if !owners_turn {
+                c.blocker_to_opp_end = std::mem::take(&mut c.blocker_to_opp_end_later);
+                c.cost_to_opp_end = std::mem::take(&mut c.cost_to_opp_end_later);
+                c.power_to_opp_end = std::mem::take(&mut c.power_to_opp_end_later);
+            }
+            c.no_on_play &= !owners_turn;
         }
         self.begin_turn(seat.other(), ev);
     }
@@ -139,8 +185,29 @@ impl Game {
 
     /// Moves a card and records who saw which card move.
     pub(crate) fn move_noted(&mut self, uid: Uid, to: ZoneKind, at: Place, ev: &mut Vec<Event>) {
+        self.move_noted_with(uid, to, at, false, ev);
+    }
+
+    /// [`Game::move_noted`] for a card both seats know and go on knowing (see
+    /// [`Game::move_card_with`]).
+    pub(crate) fn move_noted_with(&mut self, uid: Uid, to: ZoneKind, at: Place, shown: bool, ev: &mut Vec<Event>) {
+        self.move_noted_up(uid, to, at, shown, false, ev);
+    }
+
+    /// [`Game::move_noted_with`] for a card that goes into the Life cards `face_up` (see
+    /// [`Game::move_card_up`]). The event is made after the move, so it says what both seats know.
+    pub(crate) fn move_noted_up(
+        &mut self,
+        uid: Uid,
+        to: ZoneKind,
+        at: Place,
+        shown: bool,
+        face_up: bool,
+        ev: &mut Vec<Event>,
+    ) {
         let (owner, given) = (self.card(uid).owner, self.card(uid).don);
-        let from = self.move_card(uid, to, at);
+        let before = self.card(uid).known;
+        let from = self.move_card_up(uid, to, at, shown, face_up);
         if given > 0 {
             ev.push(Event::DonReturned {
                 seat: owner,
@@ -148,11 +215,20 @@ impl Game {
             });
         }
         let known = self.card(uid).known;
+        // A seat that knew a deck card's name but not its place can't tell that this one moved,
+        // unless it moves into an open area.
+        let named = |s: usize| {
+            let by_name_only = from == ZoneKind::Deck
+                && before[s].identity
+                && !before[s].position
+                && !to.is_open();
+            known[s].identity && !by_name_only
+        };
         ev.push(Event::Moved {
             uid,
             from,
             to,
-            visible_to: [known[0].identity, known[1].identity],
+            visible_to: [named(0), named(1)],
         });
     }
 }

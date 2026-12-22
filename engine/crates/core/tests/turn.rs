@@ -62,6 +62,23 @@ fn mulligan_first_player_decides_first() {
     }
 }
 
+/// A table imported at the opening shows a Leader's power as the sim reads it before any turn (it asks
+/// "your opponent's turn" of the first seat whatever the order of play is), and `match_shown_power` stores
+/// the difference as power for "this turn". No turn has run, so nothing of it lasts into the first one.
+#[test]
+fn a_power_matched_to_the_opening_table_does_not_last_into_the_first_turn() {
+    for first in Seat::BOTH {
+        let mut g = fresh(first, 1);
+        let leader = uids(&g, first.other(), ZoneKind::Leader)[0];
+        let printed = g.power(leader);
+        g.match_shown_power(leader, printed + 2000);
+        assert_eq!(g.power(leader), printed + 2000, "{first:?}: matched to the opening table");
+        act(&mut g, KEEP);
+        act(&mut g, KEEP);
+        assert_eq!(g.power(leader), printed, "{first:?}: in the first turn");
+    }
+}
+
 /// CR 5-2-1-6-1: return the whole hand, reshuffle, redraw 5. Once per player.
 #[test]
 fn mulligan_redraws_five_once() {

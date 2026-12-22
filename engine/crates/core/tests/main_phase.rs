@@ -353,6 +353,28 @@ fn attach_don_moves_one_active_don() {
     );
 }
 
+/// Ruling R70: a mulligan line says "your" for the viewer's own seat and "their" for the other.
+#[test]
+fn mulligan_lines_say_your_for_the_viewers_own_seat() {
+    let g = base().build();
+    let line = |seat: Seat, redrew: bool, viewer: Seat| {
+        Event::Mulligan { seat, redrew }.describe(&g, viewer)
+    };
+    for seat in [P0, P1] {
+        let other = if seat == P0 { P1 } else { P0 };
+        assert_eq!(line(seat, true, seat), "You redrew your opening hand.");
+        assert_eq!(line(seat, false, seat), "You kept your opening hand.");
+        assert_eq!(
+            line(seat, true, other),
+            "Your opponent redrew their opening hand."
+        );
+        assert_eq!(
+            line(seat, false, other),
+            "Your opponent kept their opening hand."
+        );
+    }
+}
+
 #[test]
 fn events_describe_hides_unknown_cards() {
     let mut g = base()

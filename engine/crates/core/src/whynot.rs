@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::actions::{Action, ButtonKind};
 use crate::ids::{Seat, Uid, ZoneKind};
-use crate::keywords::{has_blocker, has_rush_characters, has_trigger};
+use crate::keywords::{has_blocker, has_rush, has_rush_characters, has_trigger};
 use crate::phase::Step;
 use crate::state::Game;
 use optcg_cards::CardKind;
@@ -64,10 +64,11 @@ impl Game {
         if self.effects.active.is_some() {
             return match a {
                 Action::Pick(_) => why("bad_target", "That card can't be chosen for this effect."),
+                Action::PickDon(_) => why("bad_target", "That DON!! can't be chosen for this effect."),
                 _ => why("not_offered", "Answer the effect's choice first."),
             };
         }
-        if !self.effects.pending.is_empty() {
+        if !self.effects.pending.is_empty() && !matches!(self.step, Step::LifeTrigger { .. }) {
             return why("choose_order", "Choose which effect resolves first.");
         }
         match *a {
@@ -182,18 +183,21 @@ impl Game {
                 if c.rested {
                     return why("rested", format!("{name} is rested."));
                 }
-                if c.sick && !has_rush_characters(self, uid) {
+                if c.sick && !has_rush(self, uid) && !has_rush_characters(self, uid) {
                     return why("summoning_sick", format!("{name} was played this turn."));
                 }
                 if self.cant_attack(uid) {
                     return why("cant_attack", format!("An effect stops {name} attacking."));
+                }
+                if self.cant_rest(uid) {
+                    return why("cant_rest", format!("{name} can't be rested, so it can't attack."));
                 }
                 if self.attack_targets(uid).is_empty() {
                     return why("no_target", format!("{name} has nothing it can attack."));
                 }
                 why("not_offered", format!("{name} is not one of the choices."))
             }
-            Action::EndTurn => wrong_phase(),
+            Action::EndTurn | Action::PickDon(_) => wrong_phase(),
             Action::Pick(uid) => match self.step {
                 Step::DeploySwap { .. } => {
                     why("bad_target", "Pick one of your Characters to trash.")
@@ -234,7 +238,14 @@ impl Game {
                         )
                     }
                     "not_enough_don" => {
-                        format!("{} costs more DON!! than you have active.", def.name)
+                        let needed = def
+                            .actions
+                            .get(usize::from(choice))
+                            .map_or(0, |a| self.event_don_needed(card, a));
+                        format!("{} needs {needed} active DON!! and you have {}.", def.name, self.don(c.owner).active)
+                    }
+                    "cant_rest" => {
+                        format!("{} can't be rested, so its effect can't be paid.", def.name)
                     }
                     _ => format!("{}'s effect can't be activated now.", def.name),
                 };
@@ -252,22 +263,25 @@ impl Game {
         };
         let name = &self.db.def(c.card).name;
         let zone = self.zone_of(uid);
-        if c.owner == self.decision.actor
-            || !matches!(zone, ZoneKind::Leader | ZoneKind::Characters)
-        {
+        let any_character = self.attacker().is_some_and(|a| self.card(a).can_attack_active);
+        if c.owner == self.decision.actor || !matches!(zone, ZoneKind::Leader | ZoneKind::Characters) {
             return why(
                 "bad_target",
-                "Attack the opposing Leader or one of their rested Characters.",
+                if any_character {
+                    "Attack the opposing Leader or one of their Characters."
+                } else {
+                    "Attack the opposing Leader or one of their rested Characters."
+                },
             );
         }
-        if zone == ZoneKind::Characters && !c.rested {
+        if zone == ZoneKind::Characters && !c.rested && !any_character {
             return why(
                 "not_rested",
                 format!("{name} is active: only a rested Character can be attacked."),
             );
         }
         if let Some(attacker) = self.attacker() {
-            if zone == ZoneKind::Leader && self.card(attacker).sick {
+            if zone == ZoneKind::Leader && self.card(attacker).sick && !has_rush(self, attacker) {
                 return why(
                     "rush_character",
                     "Played this turn, it can attack only Characters ([Rush: Character]).",
@@ -295,6 +309,9 @@ impl Game {
         }
         if c.rested {
             return why("rested", format!("{name} is rested and can't block."));
+        }
+        if self.cant_rest(uid) {
+            return why("cant_rest", format!("{name} can't be rested, so it can't block."));
         }
         if !has_blocker(self, uid) {
             return why("no_blocker", format!("{name} has no [Blocker]."));

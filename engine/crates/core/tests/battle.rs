@@ -564,8 +564,8 @@ fn blocker_is_unconditional_and_typed() {
         def("EB01-017").unsupported
     );
     assert!(
-        !def("EB02-012").unsupported.is_empty(),
-        "Gaimon gains [Blocker] only with a [Sarfunkel]; the condition isn't implemented"
+        !def("OP06-113").unsupported.is_empty(),
+        "Raki gains [Blocker] only with another Character of a type; the condition isn't implemented"
     );
     // `data/card_text.jsonl:963`, OP06-054 Borsalino: "If you have 5 or less cards in your hand,
     // this Character gains [Blocker]." `:919` OP06-010 Douglas Bullet: "If your Leader has the
@@ -678,4 +678,121 @@ fn trigger_card_is_shown_to_its_owner_only() {
     assert_eq!(g.view(P0).trigger, None);
     act(&mut g, NO_TRIGGER);
     assert_eq!(g.view(P1).trigger, None);
+}
+
+/// A Character counter from hand always boosts the card in the battle and is never asked about:
+/// the Leader being attacked, with Characters on the field, is boosted and the Characters aren't.
+#[test]
+fn character_counter_boosts_the_attacked_leader_and_asks_nothing() {
+    let mut g = base()
+        .field(P1, &["C2", "C3"])
+        .hand(P1, &["K2", "K2"])
+        .life(P1, &["C1", "C1", "C1"])
+        .build();
+    let (lead0, lead1) = (leader(&g, P0), leader(&g, P1));
+    let hand = ids(&g, P1, ZoneKind::Hand);
+    let (k_a, k_b) = (hand[0], hand[1]);
+    let c2 = uid(&g, P1, ZoneKind::Characters, "C2");
+    let c3 = uid(&g, P1, ZoneKind::Characters, "C3");
+    attack(&mut g, lead0, lead1);
+    act(&mut g, NO_BLOCKER);
+
+    let events = act(&mut g, Action::Pick(k_a));
+    assert!(events.contains(&Event::Countered {
+        uid: k_a,
+        amount: 2000
+    }));
+    assert_eq!(events.len(), 2, "the trash and the counter, nothing else: {events:?}");
+    assert_eq!(g.decision().actor, P1);
+    assert_eq!(g.decision().phase, Phase::Counter);
+    assert_eq!(options(&g), [RESOLVE, Action::Pick(k_b)], "the Counter Step again");
+    assert_eq!(g.view(P1).counter_amount, 2000);
+    assert_eq!(g.power(c2), 3000);
+    assert_eq!(g.power(c3), 4000);
+
+    let events = act(&mut g, RESOLVE);
+    assert!(events.contains(&Event::PowersCompared {
+        attacker: lead0,
+        defender: lead1,
+        attacker_power: 5000,
+        defender_power: 7000
+    }));
+    assert_eq!(life_after(&g, P1), 3, "the attack failed");
+}
+
+/// The same when a Character is the one attacked: it gets the boost, the Leader and the other
+/// Character don't.
+#[test]
+fn character_counter_boosts_the_attacked_character_and_asks_nothing() {
+    let mut g = base()
+        .field(P1, &["C3"])
+        .rested_field(P1, &["C2"])
+        .hand(P1, &["K2", "K2"])
+        .life(P1, &["C1", "C1", "C1"])
+        .build();
+    let (lead0, lead1) = (leader(&g, P0), leader(&g, P1));
+    let hand = ids(&g, P1, ZoneKind::Hand);
+    let (k_a, k_b) = (hand[0], hand[1]);
+    let c2 = uid(&g, P1, ZoneKind::Characters, "C2");
+    let c3 = uid(&g, P1, ZoneKind::Characters, "C3");
+    attack(&mut g, lead0, c2);
+    act(&mut g, NO_BLOCKER);
+
+    let events = act(&mut g, Action::Pick(k_a));
+    assert!(events.contains(&Event::Countered {
+        uid: k_a,
+        amount: 2000
+    }));
+    assert_eq!(events.len(), 2, "the trash and the counter, nothing else: {events:?}");
+    assert_eq!(g.decision().phase, Phase::Counter);
+    assert_eq!(options(&g), [RESOLVE, Action::Pick(k_b)], "the Counter Step again");
+    assert_eq!(g.view(P1).counter_amount, 2000);
+    assert_eq!(g.power(lead1), 5000);
+    assert_eq!(g.power(c3), 4000);
+
+    let events = act(&mut g, RESOLVE);
+    assert!(events.contains(&Event::PowersCompared {
+        attacker: lead0,
+        defender: c2,
+        attacker_power: 5000,
+        defender_power: 5000
+    }));
+    assert_eq!(g.power(c3), 4000);
+}
+
+/// A blocked attack: the Blocker has taken the attacked card's place, so it gets the boost.
+#[test]
+fn character_counter_boosts_the_blocker_and_asks_nothing() {
+    let mut g = base()
+        .field(P1, &["B1", "C2"])
+        .hand(P1, &["K2"])
+        .life(P1, &["C1", "C1"])
+        .build();
+    let (lead0, lead1) = (leader(&g, P0), leader(&g, P1));
+    let b1 = uid(&g, P1, ZoneKind::Characters, "B1");
+    let c2 = uid(&g, P1, ZoneKind::Characters, "C2");
+    let k2 = uid(&g, P1, ZoneKind::Hand, "K2");
+    attack(&mut g, lead0, lead1);
+    act(&mut g, Action::Pick(b1));
+
+    let events = act(&mut g, Action::Pick(k2));
+    assert!(events.contains(&Event::Countered {
+        uid: k2,
+        amount: 2000
+    }));
+    assert_eq!(events.len(), 2, "the trash and the counter, nothing else: {events:?}");
+    assert_eq!(g.decision().phase, Phase::Counter);
+    assert_eq!(options(&g), [RESOLVE], "the Counter Step again");
+    assert_eq!(g.view(P1).counter_amount, 2000);
+    assert_eq!(g.power(c2), 3000);
+    assert_eq!(g.power(lead1), 5000);
+
+    let events = act(&mut g, RESOLVE);
+    assert!(events.contains(&Event::PowersCompared {
+        attacker: lead0,
+        defender: b1,
+        attacker_power: 5000,
+        defender_power: 5000
+    }));
+    assert_eq!(life_after(&g, P1), 2, "the Leader was not hit");
 }

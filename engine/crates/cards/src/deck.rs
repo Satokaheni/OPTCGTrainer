@@ -45,10 +45,11 @@ pub fn load_deck(path: &Path, db: &CardDb) -> Result<Deck, DeckError> {
     Ok(Deck { name, ..parse_deck(&text, db)? })
 }
 
-/// Reads `NxCARDID` lines, leader first, into an unnamed deck.
+/// Reads `NxCARDID` lines, leader first, into an unnamed deck. A line starting with `/` is a
+/// comment, as in the sim.
 pub fn parse_deck(text: &str, db: &CardDb) -> Result<Deck, DeckError> {
     let mut entries = Vec::new();
-    for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+    for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('/')) {
         let bad = || DeckError::BadLine { line: n + 1, text: line.to_owned() };
         let (count, id) = line.trim().split_once('x').ok_or_else(bad)?;
         let count: usize = count.parse().map_err(|_| bad())?;
@@ -88,28 +89,30 @@ impl fmt::Display for Unsupported {
 
 impl std::error::Error for Unsupported {}
 
-/// Why a card whose settings all run is still refused: its data hasn't been checked against its
-/// official text (`verified.txt`).
-pub const NOT_TEXT_CHECKED: &str = "not text-checked";
+/// Why a card whose settings all run is still refused: its set's tested list doesn't have it, so no
+/// recorded sim game that uses it has been replayed in the engine.
+pub const NOT_TESTED: &str = "not tested against the sim yet";
 
-/// Why a card is refused when it has no official text entry to check its data against.
-pub const NO_OFFICIAL_TEXT: &str = "no official text";
-
-/// Refuses every card with a setting the engine doesn't run, and every card with an effect or with
-/// no official text that isn't on the text-checked list.
+/// Refuses every card with a setting the engine doesn't run, and every card with effect data that
+/// isn't on its set's tested list. A card with no effect data has no rule of its own to test.
 pub fn check_deck(deck: &Deck, db: &CardDb) -> Result<(), Unsupported> {
+    refusals(deck, db, true)
+}
+
+/// `check_deck` without the tested list: only the settings the engine doesn't run. The replay test
+/// uses it, because a card earns its place on the list by being replayed.
+pub fn check_pieces(deck: &Deck, db: &CardDb) -> Result<(), Unsupported> {
+    refusals(deck, db, false)
+}
+
+fn refusals(deck: &Deck, db: &CardDb, tested_only: bool) -> Result<(), Unsupported> {
     let cards: BTreeMap<_, _> = std::iter::once(deck.leader)
         .chain(deck.cards.iter().copied())
         .map(|idx| db.def(idx))
         .filter_map(|def| {
             let mut missing = def.unsupported.clone();
-            let has_effect = !def.actions.is_empty()
-                || def.text.as_ref().is_some_and(|t| !t.effect.is_empty() || !t.trigger.is_empty());
-            if def.text.is_none() && !def.text_checked {
-                missing.insert(NO_OFFICIAL_TEXT.to_owned());
-            }
-            if has_effect && !def.text_checked {
-                missing.insert(NOT_TEXT_CHECKED.to_owned());
+            if tested_only && !def.actions.is_empty() && !def.tested {
+                missing.insert(NOT_TESTED.to_owned());
             }
             (!missing.is_empty()).then(|| (def.id.clone(), missing))
         })

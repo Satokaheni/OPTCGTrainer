@@ -20,13 +20,33 @@ impl Game {
     /// then lets the turn go on. Called after every move.
     pub(crate) fn run_effects(&mut self, ev: &mut Vec<Event>) {
         loop {
-            if matches!(self.step, Step::Over(_)) || self.effects.active.is_some() {
+            // A [Trigger] question comes before effects that wait: the sim doesn't start one while
+            // it offers a Trigger (`CheckPendingActions` 33452, `bOfferingTrigger`).
+            if matches!(self.step, Step::Over(_) | Step::LifeTrigger { .. })
+                || self.effects.active.is_some()
+            {
                 return;
             }
             self.drop_invalid_pending();
             self.carry_out_saves(ev);
             if self.effects.active.is_some() {
                 return;
+            }
+            if let Step::TriggerResolving {
+                attacker,
+                defender,
+                card,
+                again: true,
+            } = self.step
+                && self.only_plain_effects_wait()
+            {
+                // CR 8-6-2, sim `ResolveAction` 13929 and `CheckPendingActions` 33525: the effects
+                // the first [Trigger] started wait for the second damage, which comes now. The
+                // [Trigger] card is trashed first, as the sim has it by then (its `TrashSelf` step);
+                // when one damage is all there is, it stays until the effects settle (D010, D022).
+                self.trash_resolved_trigger(card, ev);
+                self.next_hit(attacker, defender, ev);
+                continue;
             }
             if !self.effects.pending.is_empty() {
                 match self.next_effect() {
@@ -41,11 +61,12 @@ impl Game {
         }
     }
 
-    /// Sim `ClearInvalidV3`: a negated card's effects (except `temp` ones, 33289), and a
+    /// Sim `ClearInvalidV3` 34562: a negated card's effects (except `temp` ones, 33289), and a
     /// Character's [On Play], attack reactions and Leader-attack effects once it has left the
-    /// field, no longer resolve. CR 8-1-3-1-3 adds its [When Attacking] effects, which the sim keeps
-    /// (D012). A replacement effect goes once no waiting move is left for it to replace. An effect
-    /// that stepped aside has started already and always goes on.
+    /// field, no longer resolve. Neither does one that needs its card active (`proc.Active`) once the
+    /// card is rested. CR 8-1-3-1-3 adds its [When Attacking] effects, which the sim keeps (D012).
+    /// A replacement effect goes once no waiting move is left for it to replace. An effect that
+    /// stepped aside has started already and always goes on.
     fn drop_invalid_pending(&mut self) {
         let pending = std::mem::take(&mut self.effects.pending);
         self.effects.pending = pending
@@ -63,16 +84,42 @@ impl Game {
                         || proc.on_attack
                         || proc.on_opponent_attack
                         || proc.my_leader_attacks
-                        || proc.my_leader_attacked);
+                        || proc.my_leader_attacked
+                        || proc.my_don_is_returned
+                        || proc.end_of_turn);
                 let nothing_to_replace = proc.is_replacement()
                     && !self
                         .effects
                         .saves
                         .iter()
                         .any(|s| self.covers(p.source, p.action, s));
-                (!c.silenced || act.temp) && !left && !nothing_to_replace
+                let tapped = proc.active && c.rested;
+                (!c.silenced || act.temp) && !left && !tapped && !nothing_to_replace
             })
             .collect();
+    }
+
+    /// Sim `AllPendingActionsAreNotTrigger` 33429: no waiting effect is a [Trigger] or a replacement
+    /// effect.
+    fn only_plain_effects_wait(&self) -> bool {
+        self.effects.pending.iter().all(|p| {
+            let proc = &self.action_of(p.source, p.action).proc;
+            !proc.trigger && !proc.is_replacement()
+        })
+    }
+
+    /// CR 10-1-5-3: the [Trigger] card that resolved in no area is trashed. A card that went to
+    /// another area meanwhile stays there.
+    pub(super) fn trash_resolved_trigger(&mut self, card: Uid, ev: &mut Vec<Event>) {
+        if self.zone_of_opt(card).is_none() {
+            self.land(card, ZoneKind::Trash, Place::Last);
+            ev.push(Event::Moved {
+                uid: card,
+                from: ZoneKind::Life,
+                to: ZoneKind::Trash,
+                visible_to: [true, true],
+            });
+        }
     }
 
     /// Who orders the waiting effects: the turn player while any of theirs has the lowest stack
@@ -181,7 +228,12 @@ impl Game {
 
     /// The cards of the effects the chooser may put first, as the sim's action-choice cards.
     pub fn action_choices(&self) -> Vec<Uid> {
-        if self.effects.active.is_some() || self.effects.pending.len() < 2 {
+        // The sim makes its action-choice cards only in `CreateActionChoices`, which
+        // `CheckPendingActions` 33452 doesn't reach while it offers a [Trigger].
+        if self.effects.active.is_some()
+            || self.effects.pending.len() < 2
+            || matches!(self.step, Step::LifeTrigger { .. })
+        {
             return Vec::new();
         }
         self.choice_list()
@@ -220,7 +272,10 @@ impl Game {
     /// - The attacked player's effects are done: the Block Step.
     /// - CR 7-1-1-4, 7-1-2-3, 7-1-3-1-3: an attacking or attacked card that left the field ends
     ///   the battle.
-    /// - CR 10-1-5-3: a resolved [Trigger] card is trashed, then the battle ends.
+    /// - A Character K.O.'d in battle: its [On K.O.] effects are done, so the sim's attacker and
+    ///   defender are cleared (`ResolveAction` 14987).
+    /// - CR 10-1-5-3: a resolved [Trigger] card is trashed, then the battle ends, or the second
+    ///   damage of [Double Attack] follows.
     fn settle(&mut self, ev: &mut Vec<Event>) -> bool {
         match self.step {
             Step::BeforeBlocker { attacker, target } => {
@@ -239,17 +294,31 @@ impl Game {
                 self.end_battle(ev);
                 true
             }
-            Step::TriggerResolving { card, .. } => {
-                if self.zone_of_opt(card).is_none() {
-                    self.land(card, ZoneKind::Trash, Place::Last);
-                    ev.push(Event::Moved {
-                        uid: card,
-                        from: ZoneKind::Life,
-                        to: ZoneKind::Trash,
-                        visible_to: [true, true],
-                    });
+            Step::KoResolving { .. } => {
+                self.step = Step::Main;
+                true
+            }
+            Step::EndingTurn => {
+                // Nothing waits: look again (sim `TryToFinalizeEndTurn` 24959). The sim then
+                // queues the "then at the end of the turn" list (`QueueUpThenAtEndOfTurnActions`
+                // 24686, from `QueueUpEndOfTurnAction`), a piece no card of the engine has.
+                if !self.queue_end_of_turn() {
+                    self.finish_end_turn(ev);
                 }
-                self.end_battle(ev);
+                true
+            }
+            Step::TriggerResolving {
+                attacker,
+                defender,
+                card,
+                again,
+            } => {
+                self.trash_resolved_trigger(card, ev);
+                if again {
+                    self.next_hit(attacker, defender, ev);
+                } else {
+                    self.end_battle(ev);
+                }
                 true
             }
             _ => false,

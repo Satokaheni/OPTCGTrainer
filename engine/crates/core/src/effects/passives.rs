@@ -10,7 +10,8 @@ use crate::state::Game;
 
 impl Game {
     /// The conditions both the passive check and `CanUseV3Action` read. Neither [Once Per Turn]
-    /// nor DON!! is among them: the passive check doesn't read those.
+    /// nor the active DON!! to rest is among them: the passive check doesn't read those. The DON!!
+    /// given to the card is (`DonX`), so a passive stops at once when they leave.
     pub(crate) fn conditions_hold(&self, source: Uid, action: &v3::Action) -> bool {
         let c = self.card(source);
         let p = &action.proc;
@@ -22,13 +23,72 @@ impl Game {
             || p.opponent_turn && owner == self.turn_player
             || p.active && c.rested
             || p.rested && !c.rested
+            || p.don_x > 0 && c.don < p.don_x
             || p.hand_x_or_less > 0 && hand > usize::from(p.hand_x_or_less)
             || p.field_is_only_counterless && !self.only_counterless(owner)
             || p.my_hand_trashed && !self.history[owner.index()].hand_trashed
             || !p.leader_category_required.is_empty()
                 && !self.has_any_category(leader, &p.leader_category_required)
             || !p.leader_name_required.is_empty()
-                && !self.has_any_name(leader, &p.leader_name_required))
+                && !self.has_any_name(leader, &p.leader_name_required)
+            || p.cost_x_or_more_exists > 0 && !self.any_character_costs(p.cost_x_or_more_exists)
+            || p.trash_x_or_more > 0
+                && self.zone_uids(owner, ZoneKind::Trash).len() < usize::from(p.trash_x_or_more)
+            || p.life_x_or_more > 0
+                && self.zone_uids(owner, ZoneKind::Life).len() < usize::from(p.life_x_or_more)
+            || p.life_x_or_less > 0
+                && self.zone_uids(owner, ZoneKind::Life).len() > usize::from(p.life_x_or_less)
+            || p.facedown_life > 0 && self.top_facedown_life(owner) < usize::from(p.facedown_life)
+            || p.self_attached_don > 0 && self.given_don(owner) < usize::from(p.self_attached_don)
+            || !p.name_in_your_deploy.is_empty()
+                && !p.name_in_your_deploy.iter().any(|name| self.other_ally_named(source, name))
+            || p.ally_cost_or_more > 0 && !self.ally_character_costs(owner, p.ally_cost_or_more)
+            || p.opp_char_base_x_or_more > 0
+                && !self.opponent_has_base_power(owner, p.opp_char_base_x_or_more))
+    }
+
+    /// Sim `CountOfAttachedDon` 19375: the DON!! given to `owner`'s Leader and Characters, whichever
+    /// card holds them. A Stage holds none.
+    fn given_don(&self, owner: Seat) -> usize {
+        [ZoneKind::Leader, ZoneKind::Characters]
+            .into_iter()
+            .flat_map(|z| self.zone_uids(owner, z).iter().copied())
+            .map(|uid| usize::from(self.card(uid).don))
+            .sum()
+    }
+
+    /// Sim `NumTopFacedownLife` 18324: the Life cards of `owner` counted from the top down to the
+    /// first face-up one. A face-up card below a face-down one doesn't count.
+    pub(crate) fn top_facedown_life(&self, owner: Seat) -> usize {
+        self.zone_uids(owner, ZoneKind::Life).iter().take_while(|&&uid| !self.card(uid).face_up).count()
+    }
+
+    /// Sim `CharacterCostXOrMoreExists` 28425, for both players (`CanUseV3Action` 2801): some
+    /// Character on either field has a current cost of `x` or more. The card asking counts too.
+    pub(crate) fn any_character_costs(&self, x: u8) -> bool {
+        Seat::BOTH.into_iter().any(|seat| {
+            self.zone_uids(seat, ZoneKind::Characters)
+                .iter()
+                .any(|&uid| i16::from(self.cost(uid)) >= i16::from(x))
+        })
+    }
+
+    /// Sim `CharacterCostXOrMoreExists` 29587: one of `owner`'s Characters has a current cost of `x`
+    /// or more, the card asking included. A Leader and a Stage never count, and the sim's
+    /// `AllyCostCount` is 0 for every card that uses it. The cost is read when an ability is queued
+    /// or offered (2903) and live for a passive (3702).
+    fn ally_character_costs(&self, owner: Seat, x: u8) -> bool {
+        self.zone_uids(owner, ZoneKind::Characters)
+            .iter()
+            .any(|&uid| i16::from(self.cost(uid)) >= i16::from(x))
+    }
+
+    /// Sim `PlayerHasXCardsWithBasePowerXOrMore` 28477, called without the Leader (`CanUseV3Action`
+    /// 3003): one of `owner`'s opponent's Characters has a base power of `x` or more.
+    fn opponent_has_base_power(&self, owner: Seat, x: i32) -> bool {
+        self.zone_uids(owner.other(), ZoneKind::Characters)
+            .iter()
+            .any(|&uid| self.base_power(uid) >= x)
     }
 
     /// Sim `V3PassiveInEffect`, which adds the ally count (3590) to the shared conditions.
@@ -39,18 +99,45 @@ impl Game {
         p.passive
             && self.conditions_hold(source, action)
             && (p.ally_base_cost_or_more == 0 || allies() >= usize::from(p.ally_cost_count.max(1)))
+            && action
+                .steps
+                .first()
+                .is_none_or(|first| self.first_step_leader_ok(owner, &first.details))
+    }
+
+    /// The Leader conditions of a passive's first step, which the sim reads along with the
+    /// passive's own (`V3PassiveInEffect` 3403, 3419).
+    fn first_step_leader_ok(&self, owner: Seat, d: &v3::Details) -> bool {
+        let leader = self.zone_uids(owner, ZoneKind::Leader)[0];
+        (d.leader_category_required.is_empty()
+            || self.has_any_category(leader, &d.leader_category_required))
+            && (d.leader_name_required.is_empty()
+                || self.has_any_name(leader, &d.leader_name_required))
     }
 
     /// The first step's effect of each of `uid`'s passives in force, with its action index. The
     /// sim reads a passive's settings from its first step only.
-    pub(crate) fn passives(&self, uid: Uid) -> impl Iterator<Item = (u8, &v3::Effect)> + '_ {
+    pub fn passives(&self, uid: Uid) -> impl Iterator<Item = (u8, &v3::Effect)> + '_ {
+        self.passives_with(uid, |_| true)
+    }
+
+    /// As [`Game::passives`], keeping only the passives whose effect `wants` and testing that
+    /// before the condition, as the sim does where it reads one setting (`GetCardV3CostChanges`
+    /// 28739). A condition may read what the effect changes: OP17-095 reads every Character's
+    /// current cost, its own included, so asking for its cost change mustn't evaluate it.
+    pub(crate) fn passives_with(
+        &self,
+        uid: Uid,
+        wants: impl Fn(&v3::Effect) -> bool + 'static,
+    ) -> impl Iterator<Item = (u8, &v3::Effect)> + '_ {
         self.db
             .def(self.card(uid).card)
             .actions
             .iter()
             .enumerate()
-            .filter(move |(_, a)| self.passive_in_effect(uid, a))
-            .filter_map(|(i, a)| a.steps.first().map(|s| (i as u8, &s.effect)))
+            .filter_map(|(i, a)| a.steps.first().map(|s| (i, a, &s.effect)))
+            .filter(move |(_, a, e)| wants(e) && self.passive_in_effect(uid, a))
+            .map(|(i, _, e)| (i as u8, e))
     }
 
     /// Sim `CharacterBaseCostXOrMoreExists` 28451: `seat`'s Characters of printed cost `x` or more.
@@ -59,6 +146,29 @@ impl Game {
             .iter()
             .filter(|&&uid| i16::from(self.db.def(self.card(uid).card).cost) >= i16::from(x))
             .count()
+    }
+
+    /// Sim `NumCategoryCharactersInPlay` 27905: how many of `seat`'s Characters have any of the types.
+    /// A Character with two of them counts once; the card asking counts too, and a Leader or a Stage
+    /// never does.
+    pub(crate) fn characters_with_any_category(&self, seat: Seat, categories: &[u16]) -> usize {
+        self.zone_uids(seat, ZoneKind::Characters)
+            .iter()
+            .filter(|&&uid| self.has_any_category(uid, categories))
+            .count()
+    }
+
+    /// Sim `PlayerFieldIsOnlyCategories` 26516: `seat` has at least one Character, and each has one of
+    /// the types. With no Characters it is false (`qa/OP17.txt` 346-349).
+    pub(crate) fn field_is_only_categories(&self, seat: Seat, categories: &[u16]) -> bool {
+        let chars = self.zone_uids(seat, ZoneKind::Characters);
+        !chars.is_empty() && chars.iter().all(|&uid| self.has_any_category(uid, categories))
+    }
+
+    /// How many printed colours the Leader of `seat` has (sim 3895: 2 or more is multicoloured).
+    pub(crate) fn leader_color_count(&self, seat: Seat) -> usize {
+        let leader = self.zone_uids(seat, ZoneKind::Leader)[0];
+        self.db.def(self.card(leader).card).colors.len()
     }
 
     /// Sim `PlayerFieldIsOnlyCounterless` 25324: at least one Character, none with a printed

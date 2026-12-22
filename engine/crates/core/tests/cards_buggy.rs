@@ -628,3 +628,60 @@ fn card_p_084_cannot_attack() {
     let p084 = uid(&g, P0, ZoneKind::Characters, "P-084");
     assert!(!g.decision().options.contains(&Action::Attack(p084)));
 }
+
+/// `data/card_text.jsonl:2770`, ST25-004 Buggy: "[Activate: Main] You may trash 1 card from your hand
+/// and trash this Character: If your Leader is [Buggy], play up to 1 {Cross Guild} type Character
+/// card with a cost of 6 or less from your hand." The cost is paid under any leader; the play needs
+/// a Leader named Buggy, as the sim reads the name at the step (`CanUseV3ActionStep` 3620). Rocks
+/// and Luffy are other leaders. OP16-041 is a Buggy of another type, and still a Leader named Buggy.
+#[test]
+fn st25_004_plays_cross_guild_only_under_a_buggy_leader() {
+    let run = |leader: &str| {
+        let mut g = Scenario::new(real_db(), [leader, "OP17-039"])
+            .turn(3, P0)
+            .deck(P0, &[FILLER; 8])
+            .deck(P1, &[FILLER; 8])
+            .don(P0, 10, 0, 0)
+            .field(P0, &["ST25-004"])
+            .hand(P0, &[HINA, "OP16-051", "ST25-002", "ST25-003"])
+            .build();
+        let buggy = uid(&g, P0, ZoneKind::Characters, "ST25-004");
+        let (pay, cross_guild) = (
+            uid(&g, P0, ZoneKind::Hand, HINA),
+            uid(&g, P0, ZoneKind::Hand, "ST25-002"),
+        );
+        act(
+            &mut g,
+            Action::Activate {
+                card: buggy,
+                choice: 0,
+            },
+        );
+        act(&mut g, Action::Pick(pay));
+        (g, buggy, pay, cross_guild)
+    };
+    for leader in ["OP09-042", "OP16-041"] {
+        let (mut g, buggy, pay, cross_guild) = run(leader);
+        assert_eq!(
+            g.decision().options.iter().filter(|o| matches!(o, Action::Pick(_))).count(),
+            2,
+            "{leader}: the two {{Cross Guild}} cards of cost 6 or less, not the one of cost 8"
+        );
+        act(&mut g, Action::Pick(cross_guild));
+        assert!(ids(&g, P0, ZoneKind::Characters).contains(&cross_guild));
+        assert_eq!(ids(&g, P0, ZoneKind::Trash), [buggy, pay]);
+        assert_eq!(g.phase(), Phase::Main);
+    }
+    for leader in ["OP17-039", "OP17-079", "OP09-081"] {
+        let (g, buggy, pay, _) = run(leader);
+        assert_eq!(
+            ids(&g, P0, ZoneKind::Trash),
+            [buggy, pay],
+            "{leader}: the cost was paid"
+        );
+        assert_eq!(ids(&g, P0, ZoneKind::Hand).len(), 3, "{leader}: nothing was played");
+        assert!(ids(&g, P0, ZoneKind::Characters).is_empty());
+        assert!(g.effect().is_none(), "{leader}: the effect ended, nothing is asked");
+        assert_eq!(g.phase(), Phase::Main);
+    }
+}

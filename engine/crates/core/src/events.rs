@@ -1,3 +1,4 @@
+use crate::actions::DonSpot;
 use crate::ids::{Seat, Uid, ZoneKind};
 use crate::phase::Phase;
 use crate::rules::checks::{EndReason, Outcome};
@@ -18,6 +19,33 @@ pub enum Event {
         to: ZoneKind,
         visible_to: [bool; 2],
     },
+    /// `by`'s effect added `uid`, the top or the bottom card of its owner's Life cards, to their
+    /// hand (sim `Log.TakeTopLife` 1124, `Log.TakeBottomLife`). It comes just before the
+    /// [`Event::Moved`] of the same card. `slot` is the place the card lay at, counted from the
+    /// bottom as the sim numbers Life slots (`DrawFromLife` 26990, `DrawFromBottomLife` 26963).
+    LifeTaken {
+        by: Uid,
+        uid: Uid,
+        top: bool,
+        slot: u8,
+    },
+    /// `by`'s effect trashes the top card of `seat`'s Life cards (sim `Log.TrashTopLife` 949), which is
+    /// `uid`, at `slot` counted from the bottom as the sim numbers Life slots; with no Life card the line
+    /// is written and nothing leaves. The [`Event::Moved`] of the card follows.
+    LifeTrashed {
+        by: Uid,
+        seat: Seat,
+        uid: Option<Uid>,
+        slot: u8,
+    },
+    /// `by`'s effect turned `uid` face up, the `place`-th of the `of` cards it turned, the top card
+    /// first (sim `Log.FlipLifeUp` 1010, `FlipLifeUp_Internal` 12559). Both seats know the card.
+    LifeFlipped {
+        by: Uid,
+        uid: Uid,
+        place: u8,
+        of: u8,
+    },
     DonAdded {
         seat: Seat,
         n: u8,
@@ -29,6 +57,48 @@ pub enum Event {
     DonRested {
         seat: Seat,
         n: u8,
+    },
+    /// `n` DON!! went from the DON!! deck to the front of the cost area, rested (sim
+    /// `DrawRestedDon_Internal` 23516).
+    RestedDonAdded {
+        seat: Seat,
+        n: u8,
+    },
+    /// A rested DON!! from the cost area of `target`'s owner was given to `target` by `by`, the
+    /// player whose effect it was (sim `AttachRestedDon_Internal` 10680).
+    RestedDonAttached {
+        target: Uid,
+        by: Seat,
+    },
+    /// An effect rested `uid` (sim `Rest` 1542). A card rested to attack, block or pay is
+    /// [`Event::Rested`].
+    RestedByEffect {
+        uid: Uid,
+    },
+    /// An effect set `uid` active (sim `Activate` 1614).
+    Activated {
+        uid: Uid,
+    },
+    /// An effect set `n` of `seat`'s rested DON!! active (sim `UntapDon` 25947).
+    DonActivated {
+        seat: Seat,
+        n: u8,
+    },
+    /// One DON!! of this kind went back to the DON!! deck, from a pick (sim 17968).
+    DonToDeck {
+        spot: DonSpot,
+    },
+    /// `uid` stays as it is in its owner's next Refresh Phase (sim `Freeze` 2144).
+    Frozen {
+        uid: Uid,
+    },
+    /// One of `seat`'s rested DON!! stays rested in their next Refresh Phase.
+    DonFrozen {
+        seat: Seat,
+    },
+    /// `uid` may attack as if it had not just been played (sim `GainRush` 2047).
+    GainedRush {
+        uid: Uid,
     },
     /// DON!! given to a card went back to the cost area, rested (CR 6-2-3, 6-5-5-4).
     DonReturned {
@@ -61,6 +131,11 @@ pub enum Event {
     /// CR 7-1-2: `blocker` took the target's place.
     Blocked {
         blocker: Uid,
+    },
+    /// An effect of `by` made `target` the card being attacked (sim 1529, `Log.ChangeDefender`).
+    DefenderChanged {
+        by: Uid,
+        target: Uid,
     },
     /// CR 7-1-3-1-1: the card was trashed from hand for `amount` power.
     Countered {
@@ -96,6 +171,11 @@ pub enum Event {
     EffectEnded {
         uid: Uid,
     },
+    /// The effect of `uid` stopped at its price of cards from the hand, which can't be paid: an Event of
+    /// the sim's older format is used all the same (CR 8-5-2), and nothing happens.
+    PriceUnpaid {
+        uid: Uid,
+    },
     PhaseChanged(Phase),
     GameOver(Outcome),
 }
@@ -106,6 +186,11 @@ fn who(viewer: Seat, seat: Seat) -> &'static str {
     } else {
         "Your opponent"
     }
+}
+
+/// "your" for `viewer`'s own cards, "their" for the other seat's.
+fn whose(viewer: Seat, seat: Seat) -> &'static str {
+    if viewer == seat { "your" } else { "their" }
 }
 
 fn zone_name(z: ZoneKind) -> &'static str {
@@ -131,6 +216,7 @@ fn phase_name(p: Phase) -> &'static str {
         Phase::LifeTrigger => "a Trigger choice",
         Phase::DeploySwap => "a Character to trash",
         Phase::EndTurnEqualDon => "the end of the turn",
+        Phase::EndingTurn => "the end of the turn",
         Phase::GameOver => "nothing, the game is over",
     }
 }
@@ -141,13 +227,6 @@ impl Event {
     pub fn describe(&self, g: &Game, viewer: Seat) -> String {
         let name = |uid: Uid| g.db.def(g.card(uid).card).name.clone();
         let owner = |uid: Uid| g.card(uid).owner;
-        let known_name = |uid: Uid| {
-            if g.card(uid).known[viewer.index()].identity {
-                name(uid)
-            } else {
-                "A card".to_owned()
-            }
-        };
         match *self {
             Event::Drew { seat, uid } if seat == viewer => format!("You drew {}.", name(uid)),
             Event::Drew { seat, .. } => format!("{} drew a card.", who(viewer, seat)),
@@ -169,6 +248,28 @@ impl Event {
                     zone_name(to)
                 )
             }
+            Event::LifeTaken { uid, top, .. } => format!(
+                "{} added the {} card of {} Life cards to {} hand.",
+                who(viewer, owner(uid)),
+                if top { "top" } else { "bottom" },
+                whose(viewer, owner(uid)),
+                whose(viewer, owner(uid)),
+            ),
+            Event::LifeTrashed { seat, uid: Some(_), .. } => format!(
+                "{} trashed the top card of {} Life cards.",
+                who(viewer, seat),
+                whose(viewer, seat),
+            ),
+            Event::LifeTrashed { seat, uid: None, .. } => format!(
+                "{} had no Life cards to trash.",
+                who(viewer, seat),
+            ),
+            Event::LifeFlipped { uid, .. } => format!(
+                "{} turned {}, one of {} Life cards, face up.",
+                who(viewer, owner(uid)),
+                name(uid),
+                whose(viewer, owner(uid)),
+            ),
             Event::DonAdded { seat, n } => {
                 format!("{} added {n} DON!! to the cost area.", who(viewer, seat))
             }
@@ -179,6 +280,38 @@ impl Event {
                     name(target)
                 )
             }
+            Event::RestedDonAdded { seat, n } => {
+                format!("{} added {n} rested DON!! to the cost area.", who(viewer, seat))
+            }
+            Event::RestedDonAttached { target, by } => {
+                if by == owner(target) {
+                    format!("{} gave 1 rested DON!! to {}.", who(viewer, by), name(target))
+                } else if viewer == by {
+                    format!("You gave 1 of your opponent's rested DON!! to {}.", name(target))
+                } else {
+                    format!("Your opponent gave 1 of your rested DON!! to {}.", name(target))
+                }
+            }
+            Event::RestedByEffect { uid } => format!("{} was rested.", name(uid)),
+            Event::Activated { uid } => format!("{} was set active.", name(uid)),
+            Event::DonActivated { seat, n } => {
+                format!("{} set {n} DON!! active.", who(viewer, seat))
+            }
+            Event::DonToDeck { spot } => {
+                let seat = match spot {
+                    DonSpot::Active { seat, .. } | DonSpot::Rested { seat, .. } => seat,
+                    DonSpot::Given(uid) => owner(uid),
+                };
+                format!("{} returned 1 DON!! to the DON!! deck.", who(viewer, seat))
+            }
+            Event::Frozen { uid } => {
+                format!("{} will not become active in the next Refresh Phase.", name(uid))
+            }
+            Event::DonFrozen { seat } => format!(
+                "One of {} rested DON!! will not become active in the next Refresh Phase.",
+                if viewer == seat { "your" } else { "your opponent's" }
+            ),
+            Event::GainedRush { uid } => format!("{} can attack this turn.", name(uid)),
             Event::DonRested { seat, n } => format!("{} rested {n} DON!!.", who(viewer, seat)),
             Event::DonReturned { seat, n } => {
                 format!(
@@ -196,13 +329,11 @@ impl Event {
             Event::Refreshed { seat } => {
                 format!("{} set every rested card active.", who(viewer, seat))
             }
-            Event::Mulligan { seat, redrew: true } => {
-                format!("{} redrew their opening hand.", who(viewer, seat))
+            Event::Mulligan { seat, redrew } => {
+                let verb = if redrew { "redrew" } else { "kept" };
+                let hand = if viewer == seat { "your" } else { "their" };
+                format!("{} {verb} {hand} opening hand.", who(viewer, seat))
             }
-            Event::Mulligan {
-                seat,
-                redrew: false,
-            } => format!("{} kept their opening hand.", who(viewer, seat)),
             Event::Attacked { attacker, target } => format!(
                 "{} attacked {} with {}.",
                 who(viewer, owner(attacker)),
@@ -215,6 +346,9 @@ impl Event {
                     who(viewer, owner(blocker)),
                     name(blocker)
                 )
+            }
+            Event::DefenderChanged { by, target } => {
+                format!("{}: the attack now targets {}.", name(by), name(target))
             }
             Event::Countered { uid, amount } => format!(
                 "{} trashed {} for +{amount} power.",
@@ -249,8 +383,12 @@ impl Event {
                 };
                 format!("Turn {turn} began: {whose}.")
             }
-            Event::EffectStarted { uid, .. } => format!("{}'s effect began.", known_name(uid)),
-            Event::EffectEnded { uid } => format!("{}'s effect ended.", known_name(uid)),
+            // Both seats see whose effect is used, so the two lines always name it. What the viewer
+            // knows of the card once the move is done may be less (it went back to a hand, and a like
+            // card left), and saying "a card" then would tell which of the two left.
+            Event::EffectStarted { uid, .. } => format!("{}'s effect began.", name(uid)),
+            Event::EffectEnded { uid } => format!("{}'s effect ended.", name(uid)),
+            Event::PriceUnpaid { uid } => format!("{}'s price can't be paid, so nothing happens.", name(uid)),
             Event::PhaseChanged(p) => format!("Waiting for {}.", phase_name(p)),
             Event::GameOver(Outcome { winner, reason }) => {
                 let why = match reason {

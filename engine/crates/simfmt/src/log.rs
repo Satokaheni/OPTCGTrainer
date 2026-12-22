@@ -10,8 +10,9 @@
 
 use std::collections::BTreeMap;
 
+use optcg_cards::CardKind;
 use optcg_core::import::card_db;
-use optcg_core::{Event, Game, Seat, Uid, ZoneKind};
+use optcg_core::{DonSpot, Event, Game, Seat, Uid, ZoneKind};
 
 const DON_DECK: u8 = 4;
 const DON_COST: u8 = 5;
@@ -31,6 +32,7 @@ pub fn log_lines(g: &Game, events: &[Event], seq: &mut u32) -> Vec<String> {
     while i < events.len() {
         i += w.event(i);
     }
+    w.reveal_texts_left();
     w.out
 }
 
@@ -51,6 +53,8 @@ pub struct LogMemory {
     cards: BTreeMap<Uid, FieldState>,
     don_rested: [usize; 2],
     trigger: Option<(Uid, ZoneKind)>,
+    /// The trash slot the used [Trigger] card was recorded at.
+    trigger_slot: usize,
 }
 
 impl LogMemory {
@@ -67,6 +71,18 @@ impl LogMemory {
     }
 }
 
+impl LogMemory {
+    /// This memory for `copy`, a seat copy of the game it was kept for. The hit [Trigger] card of
+    /// a prompt the copy's seat can't see is another card there.
+    pub fn for_seat_copy(&self, copy: &Game) -> LogMemory {
+        let mut m = self.clone();
+        if let (Some((_, to)), Some(card)) = (m.trigger, copy.trigger_question()) {
+            m.trigger = Some((card, to));
+        }
+        m
+    }
+}
+
 /// [`log_lines`], plus the records the sim writes for changes in place on the field since
 /// `memory` was last brought up to date.
 pub fn log_lines_tracked(
@@ -80,6 +96,7 @@ pub fn log_lines_tracked(
     while i < events.len() {
         i += w.event(i);
     }
+    w.reveal_texts_left();
     w.trigger_to_hand();
     w.flush();
     w.out
@@ -150,7 +167,16 @@ struct Writer<'a> {
     attach_done: [usize; 2],
     /// DON!! given to each target so far in the batch.
     attached: Vec<(Uid, usize)>,
+    /// "Reveal and Draw" lines waiting for the record of their card going to hand.
+    reveal_texts: Vec<(Uid, String)>,
     memory: Option<&'a mut LogMemory>,
+    /// The zone the next move went to, when the card moves again later in the batch and stands
+    /// elsewhere by now.
+    went_to: Option<ZoneKind>,
+    /// A Life card an effect takes to the hand or trashes, with the place it lay at counted from the
+    /// bottom: the record of its move starts there (`DrawFromLife` 26990, `DrawFromBottomLife` 26963,
+    /// `TrashSelfLife` 15228).
+    taken_from: Option<(Uid, usize)>,
 }
 
 impl<'a> Writer<'a> {
@@ -185,7 +211,10 @@ impl<'a> Writer<'a> {
             attach_total,
             attach_done: [0; 2],
             attached: Vec::new(),
+            reveal_texts: Vec::new(),
             memory,
+            went_to: None,
+            taken_from: None,
         }
     }
 
@@ -200,6 +229,17 @@ impl<'a> Writer<'a> {
             memory.trigger = None;
         }
         done
+    }
+
+    /// The trash slot of the used [Trigger] card `uid` that is leaving Life for somewhere else than
+    /// the trash, and the memory forgets it.
+    fn trigger_leaves_trash(&mut self, uid: Uid, from: ZoneKind) -> Option<usize> {
+        let memory = self.memory.as_deref_mut()?;
+        if from != ZoneKind::Life || memory.trigger != Some((uid, ZoneKind::Trash)) {
+            return None;
+        }
+        memory.trigger = None;
+        Some(memory.trigger_slot)
     }
 
     /// The sim's record of the hit [Trigger] card going to hand as its owner is asked (D008).
@@ -230,6 +270,8 @@ impl<'a> Writer<'a> {
 
     /// The sim's record of the [Trigger] card going from hand to the trash as it is used (D010).
     fn trigger_to_trash(&mut self, uid: Uid) {
+        let owner = self.g.card(uid).owner;
+        let slot = self.zone_len(owner, ZoneKind::Trash);
         let Some(memory) = self
             .memory
             .as_deref_mut()
@@ -238,8 +280,7 @@ impl<'a> Writer<'a> {
             return;
         };
         memory.trigger = Some((uid, ZoneKind::Trash));
-        let owner = self.g.card(uid).owner;
-        let slot = self.zone_len(owner, ZoneKind::Trash);
+        memory.trigger_slot = slot;
         self.trigger_record(
             uid,
             (ZoneKind::Hand, self.zone_len(owner, ZoneKind::Hand)),
@@ -257,7 +298,7 @@ impl<'a> Writer<'a> {
         let c = self.g.card(uid);
         let id = card_db(self.g).def(c.card).id.clone();
         let zero = || "0".to_owned();
-        let seen = |s: Seat| u8::from(dz != ZoneKind::Hand || s == c.owner).to_string();
+        let seen = |s: Seat| u8::from(dz != ZoneKind::Hand || s == c.owner || c.face_up).to_string();
         self.record([
             (c.owner.index() + 1).to_string(),
             id,
@@ -351,6 +392,12 @@ impl<'a> Writer<'a> {
                 if self.recorded_trigger(uid, from, to) {
                     return 1;
                 }
+                // A used [Trigger] card that adds itself to the hand or the deck leaves the trash
+                // the sim put it in (D010), where `DrawFromTrash` takes it from.
+                if let Some(slot) = self.trigger_leaves_trash(uid, from) {
+                    self.card_move_at(uid, (ZoneKind::Trash, Some(slot)), Some(to), visible_to);
+                    return 1;
+                }
                 let used = match self.events.get(i + 1) {
                     Some(&Event::Countered { uid: u, amount }) if u == uid => {
                         let owner = self.g.card(uid).owner;
@@ -364,6 +411,10 @@ impl<'a> Writer<'a> {
                     }
                     _ => 1,
                 };
+                let moves_again = self.events[i + used..]
+                    .iter()
+                    .any(|e| matches!(*e, Event::Moved { uid: u, .. } | Event::Played { uid: u, .. } if u == uid));
+                self.went_to = moves_again.then_some(to);
                 self.card_move(uid, from, None, visible_to);
                 used
             }
@@ -371,7 +422,15 @@ impl<'a> Writer<'a> {
                 let owner = self.g.card(uid).owner;
                 let line = format!("{} Deploy {}", who(owner), self.name_link(uid));
                 self.text(line);
-                self.card_move(uid, from, Some(ZoneKind::Characters), [true; 2]);
+                // A [Trigger] card that plays itself: the sim has moved it to the trash by now
+                // (D010) and plays it from there (`MoveTrashCardToDeploy` 26102), so Life is left
+                // once, and the memory of this [Trigger] is done with.
+                if self.recorded_trigger(uid, from, ZoneKind::Trash) {
+                    let slot = self.zone_len(owner, ZoneKind::Trash);
+                    self.card_move_at(uid, (ZoneKind::Trash, Some(slot)), Some(ZoneKind::Characters), [true; 2]);
+                } else {
+                    self.card_move(uid, from, Some(ZoneKind::Characters), [true; 2]);
+                }
                 1
             }
             Event::DonAdded { seat, n } => {
@@ -386,19 +445,67 @@ impl<'a> Writer<'a> {
                 self.don_returned(seat, n);
                 1
             }
+            Event::RestedDonAdded { seat, n } => {
+                self.rested_don_added(seat, n);
+                1
+            }
+            Event::DonActivated { seat, n } => {
+                for k in 0..usize::from(n) {
+                    self.don_record(seat, DON_COST, k, DON_COST, k, false);
+                }
+                1
+            }
+            Event::DonToDeck { spot } => {
+                self.don_to_deck(spot);
+                1
+            }
+            Event::RestedDonAttached { target, .. } => self.rested_don_attached(i, target),
             Event::DonAttached { target, .. } => self.don_attached(i, target),
             Event::Revealed { uid } => {
                 self.trigger_to_trash(uid);
                 self.revealed(i, uid);
                 1
             }
+            Event::LifeTaken { by, uid, top, slot } => {
+                let line = format!(
+                    "{} {}: Takes {} Life",
+                    who(self.g.card(uid).owner),
+                    self.name_link(by),
+                    if top { "Top" } else { "Bottom" }
+                );
+                self.text(line);
+                self.taken_from = Some((uid, usize::from(slot)));
+                1
+            }
+            Event::LifeTrashed { by, seat, uid, slot } => {
+                let line = format!("{} {}: Trashes Top Life", who(seat), self.name_link(by));
+                self.text(line);
+                if let Some(uid) = uid {
+                    self.taken_from = Some((uid, usize::from(slot)));
+                }
+                1
+            }
+            Event::LifeFlipped { by, uid, place, of } => {
+                if place == 0 {
+                    let line = format!("{} {}: Flip {of} Life Face Up", who(self.g.card(uid).owner), self.name_link(by));
+                    self.text(line);
+                }
+                self.life_flipped(uid);
+                1
+            }
             // Written with the move it belongs to, or by the sim as no line the readers use.
             Event::Countered { .. }
             | Event::Rested { .. }
+            | Event::RestedByEffect { .. }
+            | Event::Activated { .. }
+            | Event::Frozen { .. }
+            | Event::DonFrozen { .. }
+            | Event::GainedRush { .. }
             | Event::Refreshed { .. }
             | Event::Mulligan { .. }
             | Event::Attacked { .. }
             | Event::Blocked { .. }
+            | Event::DefenderChanged { .. }
             | Event::PowersCompared { .. }
             | Event::KOd { .. }
             | Event::Damaged { .. }
@@ -406,6 +513,7 @@ impl<'a> Writer<'a> {
             | Event::TurnStarted { .. }
             | Event::EffectStarted { .. }
             | Event::EffectEnded { .. }
+            | Event::PriceUnpaid { .. }
             | Event::PhaseChanged(_)
             | Event::GameOver(_) => 1,
         }
@@ -436,6 +544,31 @@ impl<'a> Writer<'a> {
                 },
             ))
         })
+    }
+
+    /// The record of a Life card turned face up: from its slot to the same slot, seen by both
+    /// (`ReplaySync_EmitCurrentZoneState` 35636).
+    fn life_flipped(&mut self, uid: Uid) {
+        let Some((ZoneKind::Life, slot)) = self.locate(uid) else {
+            return;
+        };
+        let c = self.g.card(uid);
+        let id = card_db(self.g).def(c.card).id.clone();
+        let (life, slot, one, zero) = (zone_code(ZoneKind::Life).to_string(), slot.to_string(), "1".to_owned(), "0".to_owned());
+        self.record([
+            (c.owner.index() + 1).to_string(),
+            id,
+            life.clone(),
+            slot.clone(),
+            life,
+            slot,
+            one.clone(),
+            one,
+            zero.clone(),
+            zero.clone(),
+            zero,
+            uid.to_string(),
+        ]);
     }
 
     fn zone_len(&self, seat: Seat, z: ZoneKind) -> usize {
@@ -469,10 +602,22 @@ impl<'a> Writer<'a> {
     /// moved on again later in the batch, so its record still reads as the move that was made.
     /// `seen[seat]`: that seat saw which card went to a hand, as a two-player log's flags say.
     fn card_move(&mut self, uid: Uid, from: ZoneKind, to: Option<ZoneKind>, seen: [bool; 2]) {
+        self.card_move_at(uid, (from, None), to, seen);
+    }
+
+    /// [`Self::card_move`] from a place the writer knows: `from` with its slot when it is not the
+    /// first of the zone (a deck's is worked out).
+    fn card_move_at(
+        &mut self,
+        uid: Uid,
+        (from, from_slot): (ZoneKind, Option<usize>),
+        to: Option<ZoneKind>,
+        seen: [bool; 2],
+    ) {
         let g = self.g;
         let c = g.card(uid);
         let def = card_db(g).def(c.card);
-        let (dz, ds) = match (self.locate(uid), to) {
+        let (dz, ds) = match (self.went_to.take().map(|z| (z, 0)).or_else(|| self.locate(uid)), to) {
             (Some((z, slot)), _) => (z, slot),
             (None, Some(z)) => (z, 0),
             (None, None) => (ZoneKind::Trash, 0),
@@ -486,10 +631,13 @@ impl<'a> Writer<'a> {
             self.deck_done[s] += 1;
             at
         } else {
-            0
+            let taken = self.taken_from.take_if(|&mut (u, _)| u == uid).map(|(_, slot)| slot);
+            from_slot.or(taken).unwrap_or(0)
         };
         let (vp, ve) = match dz {
             ZoneKind::Deck => (0, 0),
+            // A card that lies face up is seen by both players (`ReplaySync_ComputeVisibility`).
+            ZoneKind::Life if c.face_up => (1, 1),
             ZoneKind::Life if c.owner == Seat::P0 => (1, 0),
             ZoneKind::Life => (0, 1),
             ZoneKind::Hand => {
@@ -533,6 +681,21 @@ impl<'a> Writer<'a> {
             cost.to_string(),
             uid.to_string(),
         ]);
+        if dz == ZoneKind::Hand
+            && let Some(at) = self.reveal_texts.iter().position(|(u, _)| *u == uid)
+        {
+            let (_, line) = self.reveal_texts.remove(at);
+            // Not `text`, which writes what changed on the field first: the reveal tracker links the
+            // line to its draw only within 3 records.
+            self.out.push(line);
+        }
+    }
+
+    /// The "Reveal and Draw" lines whose card the batch never recorded going to hand.
+    fn reveal_texts_left(&mut self) {
+        for (_, line) in std::mem::take(&mut self.reveal_texts) {
+            self.text(line);
+        }
     }
 
     fn don_record(&mut self, seat: Seat, oz: u8, os: usize, dz: u8, ds: usize, tapped: bool) {
@@ -573,6 +736,46 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// DON!! from the DON!! deck to the front of the cost area, rested, each one in front of the
+    /// last (`DrawRestedDon_Internal` 23534: `Insert(0)`).
+    fn rested_don_added(&mut self, seat: Seat, n: u8) {
+        let n = usize::from(n);
+        let deck_after = usize::from(self.g.don(seat).deck);
+        for k in 0..n {
+            self.don_record(seat, DON_DECK, deck_after + n - 1 - k, DON_COST, 0, true);
+        }
+    }
+
+    /// A rested DON!! under `target`. It goes in as active (`ResetCardEffects` 12214), and the sim
+    /// writes no line the readers use for it, so the move is all there is. The place it left is
+    /// the front of the cost area, where the rested DON!! lie.
+    fn rested_don_attached(&mut self, i: usize, target: Uid) -> usize {
+        let same = |e: &Event| matches!(*e, Event::RestedDonAttached { target: t, .. } if t == target);
+        let given = self.events.iter().filter(|e| same(e)).count()
+            + self
+                .events
+                .iter()
+                .map(|e| match *e {
+                    Event::DonAttached { target: t, n } if t == target => usize::from(n),
+                    _ => 0,
+                })
+                .sum::<usize>();
+        let earlier = self.events[..i].iter().filter(|e| same(e)).count();
+        let before = usize::from(self.g.card(target).don).saturating_sub(given);
+        let parent = match self.locate(target) {
+            Some((ZoneKind::Characters, slot)) => slot,
+            _ => LEADER_PARENT,
+        };
+        let seat = self.g.card(target).owner;
+        self.don_record(seat, DON_COST, 0, DON_ATTACHED, parent * 100 + before + earlier, false);
+        // The DON!! was one of the rested ones of the cost area, and its record is this one: the
+        // sim writes no second record for a DON!! that "stands up".
+        if let Some(memory) = self.memory.as_deref_mut() {
+            memory.don_rested[seat.index()] = memory.don_rested[seat.index()].saturating_sub(1);
+        }
+        1
+    }
+
     /// DON!! rest in place, front of the cost area first.
     fn don_rested(&mut self, seat: Seat, n: u8) {
         let n = usize::from(n);
@@ -581,6 +784,27 @@ impl<'a> Writer<'a> {
             let slot = rested.saturating_sub(n) + k;
             self.don_record(seat, DON_COST, slot, DON_COST, slot, true);
         }
+    }
+
+    /// A DON!! that a pick sent back to the DON!! deck, to the end of it (`ReturnDon_Internal`
+    /// 23556, `ReturnDonFromCard` 9587).
+    fn don_to_deck(&mut self, spot: DonSpot) {
+        let (seat, (oz, os)) = match spot {
+            DonSpot::Active { seat, .. } | DonSpot::Rested { seat, .. } => {
+                let (active, rested) = self.cost_area(seat);
+                (seat, (DON_COST, active + rested))
+            }
+            DonSpot::Given(uid) => {
+                let parent = match self.locate(uid) {
+                    Some((ZoneKind::Characters, slot)) => slot,
+                    _ => LEADER_PARENT,
+                };
+                let held = usize::from(self.g.card(uid).don);
+                (self.g.card(uid).owner, (DON_ATTACHED, parent * 100 + held))
+            }
+        };
+        let deck = usize::from(self.g.don(seat).deck).saturating_sub(1);
+        self.don_record(seat, oz, os, DON_DECK, deck, false);
     }
 
     fn don_returned(&mut self, seat: Seat, n: u8) {
@@ -656,9 +880,15 @@ impl<'a> Writer<'a> {
     ///
     /// An effect that reveals the top of the deck to the opponent as its look starts is logged as
     /// "SOURCE revealed: CARD" whatever happens to the card (`StartV3TopDeck` 28236,
-    /// `Log.ActionReveal`). Any other reveal reads "SOURCE: Reveal and Draw CARD", and only for a
-    /// card going to hand. Both name the card after the word "reveal", which is all the reveal
-    /// tracker looks at.
+    /// `Log.ActionReveal`), before the card moves. Any other reveal reads "SOURCE: Reveal and Draw
+    /// CARD", and only for a card going to hand. The sim draws the card first and logs the line
+    /// after its record (`Log.DrawFromTopDeck`, the SendToHand step at 2364), so the line waits
+    /// for the move. Both name the card after the word "reveal", which is all the reveal tracker
+    /// looks at: it links the text to the last hand entry of that card within 3 records, whichever
+    /// seat's, so in a mirror match a line too early names the other seat's copy. A card of the
+    /// hand that an effect with `RevealCard` shows reads "SOURCE revealed: CARD" too (1609), with no
+    /// record: the hand slot's record is written on the other player's client, and a solo game
+    /// has none.
     fn revealed(&mut self, i: usize, uid: Uid) {
         let source = self.events[..i]
             .iter()
@@ -674,15 +904,28 @@ impl<'a> Writer<'a> {
                 .iter()
                 .any(|s| s.effect.reveal_top_deck_to_opponent)
         });
+        let shows_hand = source.is_some_and(|(card, action)| {
+            card_db(self.g).def(self.g.card(card).card).actions[usize::from(action)]
+                .steps
+                .iter()
+                .any(|s| s.effect.reveal_card)
+        });
         let source = source.map_or(uid, |(card, _)| card);
         let seat = self.g.card(source).owner;
+        // An Event is shown from the hand as it is used, before its own effect starts: the sim
+        // names only the cards a `RevealCard` step chose (1609) or the top card, never the Event itself.
+        let is_event = card_db(self.g).def(self.g.card(source).card).kind == CardKind::Event;
+        let shows_itself = uid == source && (shows_hand && !top_deck || top_deck && is_event);
         let to_hand = self
             .events
             .iter()
             .any(|e| matches!(*e, Event::Drew { uid: u, .. } | Event::Moved { uid: u, to: ZoneKind::Hand, .. } if u == uid));
-        if !top_deck && !to_hand {
+        if shows_itself && top_deck || !top_deck && !to_hand && (!shows_hand || shows_itself) {
             return;
         }
+        // A card of the hand that stays there writes a line and no record: the sim's record of
+        // the hand slot is written on the other player's client only, which a solo game lacks.
+        let says_revealed = top_deck || shows_hand && !to_hand;
         if top_deck && let Some((ZoneKind::Deck, slot)) = self.locate(uid) {
             let c = self.g.card(uid);
             let id = card_db(self.g).def(c.card).id.clone();
@@ -705,7 +948,7 @@ impl<'a> Writer<'a> {
             ]);
         }
         let (source_link, card_link) = (self.name_link(source), self.name_link(uid));
-        let line = if top_deck {
+        let line = if says_revealed {
             format!("{} {source_link} revealed: {card_link}", who(seat))
         } else {
             format!(
@@ -713,6 +956,10 @@ impl<'a> Writer<'a> {
                 who(seat)
             )
         };
-        self.text(line);
+        if says_revealed {
+            self.text(line);
+        } else {
+            self.reveal_texts.push((uid, line));
+        }
     }
 }

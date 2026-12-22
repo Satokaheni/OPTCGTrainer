@@ -8,6 +8,8 @@ mod main;
 mod turn;
 
 #[cfg(test)]
+mod double_attack;
+#[cfg(test)]
 mod tests;
 
 use crate::actions::{Action, ButtonKind, Decision};
@@ -30,7 +32,7 @@ impl Game {
         if let Some(a) = &self.effects.active {
             return self.effect_decision(a);
         }
-        if !self.effects.pending.is_empty() {
+        if !self.effects.pending.is_empty() && !matches!(self.step, Step::LifeTrigger { .. }) {
             return self.order_decision();
         }
         match self.step {
@@ -43,9 +45,12 @@ impl Game {
             }
             Step::Counter { defender, .. } => self.counter_decision(defender),
             Step::LifeTrigger { card, .. } => self.trigger_decision(card),
-            Step::TriggerResolving { .. } | Step::Over(_) => {
+            Step::TriggerResolving { .. }
+            | Step::KoResolving { .. }
+            | Step::EndingTurn
+            | Step::Over(_) => {
                 unreachable!(
-                    "a resolving Trigger always has its effect or none left: {:?}",
+                    "a resolving Trigger or K.O. always has its effect or none left: {:?}",
                     self.step
                 )
             }
@@ -62,13 +67,14 @@ impl Game {
         let mut ev = Vec::new();
         if self.effects.active.is_some() {
             self.answer_prompt(*a, &mut ev);
-        } else if !self.effects.pending.is_empty() {
+        } else if !self.effects.pending.is_empty() && !matches!(self.step, Step::LifeTrigger { .. }) {
             self.answer_order(*a, &mut ev);
         } else {
             self.answer_step(*a, &mut ev);
         }
         self.run_effects(&mut ev);
         self.check_rules(&mut ev);
+        debug_assert!(self.held_within_counts(), "a hold is left on a DON!! that is not there: {:?} {:?}", self.don, self.held);
         self.decision = self.decide();
         let after = self.phase();
         if after != before && after != Phase::GameOver {

@@ -31,8 +31,14 @@ impl Game {
             }
             _ => None,
         };
+        // A card whose effect is resolving or waiting stays where it is: the effect names its card
+        // by place, so a card that moved to a secret area (OP08-094 puts itself at the bottom of its
+        // deck with the others it takes from the trash) must not be traded for another card.
+        let fixed = self.effect_sources();
         for owner in Seat::BOTH {
-            let unknown = |c: &CardState| c.owner == owner && !c.known[seat.index()].identity;
+            let unknown = |c: &CardState| {
+                c.owner == owner && !c.known[seat.index()].identity && !fixed.contains(&c.uid)
+            };
             let mut places: Vec<Uid> = [ZoneKind::Hand, ZoneKind::Deck, ZoneKind::Life]
                 .iter()
                 .flat_map(|&z| self.zone_uids(owner, z))
@@ -76,7 +82,7 @@ impl Game {
                     .copied()
                     .filter(|&uid| {
                         let k = self.card(uid).known[seat.index()];
-                        k.identity && !k.position
+                        k.identity && !k.position && !fixed.contains(&uid)
                     })
                     .collect();
                 let mut pool = places.clone();
@@ -341,5 +347,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A copy's later shuffles come only from its seed, never from the real game's random state.
+    #[test]
+    fn seat_copy_randomness_comes_only_from_its_own_seed() {
+        let (g, _, _) = scrambled(3);
+        let mut other = g.clone();
+        other.rng = Rng::new(0xFEED);
+        assert_ne!(g.rng(), other.rng(), "the games' own random states differ");
+        let later = |game: &Game, seed: u64| {
+            let mut r = game.seat_copy(Seat::P0, seed).rng().clone();
+            let mut deck: Vec<u32> = (0..40).collect();
+            r.shuffle(&mut deck);
+            (deck, r.next_u64())
+        };
+        assert_eq!(later(&g, 5), later(&other, 5));
+        assert_ne!(later(&g, 5), later(&g, 6), "another seed shuffles another way");
     }
 }

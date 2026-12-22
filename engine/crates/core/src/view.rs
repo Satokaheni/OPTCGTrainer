@@ -29,10 +29,17 @@ pub struct SideView {
     pub trash: Vec<CardIdx>,
     pub life_count: u8,
     pub life_face_up: Vec<CardIdx>,
+    /// The place of each card of `life_face_up` among the Life cards, 0 for the top card: face-up
+    /// cards lie wherever they were turned or added, with face-down cards over them.
+    pub life_face_up_at: Vec<u8>,
     pub hand_count: u8,
     pub deck_count: u8,
     pub don_active: u8,
     pub don_rested: u8,
+    /// How many of the active and of the rested DON!! an effect holds: they stay as they are in
+    /// their owner's next Refresh Phase. DON!! are open to both players.
+    pub don_held_active: u8,
+    pub don_held_rested: u8,
     pub don_deck: u8,
 }
 
@@ -93,11 +100,8 @@ impl Game {
         let len = |z| self.zone_uids(side, z).len() as u8;
         let ids = |uids: &[Uid]| uids.iter().map(|&uid| self.card(uid).card).collect();
         let life = self.zone_uids(side, ZoneKind::Life);
-        let face_up: Vec<Uid> = life
-            .iter()
-            .copied()
-            .filter(|&uid| self.card(uid).face_up)
-            .collect();
+        let face_up: Vec<(usize, Uid)> =
+            life.iter().copied().enumerate().filter(|&(_, uid)| self.card(uid).face_up).collect();
         let don = self.don(side);
         SideView {
             leader: self.card_view(self.zone_uids(side, ZoneKind::Leader)[0]),
@@ -105,11 +109,14 @@ impl Game {
             stage: self.card_views(side, ZoneKind::Stage),
             trash: ids(self.zone_uids(side, ZoneKind::Trash)),
             life_count: life.len() as u8,
-            life_face_up: ids(&face_up),
+            life_face_up: ids(&face_up.iter().map(|&(_, uid)| uid).collect::<Vec<_>>()),
+            life_face_up_at: face_up.iter().map(|&(place, _)| place as u8).collect(),
             hand_count: len(ZoneKind::Hand),
             deck_count: len(ZoneKind::Deck),
             don_active: don.active,
             don_rested: don.rested,
+            don_held_active: self.held_don(side).active,
+            don_held_rested: self.held_don(side).rested,
             don_deck: don.deck,
         }
     }

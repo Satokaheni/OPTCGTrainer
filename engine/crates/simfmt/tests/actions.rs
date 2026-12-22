@@ -5,6 +5,7 @@ use std::fs;
 
 use common::*;
 use optcg_core::{Action, ButtonKind, EndReason, Phase, Seat};
+use optcg_simfmt::seat_rules::observe_move;
 use optcg_simfmt::{
     SeatRules, TranslateError, from_sim_action, import_table, order_like_sim, to_sim_action,
 };
@@ -490,3 +491,30 @@ fn cancelled_ability_is_hidden_until_something_else_happens() {
         "the bridge filters only its own player"
     );
 }
+
+/// Game 955 (1.46b) moves 28 to 31: one seat's ability, cancelled at once, comes back after the
+/// other seat plays anything but an ability or a Cancel. The bridge keeps one record for both AI
+/// seats (`GameDriver.TrackCancelledAbility` runs for every move it performs), not one each.
+#[test]
+fn a_cancelled_ability_comes_back_after_the_other_ai_seat_acts() {
+    let g = saved_games()[0].start();
+    let ability = Action::Activate { card: 1, choice: 1 };
+    let event = Action::Activate { card: 190, choice: 0 };
+    let cancel = Action::Button { kind: ButtonKind::Cancel, choice: -1 };
+    let options = [ability, Action::EndTurn];
+    let mut rules = [SeatRules::new(true), SeatRules::new(true)];
+    observe_move(&mut rules, Seat::P0, &ability, false);
+    observe_move(&mut rules, Seat::P0, &cancel, false);
+    assert_eq!(rules[0].filter(&g, &options), vec![Action::EndTurn]);
+    observe_move(&mut rules, Seat::P0, &event, false);
+    assert_eq!(rules[0].filter(&g, &options), vec![Action::EndTurn], "an ability of its own changes nothing");
+    observe_move(&mut rules, Seat::P1, &Action::Pick(-160), false);
+    assert_eq!(rules[0].filter(&g, &options), options.to_vec(), "the other seat acted");
+
+    let mut with_person = [SeatRules::new(true), SeatRules::new(false)];
+    observe_move(&mut with_person, Seat::P0, &ability, false);
+    observe_move(&mut with_person, Seat::P0, &cancel, false);
+    observe_move(&mut with_person, Seat::P1, &Action::Pick(-160), false);
+    assert_eq!(with_person[0].filter(&g, &options), vec![Action::EndTurn], "a person's moves don't go through the bridge");
+}
+

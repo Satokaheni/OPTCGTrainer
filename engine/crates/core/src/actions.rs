@@ -11,6 +11,7 @@ pub enum ButtonKind {
     SelectFriendlyTargets,
     SelectEnemyCharacters,
     SelectEnemyLeaders,
+    SelectEnemyStage,
     SelectEnemyTargets,
     SelectTrashTargets,
     SelectTargets,
@@ -23,7 +24,7 @@ pub enum ButtonKind {
 }
 
 impl ButtonKind {
-    pub const ALL: [ButtonKind; 16] = [
+    pub const ALL: [ButtonKind; 17] = [
         ButtonKind::StartingHandKeep,
         ButtonKind::StartingHandMulligan,
         ButtonKind::ResolveAttack,
@@ -31,6 +32,7 @@ impl ButtonKind {
         ButtonKind::SelectFriendlyTargets,
         ButtonKind::SelectEnemyCharacters,
         ButtonKind::SelectEnemyLeaders,
+        ButtonKind::SelectEnemyStage,
         ButtonKind::SelectEnemyTargets,
         ButtonKind::SelectTrashTargets,
         ButtonKind::SelectTargets,
@@ -51,6 +53,7 @@ impl ButtonKind {
             ButtonKind::SelectFriendlyTargets => "SelectFriendlyTargets",
             ButtonKind::SelectEnemyCharacters => "SelectEnemyCharacters",
             ButtonKind::SelectEnemyLeaders => "SelectEnemyLeaders",
+            ButtonKind::SelectEnemyStage => "SelectEnemyStage",
             ButtonKind::SelectEnemyTargets => "SelectEnemyTargets",
             ButtonKind::SelectTrashTargets => "SelectTrashTargets",
             ButtonKind::SelectTargets => "SelectTargets",
@@ -66,6 +69,18 @@ impl ButtonKind {
     pub fn from_sim_name(name: &str) -> Option<ButtonKind> {
         ButtonKind::ALL.into_iter().find(|k| k.sim_name() == name)
     }
+}
+
+/// Where a DON!! card that a pick names is. Two DON!! of one kind can't be told apart by any rule,
+/// so a pick names the kind: the player's cost area with its rested and held state, or the card
+/// that has it given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DonSpot {
+    /// An active DON!! of `seat`'s cost area, one the effect holds or not.
+    Active { seat: Seat, held: bool },
+    Rested { seat: Seat, held: bool },
+    /// A DON!! given to this Leader or Character.
+    Given(Uid),
 }
 
 /// One thing the deciding player can do. Which player is the decision's `actor`.
@@ -93,6 +108,8 @@ pub enum Action {
     /// Choose a card: an attack target, a Blocker, a Counter, a card for an effect, or, at
     /// `effects::ORDER_BASE + i`, which waiting effect resolves first.
     Pick(Uid),
+    /// Choose one DON!! card for an effect, by where it is.
+    PickDon(DonSpot),
 }
 
 /// A point where a player could choose, including when only one option exists. The labels are for

@@ -21,8 +21,60 @@ pub struct CardState {
     /// DON!! cards given to this card.
     pub don: u8,
     pub sick: bool,
-    /// Its effects are negated until the end of the turn (CR 6-6-1-3).
+    /// Played this turn, for "this Character was played on this turn": set when it is played and
+    /// cleared when its owner's turn begins, as `sick` is, but a card that may attack at once
+    /// still has it (the sim's `bFirstTurn`, which `GainRush` leaves set while it clears
+    /// `bSummonSick`, 20611).
+    pub first_turn: bool,
+    /// Its effects are negated: until the end of the turn (CR 6-6-1-3), or until the end of its
+    /// owner's turn when `silenced_to_end` is set too. The sim keeps the two as separate marks and
+    /// reads either as negated (`LiveCard.Silenced` 161), which is how a table shows it.
     pub silenced: bool,
+    /// The negation lasts until the end of its owner's turn, not of this one (the sim's
+    /// `bSilencedToOwnersEnd`).
+    pub silenced_to_end: bool,
+    /// Added to its cost until the end of the turn (the sim's `iCostChange`).
+    pub cost_change: i8,
+    /// Added to its cost until the end of the next turn that isn't its owner's (the sim's
+    /// `iCostChangeToOppEnd`, which `GetCardCost` 29973 adds to the printed cost).
+    pub cost_to_opp_end: i8,
+    /// [`CardState::cost_to_opp_end`] given in a turn that isn't its owner's, as
+    /// `blocker_to_opp_end_later` is for the [Blocker] (D036).
+    pub cost_to_opp_end_later: i8,
+    /// It can't be rested until the end of its owner's turn (the sim's `bCantRest`, which
+    /// `CheckEndOfTurnActions` 24768 clears at the end of its owner's turn and never earlier).
+    pub cant_rest: bool,
+    /// The same mark given in its owner's own turn by a card that says "next turn": it takes the
+    /// place of the mark above when that turn ends, so it lasts through the owner's following one
+    /// (D036).
+    pub cant_rest_later: bool,
+    /// How far an effect moved its base power from the printed one, 0 for none, until the next turn
+    /// begins (the sim's `cardBasePowerChange`).
+    pub base_power_change: i32,
+    /// It has [Banish] until the next turn begins (the sim's `bBanish`).
+    pub banish: bool,
+    /// It has [Double Attack] until the next turn begins (the sim's `bDoubleAttack`).
+    pub double_attack: bool,
+    /// It can also attack active Characters of the opponent's until the next turn begins (the sim's
+    /// `bCanAttackActive`, cleared with the other two at every turn change and when it leaves the field).
+    pub can_attack_active: bool,
+    /// It has [Blocker] until the end of the next turn that isn't its owner's (the sim's
+    /// `bBlockerToOppTurnEnd`).
+    pub blocker_to_opp_end: bool,
+    /// The same [Blocker] given in a turn that isn't its owner's: by the words, "until the end of
+    /// your opponent's next turn" is the one after the running turn, so it waits here until that
+    /// turn ends and then takes the place of the mark above (D036; the sim ends it with the
+    /// running turn).
+    pub blocker_to_opp_end_later: bool,
+    /// Power added until the end of the next turn that isn't its owner's (the sim's
+    /// `cardPowerToOppTurnEnd`, 10024), on top of what the card has this turn and this battle.
+    pub power_to_opp_end: i32,
+    /// [`CardState::power_to_opp_end`] given in a turn that isn't its owner's, as
+    /// `blocker_to_opp_end_later` is for the [Blocker].
+    pub power_to_opp_end_later: i32,
+    /// On a Leader: its owner's [On Play] effects don't activate until the end of its owner's turn
+    /// (the sim's `bNoOnPlayToTurnEnd`).
+    pub no_on_play: bool,
     /// Power added until the end of the turn.
     pub power_this_turn: i32,
     /// Power added until the end of the battle (CR 7-1-5-3).
@@ -31,9 +83,18 @@ pub struct CardState {
     pub cant_attack: bool,
     /// Can't be blocked until the end of the turn.
     pub unblockable: bool,
+    /// It stays as it is in its owner's next Refresh Phase, and then the mark ends (the sim's
+    /// `bSkipNextActive`).
+    pub frozen: bool,
     /// Bit `i`: action `i` ran a step this turn while the card was on the field, which is what the
     /// sim's [Once Per Turn] check reads (`SetCardAbilityUsed`).
     pub used: u16,
+    /// Bit `i`: action `i` was queued as an [End of Your Turn] effect in the End Phase now under
+    /// way, so that looking again at what the turn's end waits for never queues it twice.
+    pub end_queued: u16,
+    /// The card is one of the cards its owner looks at while an effect resolves (a deck's top
+    /// cards, nobody else sees which is which): the other seat knows names among them as a group.
+    pub looked: bool,
     /// Indexed by [`Seat::index`].
     pub known: [Knowledge; 2],
 }
@@ -48,12 +109,31 @@ impl CardState {
             face_up: false,
             don: 0,
             sick: false,
+            first_turn: false,
             silenced: false,
+            silenced_to_end: false,
+            cost_change: 0,
+            cost_to_opp_end: 0,
+            cost_to_opp_end_later: 0,
+            cant_rest: false,
+            cant_rest_later: false,
+            base_power_change: 0,
+            banish: false,
+            double_attack: false,
+            can_attack_active: false,
+            blocker_to_opp_end: false,
+            blocker_to_opp_end_later: false,
+            power_to_opp_end: 0,
+            power_to_opp_end_later: 0,
+            no_on_play: false,
             power_this_turn: 0,
             power_this_battle: 0,
             cant_attack: false,
             unblockable: false,
+            frozen: false,
             used: 0,
+            end_queued: 0,
+            looked: false,
             known: [Knowledge::NONE; 2],
         }
     }
@@ -62,6 +142,15 @@ impl CardState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DonCounts {
     pub deck: u8,
+    pub active: u8,
+    pub rested: u8,
+}
+
+/// How many of a player's DON!! in the cost area are held: they stay as they are in the owner's
+/// next Refresh Phase (the sim's `bSkipNextActive`). Each is part of `active` or `rested`. Two DON!!
+/// of one kind are told apart by nothing else, so single DON!! cards are not kept.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeldDon {
     pub active: u8,
     pub rested: u8,
 }
@@ -78,6 +167,9 @@ pub enum Place {
 #[derive(Clone)]
 pub struct Game {
     pub(crate) db: Arc<CardDb>,
+    /// "If you have a [name]" skips a Character at negative power that doesn't share the asker's name,
+    /// as the sim does (D053). Only the replay's copy on the sim's reading sets it.
+    pub(crate) sim_names: bool,
     pub(crate) decks: Arc<[Deck; 2]>,
     /// Each uid's card, indexed like `cards`, fixed for the whole game, real or copied. Anyone with
     /// the decklists can decode a uid through the numbering scheme, so a copy hides a card by
@@ -89,6 +181,7 @@ pub struct Game {
     /// `zones[seat][zone]`, top or left first.
     pub(crate) zones: [[Vec<Uid>; 7]; 2],
     pub(crate) don: [DonCounts; 2],
+    pub(crate) held: [HeldDon; 2],
     pub(crate) rng: Rng,
     pub(crate) turn: u32,
     pub(crate) turn_player: Seat,
@@ -103,6 +196,20 @@ pub struct Game {
     /// A put-back of the look list stays open with one card left, waiting for Finalize, as the
     /// sim's does. Off, the last pick finishes it. Set by [`Game::set_wait_for_finalize`].
     pub(crate) wait_for_finalize: bool,
+    /// Whether the steps that acted are recorded in `acted`, which the replay test reads to see
+    /// what a card's effects did. Set by [`Game::set_track_acts`]; it changes nothing a seat sees.
+    pub(crate) track_acts: bool,
+    pub(crate) acted: Vec<ActedStep>,
+}
+
+/// One step of a card's effect that acted: the step could run, and it took at least one card when
+/// it takes cards. A card is named by its data, never by a uid, so a relabel can't change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActedStep {
+    pub card: CardIdx,
+    /// Index into the card's V3 actions.
+    pub action: u8,
+    pub step: u8,
 }
 
 /// One card of a table to build: where it sits is its list position among the placements of its
@@ -182,11 +289,13 @@ impl Game {
         states.sort_unstable_by_key(|c| c.uid);
         let mut g = Game {
             db,
+            sim_names: false,
             decks: Arc::new(decks),
             canon: cards.iter().map(|p| p.card).collect(),
             cards: states,
             zones,
             don,
+            held: Default::default(),
             rng,
             turn,
             turn_player,
@@ -196,6 +305,8 @@ impl Game {
             effects: Effects::new(),
             history: Default::default(),
             wait_for_finalize: false,
+            track_acts: false,
+            acted: Vec::new(),
         };
         g.decision = g.decide();
         g
@@ -209,6 +320,21 @@ impl Game {
             .collect()
     }
 
+    /// Puts `seat`'s trash in `order` when it holds exactly those cards, and says whether it did. A
+    /// replay adopts the sim's order of the cards an old-format effect put there.
+    pub fn adopt_trash_order(&mut self, seat: Seat, order: &[Uid]) -> bool {
+        let trash = &mut self.zones[seat.index()][ZoneKind::Trash.index()];
+        let (mut have, mut want) = (trash.clone(), order.to_vec());
+        have.sort_unstable();
+        want.sort_unstable();
+        if have != want {
+            return false;
+        }
+        trash.clear();
+        trash.extend_from_slice(order);
+        true
+    }
+
     pub fn card(&self, uid: Uid) -> &CardState {
         &self.cards[self.slot(uid)]
     }
@@ -218,8 +344,29 @@ impl Game {
         &self.db
     }
 
+    /// Plays on with other card data, whose card numbers are the same ([`CardDb::as_the_sim`]).
+    pub fn set_db(&mut self, db: Arc<CardDb>) {
+        self.db = db;
+    }
+
+    /// Plays on with the sim's reading of "if you have a [name]" for a Character at negative power (D053).
+    pub fn set_sim_names(&mut self, on: bool) {
+        self.sim_names = on;
+    }
+
     pub fn don(&self, seat: Seat) -> DonCounts {
         self.don[seat.index()]
+    }
+
+    /// How many DON!! `seat` has on their field: the cost area, rested or not, and the cards DON!!
+    /// are given to (sim `DonOnField` 9310: the 10 less the DON!! deck).
+    pub fn don_on_field(&self, seat: Seat) -> u8 {
+        10 - self.don[seat.index()].deck
+    }
+
+    /// The held ones among `seat`'s active and rested DON!!.
+    pub fn held_don(&self, seat: Seat) -> HeldDon {
+        self.held[seat.index()]
     }
 
     pub fn turn(&self) -> u32 {
@@ -232,6 +379,16 @@ impl Game {
 
     pub fn phase(&self) -> Phase {
         self.step.phase()
+    }
+
+    /// The sim's name for the state the game waits in. The first damage of a [Double Attack] asks its
+    /// [Trigger], and resolves what it started, in `Life_DoubleTriggering` (`BeginTriggerPhase` 28702 with
+    /// the first hit of two); the second damage's [Trigger] is asked in `Life_ActivateTrigger`.
+    pub fn sim_phase_name(&self) -> &'static str {
+        match self.step {
+            Step::LifeTrigger { again: true, .. } | Step::TriggerResolving { again: true, .. } => "Life_DoubleTriggering",
+            step => step.phase().sim_name(),
+        }
     }
 
     pub fn outcome(&self) -> Option<Outcome> {
@@ -281,15 +438,44 @@ impl Game {
     }
 
     /// Moving into an open area makes the card known to both seats and its owner sees cards
-    /// entering their hand. Moving into any other secret area keeps what each seat knew: callers
-    /// that hide an order (CR 3-1-8) or reveal a card (CR 11-2) adjust knowledge themselves.
+    /// entering their hand. A card leaving a hand, a deck or the Life cards changes what the other
+    /// seat knows of what stays there by the one rule of [`Game::pool_after_leave`]. Callers that
+    /// hide an order (CR 3-1-8) or show a card (CR 11-2, [`Game::show_hand_cards`]) adjust
+    /// knowledge through that module, not themselves.
     ///
     /// DON!! given to the card return to its owner's cost area, rested (CR 6-5-5-4).
     ///
     /// Returns the zone the card left.
     pub(crate) fn move_card(&mut self, uid: Uid, to: ZoneKind, at: Place) -> ZoneKind {
+        self.move_card_with(uid, to, at, false)
+    }
+
+    /// [`Game::move_card`] for a card that both seats know and go on knowing (`shown`), which
+    /// [`Game::pool_after_leave_shown`] tells.
+    pub(crate) fn move_card_with(&mut self, uid: Uid, to: ZoneKind, at: Place, shown: bool) -> ZoneKind {
+        self.move_card_up(uid, to, at, shown, false)
+    }
+
+    /// [`Game::move_card_with`] for a card that goes into the Life cards `face_up` (CR 3-10-2-1: a
+    /// face-up Life card counts as a card of an open area). `land` leaves a Life card face down, so
+    /// the flag and what both seats know are set before the pools are told: the pool the card left
+    /// loses one known copy of its own name only, as for a card that moves into an open area.
+    pub(crate) fn move_card_up(&mut self, uid: Uid, to: ZoneKind, at: Place, shown: bool, face_up: bool) -> ZoneKind {
+        let before = self.pool_before_leave(uid);
         let from = self.lift(uid);
         self.land(uid, to, at);
+        if face_up {
+            let c = self.card_mut(uid);
+            c.face_up = true;
+            c.known = [Knowledge::FULL; 2];
+        }
+        if let Some(before) = before {
+            if shown || face_up {
+                self.pool_after_leave_shown(uid, before, to);
+            } else {
+                self.pool_after_leave(uid, before, to);
+            }
+        }
         from
     }
 
@@ -321,12 +507,31 @@ impl Game {
         self.don[owner.index()].rested += std::mem::take(&mut c.don);
         c.rested = false;
         c.sick = false;
+        c.first_turn = false;
         c.silenced = false;
+        c.silenced_to_end = false;
+        c.cost_change = 0;
+        c.cost_to_opp_end = 0;
+        c.cost_to_opp_end_later = 0;
+        c.cant_rest = false;
+        c.cant_rest_later = false;
+        c.base_power_change = 0;
+        c.banish = false;
+        c.double_attack = false;
+        c.can_attack_active = false;
+        c.blocker_to_opp_end = false;
+        c.blocker_to_opp_end_later = false;
+        c.power_to_opp_end = 0;
+        c.power_to_opp_end_later = 0;
+        c.no_on_play = false;
         c.power_this_turn = 0;
         c.power_this_battle = 0;
         c.cant_attack = false;
         c.unblockable = false;
+        c.frozen = false;
         c.used = 0;
+        c.end_queued = 0;
+        c.looked = false;
         c.face_up = to.is_open();
         if to.is_open() {
             c.known = [Knowledge::FULL; 2];
@@ -364,11 +569,13 @@ impl Game {
     pub(crate) fn relabel(&mut self, to: &[Uid]) {
         let Game {
             db: _,
+            sim_names: _,
             decks: _,
             canon,
             cards,
             zones,
             don: _,
+            held: _,
             rng: _,
             turn: _,
             turn_player: _,
@@ -378,6 +585,8 @@ impl Game {
             effects,
             history: _,
             wait_for_finalize: _,
+            track_acts: _,
+            acted: _,
         } = self;
         let old = std::mem::take(cards);
         let slot_to = |uid: Uid| to[slot_of(&old, uid)];
@@ -405,12 +614,31 @@ impl Game {
                     face_up,
                     don,
                     sick,
+                    first_turn,
                     silenced,
+                    silenced_to_end,
+                    cost_change,
+                    cost_to_opp_end,
+                    cost_to_opp_end_later,
+                    cant_rest,
+                    cant_rest_later,
+                    base_power_change,
+                    banish,
+                    double_attack,
+                    can_attack_active,
+                    blocker_to_opp_end,
+                    blocker_to_opp_end_later,
+                    power_to_opp_end,
+                    power_to_opp_end_later,
+                    no_on_play,
                     power_this_turn,
                     power_this_battle,
                     cant_attack,
                     unblockable,
+                    frozen,
                     used,
+                    end_queued,
+                    looked,
                     known,
                 } = &old[i];
                 debug_assert_eq!(slot.owner, *owner, "relabel stays within one owner's cards");
@@ -422,12 +650,31 @@ impl Game {
                     face_up: *face_up,
                     don: *don,
                     sick: *sick,
+                    first_turn: *first_turn,
                     silenced: *silenced,
+                    silenced_to_end: *silenced_to_end,
+                    cost_change: *cost_change,
+                    cost_to_opp_end: *cost_to_opp_end,
+                    cost_to_opp_end_later: *cost_to_opp_end_later,
+                    cant_rest: *cant_rest,
+                    cant_rest_later: *cant_rest_later,
+                    base_power_change: *base_power_change,
+                    banish: *banish,
+                    double_attack: *double_attack,
+                    can_attack_active: *can_attack_active,
+                    blocker_to_opp_end: *blocker_to_opp_end,
+                    blocker_to_opp_end_later: *blocker_to_opp_end_later,
+                    power_to_opp_end: *power_to_opp_end,
+                    power_to_opp_end_later: *power_to_opp_end_later,
+                    no_on_play: *no_on_play,
                     power_this_turn: *power_this_turn,
                     power_this_battle: *power_this_battle,
                     cant_attack: *cant_attack,
                     unblockable: *unblockable,
+                    frozen: *frozen,
                     used: *used,
+                    end_queued: *end_queued,
+                    looked: *looked,
                     known: *known,
                 }
             })
@@ -467,7 +714,22 @@ impl Game {
                             c.power_this_turn == 0
                                 && c.power_this_battle == 0
                                 && !c.cant_attack
-                                && !c.unblockable,
+                                && !c.unblockable
+                                && !c.silenced_to_end
+                                && c.cost_change == 0
+                                && c.cost_to_opp_end == 0
+                                && c.cost_to_opp_end_later == 0
+                                && !c.cant_rest
+                                && !c.cant_rest_later
+                                && c.base_power_change == 0
+                                && !c.banish
+                                && !c.double_attack
+                                && !c.can_attack_active
+                                && !c.blocker_to_opp_end
+                                && !c.blocker_to_opp_end_later
+                                && c.power_to_opp_end == 0
+                                && c.power_to_opp_end_later == 0
+                                && !c.no_on_play,
                             "only cards on the field carry effects on them: {uid}"
                         );
                     }
@@ -555,8 +817,13 @@ impl Game {
                 attacker,
                 defender,
                 card,
+                again,
             } => {
-                assert!(on_field(attacker, me) && self.card(attacker).rested);
+                // The second damage of [Double Attack] is dealt though the first [Trigger] took the
+                // attacker off the field; a first damage never has.
+                if again || on_field(attacker, me) {
+                    assert!(on_field(attacker, me) && self.card(attacker).rested);
+                }
                 assert_eq!(
                     self.zone_of(defender),
                     ZoneKind::Leader,
@@ -582,16 +849,18 @@ impl Game {
                 self.in_zone(s.card, ZoneKind::Characters),
                 "a move waits only for a Character still on the field: {s:?}"
             );
-            let replacements = self
+            let waiting = self
                 .effects
                 .pending
                 .iter()
-                .map(|p| (p.source, p.action))
-                .chain(self.effects.active.as_ref().map(|a| (a.source, a.action)));
+                .any(|p| self.covers(p.source, p.action, s));
+            let resolving = self
+                .effects
+                .active
+                .as_ref()
+                .is_some_and(|a| self.covers_move(a.source, a.action, s));
             assert!(
-                replacements
-                    .into_iter()
-                    .any(|(src, i)| self.covers(src, i, s)),
+                waiting || resolving,
                 "a waiting move has a replacement that may still save it: {s:?}"
             );
         }
@@ -616,8 +885,8 @@ mod tests {
     use optcg_cards::testing::real_db;
 
     use super::{Game, Place};
-    use crate::ids::{Seat, ZoneKind};
-    use crate::knowledge::Knowledge;
+    use crate::ids::{Seat, Uid, ZoneKind};
+    use crate::knowledge::{CardCounts, Knowledge, counts};
     use crate::setup::new_game_unchecked;
 
     fn game() -> Game {
@@ -692,5 +961,441 @@ mod tests {
         );
         assert!(!g.card(drawn).face_up);
         g.assert_invariants();
+    }
+
+    /// P1's hand: a and b are card X, c is Y, d is Z, e is W. P0 knows a, b and c by identity.
+    fn hand_with_known_cards() -> (Game, [Uid; 5]) {
+        let mut g = game();
+        let hand = g.zone_uids(Seat::P1, ZoneKind::Hand).to_vec();
+        let mut ids = g.decks[1].cards.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut canon = g.canon.to_vec();
+        let [a, b, c, d, e]: [Uid; 5] = hand[..5].try_into().expect("a five card hand");
+        for (u, card, p0) in [
+            (a, ids[0], true),
+            (b, ids[0], true),
+            (c, ids[1], true),
+            (d, ids[2], false),
+            (e, ids[3], false),
+        ] {
+            let slot = g.slot(u);
+            g.cards[slot].card = card;
+            canon[slot] = card;
+            g.cards[slot].known = [
+                if p0 { Knowledge::FULL } else { Knowledge::NONE },
+                Knowledge::FULL,
+            ];
+        }
+        g.canon = canon.into();
+        (g, [a, b, c, d, e])
+    }
+
+    fn p0_knows(g: &Game, uid: Uid) -> bool {
+        g.card(uid).known[0].identity
+    }
+
+    fn p0_known_in_p1_hand(g: &Game) -> CardCounts {
+        counts(
+            g.zone_uids(Seat::P1, ZoneKind::Hand)
+                .iter()
+                .map(|&u| g.card(u))
+                .filter(|c| c.known[0].identity)
+                .map(|c| c.card),
+        )
+    }
+
+    #[test]
+    fn a_hidden_hand_leave_forgets_one_of_each_known_card() {
+        let (mut g, [a, b, c, d, _]) = hand_with_known_cards();
+        g.move_card(a, ZoneKind::Deck, Place::Last);
+        assert!(!p0_knows(&g, a));
+        assert!(p0_knows(&g, b));
+        assert!(!p0_knows(&g, c));
+        assert!(!p0_knows(&g, d));
+        assert_eq!(p0_known_in_p1_hand(&g).values().sum::<u8>(), 1);
+        for u in [a, b, c, d] {
+            assert_eq!(g.card(u).known[1], Knowledge::FULL, "P1 still knows {u}");
+        }
+    }
+
+    #[test]
+    fn which_card_leaves_does_not_change_what_is_known() {
+        let (mut g, [a, _, _, d, _]) = hand_with_known_cards();
+        let x = g.card(a).card;
+        g.move_card(d, ZoneKind::Deck, Place::Last);
+        assert_eq!(p0_known_in_p1_hand(&g), counts([x]));
+        let (mut g2, [a, ..]) = hand_with_known_cards();
+        g2.move_card(a, ZoneKind::Deck, Place::Last);
+        assert_eq!(p0_known_in_p1_hand(&g2), counts([x]));
+    }
+
+    #[test]
+    fn a_face_down_life_leave_follows_the_same_rule() {
+        let (mut g, [a, b, c, d, _]) = hand_with_known_cards();
+        g.move_card(a, ZoneKind::Life, Place::First);
+        assert!(!p0_knows(&g, a));
+        assert!(p0_knows(&g, b));
+        assert!(!p0_knows(&g, c));
+        assert!(!p0_knows(&g, d));
+        assert_eq!(p0_known_in_p1_hand(&g).values().sum::<u8>(), 1);
+    }
+
+    #[test]
+    fn an_open_leave_forgets_nothing_else() {
+        let (mut g, [a, b, c, _, _]) = hand_with_known_cards();
+        g.move_card(a, ZoneKind::Trash, Place::Last);
+        assert!(p0_knows(&g, a));
+        assert!(p0_knows(&g, b));
+        assert!(p0_knows(&g, c));
+    }
+
+    #[test]
+    fn a_seat_copy_after_a_hidden_leave_redeals_the_forgotten_cards() {
+        let (mut g, [a, b, ..]) = hand_with_known_cards();
+        let x = g.card(a).card;
+        g.move_card(a, ZoneKind::Deck, Place::Last);
+        let copy = g.seat_copy(Seat::P0, 7);
+        let kept: Vec<Uid> = copy
+            .zone_uids(Seat::P1, ZoneKind::Hand)
+            .iter()
+            .copied()
+            .filter(|&u| copy.card(u).known[0].identity)
+            .collect();
+        assert_eq!(kept, vec![b]);
+        assert_eq!(copy.card(b).card, x);
+        let view = g.view(Seat::P0);
+        assert_eq!(view.opp_known_hand.values().sum::<u8>(), 1);
+    }
+
+    /// `hand_with_known_cards` with `b` unknown to P0: P0 knows one X (`a`) of P1's two, and `c`.
+    fn hand_with_two_like_cards() -> (Game, [Uid; 5]) {
+        let (mut g, ids) = hand_with_known_cards();
+        let slot = g.slot(ids[1]);
+        g.cards[slot].known[0] = Knowledge::NONE;
+        (g, ids)
+    }
+
+    /// A card of P1's hand played, trashed, put in a deck or in the Life cards shows its identity
+    /// (open areas) or not, but P0 can't tell which of two like copies went: P0 keeps one known
+    /// copy of X less, whichever copy it was. Only the open areas name the identity, so only X loses
+    /// one; a hidden leave loses one of each (the rule above).
+    #[test]
+    fn a_hand_card_leaving_for_an_open_area_costs_one_known_copy_of_its_identity() {
+        for to in [ZoneKind::Trash, ZoneKind::Characters, ZoneKind::Stage] {
+            for leaver in [1usize, 0] {
+                let (mut g, ids) = hand_with_two_like_cards();
+                let x = g.card(ids[0]).card;
+                let y = g.card(ids[2]).card;
+                g.move_card(ids[leaver], to, Place::Last);
+                assert_eq!(
+                    p0_known_in_p1_hand(&g),
+                    counts([y]),
+                    "{to:?}, leaver {leaver}: the known X is gone from the hand, the known Y stays"
+                );
+                assert!(p0_knows(&g, ids[leaver]), "{to:?}: the played card is open to both");
+                assert_eq!(g.card(ids[0]).card, x);
+            }
+        }
+    }
+
+    #[test]
+    fn a_hand_card_leaving_for_a_hidden_area_costs_one_known_copy_of_each_identity() {
+        for to in [ZoneKind::Deck, ZoneKind::Life] {
+            for leaver in [1usize, 0] {
+                let (mut g, ids) = hand_with_two_like_cards();
+                g.move_card(ids[leaver], to, Place::Last);
+                assert_eq!(p0_known_in_p1_hand(&g), CardCounts::new(), "{to:?}, leaver {leaver}");
+            }
+        }
+    }
+
+    /// Through the rules: P1 deploys the unknown copy while P0 knows the other.
+    #[test]
+    fn deploying_one_of_two_like_cards_leaves_p0_knowing_none_of_that_card() {
+        let (mut g, ids) = hand_with_two_like_cards();
+        g.turn_player = Seat::P1;
+        g.don[1] = super::DonCounts { deck: 0, active: 10, rested: 0 };
+        g.step = crate::phase::Step::Main;
+        g.decision = g.decide();
+        let y = g.card(ids[2]).card;
+        g.apply(&crate::actions::Action::Deploy(ids[1])).expect("the card can be played");
+        assert_eq!(p0_known_in_p1_hand(&g), counts([y]));
+    }
+
+    #[test]
+    fn a_seat_copy_after_an_open_leave_does_not_know_more_either() {
+        let (mut g, ids) = hand_with_two_like_cards();
+        g.move_card(ids[1], ZoneKind::Trash, Place::Last);
+        let copy = g.seat_copy(Seat::P0, 11);
+        let kept: Vec<Uid> = copy
+            .zone_uids(Seat::P1, ZoneKind::Hand)
+            .iter()
+            .copied()
+            .filter(|&u| copy.card(u).known[0].identity)
+            .collect();
+        assert_eq!(kept, vec![ids[2]]);
+        assert_eq!(g.view(Seat::P0).opp_known_hand.values().sum::<u8>(), 1);
+        assert_eq!(copy.view(Seat::P0).opp_known_hand, g.view(Seat::P0).opp_known_hand);
+    }
+
+    /// P1 (the bot's seat in play) holds two like cards and has a full field, P0 watches.
+    fn full_field_with_two_like_cards() -> (Game, [Uid; 2]) {
+        use crate::testing::{Scenario, uid, vanilla_db};
+        let mut g = Scenario::new(vanilla_db(), ["L1", "L2"])
+            .turn(3, Seat::P1)
+            .deck(Seat::P0, &["C1"; 8])
+            .deck(Seat::P1, &["C1"; 8])
+            .life(Seat::P0, &["C1"; 2])
+            .life(Seat::P1, &["C1"; 2])
+            .don(Seat::P1, 10, 0, 0)
+            .field(Seat::P1, &["C2"; 5])
+            .hand(Seat::P1, &["C3", "C3"])
+            .build();
+        let hand = g.zone_uids(Seat::P1, ZoneKind::Hand).to_vec();
+        assert_eq!(hand.len(), 2, "{:?}", g.zone_uids(Seat::P1, ZoneKind::Hand));
+        let _ = uid;
+        let slot = g.slot(hand[0]);
+        g.cards[slot].known[0] = Knowledge::FULL;
+        (g, [hand[0], hand[1]])
+    }
+
+    /// C1: a Character played into a full field is shown before the Character to trash is chosen.
+    /// The shown copy takes the place of the known one: two copies are never "known" of two.
+    #[test]
+    fn a_shown_copy_takes_the_place_of_a_known_one_and_leaves_with_it() {
+        use crate::actions::Action;
+        for played in [1usize, 0] {
+            let (mut g, hand) = full_field_with_two_like_cards();
+            assert_eq!(p0_known_in_p1_hand(&g).values().sum::<u8>(), 1);
+            g.apply(&Action::Deploy(hand[played])).expect("the card is played");
+            assert_eq!(
+                p0_known_in_p1_hand(&g).values().sum::<u8>(),
+                1,
+                "{played}: shown while room is made, the other copy is no second known one"
+            );
+            let target = g.zone_uids(Seat::P1, ZoneKind::Characters)[0];
+            g.apply(&Action::Pick(target)).expect("a Character is trashed");
+            assert!(g.zone_uids(Seat::P1, ZoneKind::Characters).contains(&hand[played]));
+            assert_eq!(
+                p0_known_in_p1_hand(&g),
+                CardCounts::new(),
+                "{played}: one of two was played, and P0 can't tell which: none stays known"
+            );
+        }
+    }
+
+    /// The rule for shown cards, directly: the larger of what was known and what is shown now.
+    #[test]
+    fn shown_cards_make_the_larger_of_the_known_and_the_shown_count() {
+        let (mut g, ids) = hand_with_known_cards();
+        let x = g.card(ids[0]).card;
+        let mut ev = Vec::new();
+        g.show_hand_cards(&[ids[0]], &mut ev);
+        assert_eq!(p0_known_in_p1_hand(&g).get(&x), Some(&2), "two were known, one is shown: still two");
+        let (mut g, ids) = hand_with_two_like_cards();
+        g.show_hand_cards(&[ids[1]], &mut ev);
+        assert_eq!(p0_known_in_p1_hand(&g).get(&x), Some(&1), "the shown copy takes the known one's place");
+        assert!(p0_knows(&g, ids[1]) && !p0_knows(&g, ids[0]));
+        let (mut g, ids) = hand_with_two_like_cards();
+        let slot = g.slot(ids[0]);
+        g.cards[slot].known[0] = Knowledge::NONE;
+        g.show_hand_cards(&[ids[0], ids[1]], &mut ev);
+        assert_eq!(p0_known_in_p1_hand(&g).get(&x), Some(&2), "two shown at once are two");
+    }
+
+    /// C2: P0 knows a card of P1's deck by name and not by place. Whatever card leaves the deck
+    /// unseen, P0 can't tell whether it was that one.
+    fn deck_with_a_named_card() -> (Game, Vec<Uid>) {
+        let mut g = game();
+        let deck = g.zone_uids(Seat::P1, ZoneKind::Deck).to_vec();
+        let slot = g.slot(deck[5]);
+        g.cards[slot].known[0] = Knowledge { identity: true, position: false };
+        (g, deck)
+    }
+
+    fn p0_named(g: &Game, zone: ZoneKind) -> Vec<Uid> {
+        g.zone_uids(Seat::P1, zone)
+            .iter()
+            .copied()
+            .filter(|&u| g.card(u).known[0].identity)
+            .collect()
+    }
+
+    #[test]
+    fn a_card_known_by_name_only_is_forgotten_when_any_card_leaves_the_deck_unseen() {
+        for (leaver, to) in [(0usize, ZoneKind::Hand), (5, ZoneKind::Hand), (0, ZoneKind::Life), (5, ZoneKind::Life)] {
+            let (mut g, deck) = deck_with_a_named_card();
+            g.move_card(deck[leaver], to, Place::Last);
+            assert!(!g.card(deck[leaver]).known[0].identity, "{leaver} to {to:?}: the card that went is unknown to P0");
+            assert_eq!(p0_named(&g, ZoneKind::Deck), Vec::<Uid>::new(), "{leaver} to {to:?}: none stays named");
+            assert!(p0_named(&g, to).is_empty(), "{leaver} to {to:?}: nothing named arrives");
+            assert_eq!(g.view(Seat::P0).opp_known_hand, CardCounts::new(), "the board shows nothing of it");
+        }
+    }
+
+    #[test]
+    fn a_card_known_by_name_and_place_stays_known_wherever_it_goes_and_the_others_stay() {
+        let (mut g, deck) = deck_with_a_named_card();
+        let slot = g.slot(deck[0]);
+        g.cards[slot].known[0] = Knowledge::FULL;
+        g.move_card(deck[0], ZoneKind::Hand, Place::Last);
+        assert!(g.card(deck[0]).known[0].identity, "the watched card is known in the hand");
+        assert_eq!(p0_named(&g, ZoneKind::Deck), vec![deck[5]], "a card known by name only is not touched");
+        assert_eq!(g.view(Seat::P0).opp_known_hand.values().sum::<u8>(), 1);
+        let (mut g, deck) = deck_with_a_named_card();
+        let slot = g.slot(deck[5]);
+        g.cards[slot].known[0] = Knowledge::FULL;
+        g.move_card(deck[3], ZoneKind::Hand, Place::Last);
+        assert!(g.card(deck[5]).known[0].position, "a card known by place isn't touched");
+    }
+
+    #[test]
+    fn a_seat_copy_after_a_named_card_left_unseen_deals_from_the_same_knowledge() {
+        let (mut g, deck) = deck_with_a_named_card();
+        g.move_card(deck[0], ZoneKind::Hand, Place::Last);
+        let copy = g.seat_copy(Seat::P0, 3);
+        assert!(p0_named(&copy, ZoneKind::Deck).is_empty() && p0_named(&copy, ZoneKind::Hand).is_empty());
+        assert_eq!(copy.view(Seat::P0).opp_known_hand, g.view(Seat::P0).opp_known_hand);
+    }
+
+    /// C1, the Event path: an Event used from the hand is shown, and the other copy that was known
+    /// is no second known one (`reveal_from_hand` is what [Main] and [Counter] go through).
+    #[test]
+    fn an_event_used_from_the_hand_takes_the_place_of_a_known_copy() {
+        let (mut g, ids) = hand_with_two_like_cards();
+        let x = g.card(ids[0]).card;
+        g.reveal_from_hand(ids[1], &mut Vec::new());
+        assert_eq!(p0_known_in_p1_hand(&g).get(&x), Some(&1));
+        g.move_card(ids[1], ZoneKind::Trash, Place::Last);
+        assert_eq!(p0_known_in_p1_hand(&g).get(&x), None, "it is in the trash and none is known in the hand");
+    }
+
+    /// P1's deck for the rules of the deck: the cards from the top, with the card ids made as
+    /// `ids` say (0 is any card, 1 is another, 2 a third), and P0's knowledge of them as `marks`:
+    /// `N` known by name only, `P` by name and place, `-` not at all.
+    fn deck_of(ids: &[usize], marks: &str) -> (Game, Vec<Uid>) {
+        let mut g = game();
+        let deck = g.zone_uids(Seat::P1, ZoneKind::Deck).to_vec();
+        let mut cards = g.decks[1].cards.clone();
+        cards.sort_unstable();
+        cards.dedup();
+        let mut canon = g.canon.to_vec();
+        for (k, (&i, m)) in ids.iter().zip(marks.chars()).enumerate() {
+            let slot = g.slot(deck[k]);
+            g.cards[slot].card = cards[i];
+            canon[slot] = cards[i];
+            g.cards[slot].known[0] = match m {
+                'N' => Knowledge { identity: true, position: false },
+                'P' => Knowledge::FULL,
+                _ => Knowledge::NONE,
+            };
+        }
+        g.canon = canon.into();
+        (g, deck)
+    }
+
+    fn p0_names(g: &Game) -> Vec<Uid> {
+        g.zone_uids(Seat::P1, ZoneKind::Deck)
+            .iter()
+            .copied()
+            .filter(|&u| g.card(u).known[0].identity && !g.card(u).known[0].position)
+            .collect()
+    }
+
+    /// Rule 1: a card taken from the top for everybody to see goes with the cost of what it shows.
+    #[test]
+    fn a_card_trashed_from_a_deck_costs_one_name_of_its_own_identity() {
+        // Top card 0 (unknown) is trashed. Names: one of card 0's identity, one of another.
+        let (mut g, d) = deck_of(&[0, 0, 1, 2], "-NNP");
+        g.move_card(d[0], ZoneKind::Trash, Place::Last);
+        assert_eq!(p0_names(&g), vec![d[2]], "the name of its own identity is spent, the other stays");
+        assert!(g.card(d[3]).known[0].position, "a card known by place stays");
+        // The twin: the like copy that was named is the one trashed.
+        let (mut g, d) = deck_of(&[0, 0, 1, 2], "-NNP");
+        g.move_card(d[1], ZoneKind::Trash, Place::Last);
+        assert_eq!(p0_names(&g), vec![d[2]]);
+    }
+
+    #[test]
+    fn a_card_known_by_place_at_the_top_that_goes_costs_no_name() {
+        let (mut g, d) = deck_of(&[0, 0, 1], "PNN");
+        g.move_card(d[0], ZoneKind::Trash, Place::Last);
+        assert_eq!(p0_names(&g), vec![d[1], d[2]]);
+        let (mut g, d) = deck_of(&[0, 0, 1], "PNN");
+        g.move_card(d[0], ZoneKind::Hand, Place::Last);
+        assert_eq!(p0_names(&g), vec![d[1], d[2]], "drawn: the card watched is that card");
+        assert!(g.card(d[0]).known[0].identity);
+    }
+
+    /// Rule 2: a look at the top cards. The other seat knew the first one by place.
+    #[test]
+    fn a_look_makes_the_cards_the_other_seat_knew_by_place_known_by_name_in_the_group() {
+        let (mut g, d) = deck_of(&[0, 0, 1, 2], "P--P");
+        g.begin_look(Seat::P1, &d[..3]);
+        assert_eq!(g.card(d[0]).known[0], Knowledge { identity: true, position: false }, "by name, in the group");
+        assert!(g.card(d[3]).known[0].position, "a card outside the group isn't touched");
+        let (mut g, d) = deck_of(&[0, 1], "P-");
+        g.begin_look(Seat::P1, &d[..1]);
+        assert!(g.card(d[0]).known[0].position, "a group of one card keeps its place");
+    }
+
+    #[test]
+    fn a_card_taken_from_a_look_costs_a_name_of_the_group_whichever_copy_it_was() {
+        for taken in [0usize, 1] {
+            // Cards 0 and 1 are like cards, 0 known by place before the look; 2 is another card.
+            let (mut g, d) = deck_of(&[0, 0, 1, 2], "P--N");
+            g.begin_look(Seat::P1, &d[..3]);
+            let mut ev = Vec::new();
+            g.show_cards(&[d[taken]], &mut ev);
+            g.move_card(d[taken], ZoneKind::Hand, Place::Last);
+            assert!(
+                !g.card(d[1 - taken]).known[0].identity,
+                "taken {taken}: the like card left in the group is no longer known"
+            );
+            assert!(g.card(d[3]).known[0].identity, "taken {taken}: a name outside the group is not spent by it... (it may be the one that left, so it costs one)");
+        }
+    }
+
+    #[test]
+    fn a_card_taken_unseen_from_a_look_costs_one_name_of_each_identity_of_the_group() {
+        let (mut g, d) = deck_of(&[0, 1, 2, 2], "PNN-");
+        g.begin_look(Seat::P1, &d[..3]);
+        g.move_card(d[2], ZoneKind::Hand, Place::Last);
+        assert!(!g.card(d[0]).known[0].identity && !g.card(d[1]).known[0].identity, "one of each is lost in the group");
+        assert!(!g.card(d[2]).known[0].identity, "the card that left is unknown");
+    }
+
+    #[test]
+    fn names_of_a_look_are_not_spent_by_a_card_outside_the_group() {
+        let (mut g, d) = deck_of(&[0, 1, 2, 2], "PN--");
+        g.begin_look(Seat::P1, &d[..2]);
+        g.move_card(d[3], ZoneKind::Hand, Place::Last);
+        assert!(g.card(d[0]).known[0].identity && g.card(d[1]).known[0].identity, "the group keeps its names");
+    }
+
+    /// Rule 3: the top card revealed and left there is known by place from then on, and a named copy
+    /// of it gives way, as in a hand: the larger of the known and the shown, not the sum.
+    #[test]
+    fn a_revealed_card_takes_the_place_of_a_named_copy() {
+        let (mut g, d) = deck_of(&[0, 0, 1], "-N-");
+        let mut ev = Vec::new();
+        g.show_cards(&[d[0]], &mut ev);
+        assert_eq!(g.card(d[0]).known[0], Knowledge::FULL);
+        assert!(!g.card(d[1]).known[0].identity, "the named copy gives way to the shown one");
+        assert_eq!(ev.len(), 1);
+        let (mut g, d) = deck_of(&[0, 0, 0], "-NN");
+        g.show_cards(&[d[0]], &mut Vec::new());
+        assert_eq!(p0_names(&g).len(), 1, "two names, one shown: one name is left");
+    }
+
+    /// When the look is over, its cards are the deck's cards again: a draw costs their names too.
+    #[test]
+    fn a_finished_look_leaves_no_group_behind() {
+        let (mut g, d) = deck_of(&[0, 1, 2, 2], "NN--");
+        g.begin_look(Seat::P1, &d[..2]);
+        g.end_look();
+        g.move_card(d[2], ZoneKind::Hand, Place::Last);
+        assert!(p0_names(&g).is_empty(), "one of each name is spent by a card drawn unseen");
     }
 }
