@@ -164,8 +164,10 @@ class SelfPlayPolicy:
         except BaseException as e:  # pyo3's PanicException is a BaseException
             g.follower = None
             g.follow_error = f"{call}: {type(e).__name__}: {e}"
-            log.warning("game %d: following the table broke (%s); the look-ahead is off for the rest of it",
-                        g.matchup.game, g.follow_error)
+            # the engine's message can quote hidden cards: only the call and the exception type are shown above DEBUG
+            log.warning("game %d: following the table broke (%s: %s); the look-ahead is off for the rest of it",
+                        g.matchup.game, call, type(e).__name__)
+            log.debug("game %d: the follow error: %s", g.matchup.game, g.follow_error)
             return None
 
     def _lookahead_agents(self, m: Matchup) -> list:
