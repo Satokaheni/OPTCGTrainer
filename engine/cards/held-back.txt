@@ -1,0 +1,42 @@
+# Cards that have every piece and may still not be listed, each with the reason. The tool that writes the
+# tested lists reads this file. Take a card out only when its reason is settled and a test shows it.
+OP02-066 its step takes a card from either hand, so it would offer the opponent's hidden cards
+OP17-038 its step takes a card from either hand, so it would offer the opponent's hidden cards
+OP18-119 its price takes a card from either hand, so it would offer the opponent's hidden cards and let the opponent's card pay
+EB02-024 it puts a hand card back in the deck face down: README, Hidden information
+EB04-025 it puts a hand card back in the deck face down: README, Hidden information
+EB06-025 it puts a hand card back in the deck face down: README, Hidden information
+OP06-045 it puts a hand card back in the deck face down: README, Hidden information
+OP07-047 it puts a hand card back in the deck face down: README, Hidden information
+OP07-056 it puts a hand card back in the deck face down: README, Hidden information
+OP09-060 it puts a hand card back in the deck face down: README, Hidden information
+OP15-048 it puts a hand card back in the deck face down: README, Hidden information
+OP16-047 it puts a hand card back in the deck face down: README, Hidden information
+OP17-053 it puts a hand card back in the deck face down: README, Hidden information
+ST22-002 it puts a hand card back in the deck face down: README, Hidden information
+EB03-026 it puts a hand card back in the deck face down: README, Hidden information
+EB04-022 it puts a hand card back in the deck face down: README, Hidden information
+OP06-047 it puts a hand card back in the deck face down: README, Hidden information
+OP17-047 it puts a hand card back in the deck face down: README, Hidden information
+ST07-001 it puts a hand card back in the deck face down: README, Hidden information
+OP08-054 the sim's data doesn't say its revealed top card is revealed, so the other player isn't shown it
+OP10-058 the sim's data doesn't say the Characters it reveals from the hand are revealed, so the other player isn't shown them
+EB03-034 it puts a hand card face down on top of the deck: README, Hidden information
+OP07-053 it puts a hand card face down on top of the deck: README, Hidden information
+OP08-002 it puts a hand card face down on top of the deck: README, Hidden information
+P-103 it puts a hand card face down on top of the deck: README, Hidden information
+ST17-001 it puts a hand card face down on top of the deck: README, Hidden information
+ST17-005 it puts a hand card face down on top of the deck: README, Hidden information
+P-048 it puts a hand card of the opponent's at the bottom of their deck: README, Hidden information
+EB05-053 it puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
+ST29-007 it puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
+OP08-117 its [Trigger] puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
+ST09-015 our text says it adds the Character face up, the sim's data lays it face down and the sim's own picture says face down: the sources disagree, so it waits until Zach or the official card list settles it
+OP05-031 the old data lets a Character cut to cost 0 be set active ("1 or less"), the text says "a cost of 1": waits for Zach (design 4)
+OP05-046 it puts a hand card back in the deck face down: README, Hidden information
+OP05-054 it puts a hand card back in the deck face down: README, Hidden information
+OP05-096 the old data turns the Life card face down, the text says face up: waits for Zach (design 4)
+OP05-047 the old data ties "+1000 power" to 3 or fewer cards in hand, the text only the draw: text or data, waits for Zach
+OP05-059 the old data ties the return to a multicolored Leader, the text only the draw: text or data, waits for Zach
+OP05-060 the old data can't take the Life card for nothing with 1 or 2 DON!!, the text can: text or data, waits for Zach
+OP10-081 its data trashes 1 card from the top of the deck, the print says 2: waits for the cards by their text, round 2

@@ -8,21 +8,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::picking::PickingSystems;
 use bevy::prelude::*;
-use optcg_cards::CardIdx;
+use optcg_cards::{CardDb, CardIdx};
 use optcg_core::Uid;
-use optcg_play::board::ArrangeView;
+use optcg_play::board::{ArrangeView, Board};
 use optcg_play::decks::DeckFile;
 use optcg_play::playtest::Playtest;
+use optcg_play::replay::Replay;
 use optcg_play::session::{ChooseError, First, GameSetup, Session, Waiting};
 
 use crate::arrange::reorder;
 use crate::driver::{BotSpeed, Wait};
+use crate::replay::Replaying;
 use crate::{Library, Screen};
 
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum UiCommand {
     Start(GameSetup),
+    /// `Start`, for decks of which some were picked at random: the board says so in the labels.
+    StartWith(GameSetup, AtRandom),
     Continue(PathBuf),
+    /// Opens a saved game as a replay: look only, and the file is never written (ruling R64).
+    OpenReplay(PathBuf),
+    /// Shows move `k` of the replay, paused. A `k` past the moves it reaches shows the last.
+    ReplayTo(usize),
+    /// Plays or pauses the replay. Play at its last move starts again from the first.
+    TogglePlaying,
+    /// Plays a new game on from the move on screen, in a new file (ruling R68). The replay bar's
+    /// button.
+    PlayFromHere,
     /// Plays option `index` of decision `serial`. A click made for an earlier decision is ignored.
     Choose {
         serial: u64,
@@ -39,13 +52,17 @@ pub enum UiCommand {
         dragged: Uid,
         onto: Uid,
     },
-    /// Opens the menu of `uid`'s card, and shows the card in the Card section.
+    /// Selects `uid`'s card, and its moves fill the spot.
     Select(Uid),
-    /// Closes the open card menu.
+    /// Asks the board to ask about `uid`'s card's effects once more this turn, though using them
+    /// again would change nothing (ruling R73).
+    AskAgain(Uid),
+    /// Empties the spot.
     Deselect,
-    /// Selects the card `uid` for my step that picks several cards, or unselects it, during
-    /// decision `serial` (ruling R39). A card that doesn't fit after the ones selected, or one
-    /// more than the step takes, isn't selected.
+    /// Selects the card `uid` for my step that picks cards, or unselects it, during decision
+    /// `serial` (ruling R39). A card that doesn't fit after the ones selected, or one more than
+    /// the step takes, isn't selected. In a step that takes one card, in the pop-up window, a
+    /// card replaces the one selected.
     TogglePick {
         serial: u64,
         uid: Uid,
@@ -62,14 +79,24 @@ pub enum UiCommand {
         target: Uid,
         count: u8,
     },
-    /// The box the Card section shows. It never redraws the board.
-    Hover(Option<Pointed>),
+    /// Opens the card large (the reader), and empties the spot.
+    Read(Pointed),
+    /// Closes the reader.
+    CloseReader,
     ToggleShowAll,
+    /// Opens or closes the tools menu on the left.
+    ToggleTools,
+    /// Opens or closes the Log on the right.
+    ToggleLog,
     TogglePlayOnlyChoices,
     /// Switches the log between Simple and Full. No line is lost either way.
     ToggleLogDetail,
-    /// Opens the trash viewer on a trash, or closes it with `None`.
+    /// Opens the trash look on a trash, or closes it with `None`.
     ShowTrash(Option<Whose>),
+    /// Tucks the moment's pop-up window into its bar, for the decision being made (ruling R62).
+    HidePopUp,
+    /// Brings the window back from its bar.
+    ShowPopUp,
     CycleSpeed,
     NextBotMove,
     OpenFlag,
@@ -77,7 +104,36 @@ pub enum UiCommand {
     CloseFlag,
     Concede,
     Rematch,
+    /// Leaves a game or a replay for the start page.
     BackToStart,
+    /// Leaves a replay for the list of Past games it was opened from.
+    CloseReplay,
+}
+
+/// Which sides' decks were picked at random when the game was started. Only a game started now
+/// knows: a saved game's file has no field for it, so a game opened from a file says none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AtRandom {
+    pub mine: bool,
+    pub bots: bool,
+}
+
+impl AtRandom {
+    pub fn of(self, whose: Whose) -> bool {
+        match whose {
+            Whose::Mine => self.mine,
+            Whose::Bots => self.bots,
+        }
+    }
+}
+
+/// What the last game left for the next screen: its panels, the bot's speed and the only-choice
+/// switch.
+#[derive(Default)]
+pub(crate) struct Kept {
+    panels: (bool, bool),
+    speed: BotSpeed,
+    play_only_choices: bool,
 }
 
 /// The game being played and how the screen shows it. `dirty` is set after every change, for
@@ -86,21 +142,33 @@ pub enum UiCommand {
 pub struct Play {
     pub session: Session,
     pub setup: GameSetup,
+    /// Which of `setup`'s decks were picked at random, for the labels. Play again keeps it.
+    pub at_random: AtRandom,
     pub show_all: bool,
     pub play_only_choices: bool,
     pub speed: BotSpeed,
     pub selected: Option<Uid>,
-    pub hovered: Option<Pointed>,
+    /// The card the reader shows large, while it is open.
+    pub reading: Option<Pointed>,
     pub flag_open: bool,
+    /// The tools menu is open on the left. Starts closed; New game and Play again keep it.
+    pub tools_open: bool,
+    /// The Log is open in the side panel on the right. Starts closed; New game and Play again
+    /// keep it.
+    pub log_open: bool,
     /// The log shows only its key lines. Starts on.
     pub simple_log: bool,
-    /// The trash the viewer shows, while it is open.
+    /// The trash the look shows, while it is open.
     pub trash: Option<Whose>,
     /// The order Zach dragged the put-back row into, and the decision it was dragged in.
     pub put_back: Option<(u64, Vec<Uid>)>,
     /// The cards Zach selected for a step that picks several, and the decision they were
     /// selected in.
     pub picked: Option<(u64, Vec<Uid>)>,
+    /// The decision (its serial) the pop-up window was hidden in. It lasts that decision only.
+    pub popup_hidden: Option<u64>,
+    /// The replay being watched, when the game on screen is a saved one (ruling R65).
+    pub replay: Option<Replaying>,
     pub dirty: bool,
     /// This game's number in this run of the app, for caches that must not outlive it.
     game: u64,
@@ -111,6 +179,15 @@ pub struct Play {
 pub struct Pointed {
     pub card: CardIdx,
     pub uid: Option<Uid>,
+}
+
+impl Pointed {
+    /// Whether `board` draws this card: a box of its card, with its uid when it has one.
+    pub(crate) fn drawn_in(self, board: &Board) -> bool {
+        board
+            .boxes()
+            .any(|b| b.card == self.card && self.uid.is_none_or(|u| b.uid == Some(u)))
+    }
 }
 
 impl From<CardIdx> for Pointed {
@@ -145,11 +222,11 @@ impl Seeds {
     }
 }
 
-/// Why the last start or continue failed, for the start screen.
+/// Why the last start or continue failed, for the start pages.
 #[derive(Resource, Default)]
 pub struct StartNotice(pub Option<String>);
 
-/// Why the last save of the game failed, for the top bar. Cleared by the next save that works.
+/// Why the last save of the game failed, for the tools menu and its "Not saved" chip. Cleared by the next save that works.
 #[derive(Resource, Default)]
 pub struct SaveProblem(pub Option<String>);
 
@@ -171,8 +248,11 @@ pub(crate) enum Effect {
     View,
     /// A flag or a concession: redraw and save.
     Recorded,
-    /// A move: redraw, save, and drop the selection, whose card may have moved.
+    /// A move of mine: redraw, save, and drop the selection, whose card may have moved.
     Moved,
+    /// A move of the bot's: redraw and save. The selection stays while its card is still drawn,
+    /// so a card I selected can be reached while the bot decides (ruling R73).
+    BotMoved,
 }
 
 pub(crate) fn build(app: &mut App) {
@@ -189,34 +269,36 @@ impl Play {
         Play {
             session,
             setup,
+            at_random: AtRandom::default(),
             show_all: false,
             play_only_choices: false,
             speed: BotSpeed::default(),
             selected: None,
-            hovered: None,
+            reading: None,
             flag_open: false,
+            tools_open: false,
+            log_open: false,
             simple_log: true,
             trash: None,
             put_back: None,
             picked: None,
+            popup_hidden: None,
+            replay: None,
             dirty: true,
             game: NEXT_GAME.fetch_add(1, Ordering::Relaxed),
         }
     }
 
-    /// Drops a hover or a selection that names a card Zach can't see now. With show-everything
-    /// on they may name the bot's hand; once it is off, they must not stay.
-    fn forget_hidden(&mut self) {
+    /// Drops a card being read, or a selection, that the board doesn't draw now. With
+    /// show-everything on they may name the bot's hand; once it is off, they must not stay. A move
+    /// that takes the card away closes the reader the same way.
+    pub(crate) fn forget_hidden(&mut self) {
+        let board = self.session.board(self.show_all);
+        if self.reading.is_some_and(|p| !p.drawn_in(&board)) {
+            self.reading = None;
+        }
         if self.show_all {
             return;
-        }
-        let board = self.session.board(false);
-        if let Some(p) = self.hovered
-            && !board
-                .boxes()
-                .any(|b| b.card == p.card && p.uid.is_none_or(|u| b.uid == Some(u)))
-        {
-            self.hovered = None;
         }
         if let Some(uid) = self.selected
             && board.find(uid).is_none()
@@ -225,10 +307,15 @@ impl Play {
         }
     }
 
-    /// The game's end closes the trash viewer (ruling R46), so the final board shows whole. Zach
-    /// can open it again.
-    fn close_at_game_over(&mut self) {
-        if matches!(self.session.waiting(), Waiting::Over(_)) {
+    /// The game's end closes the trash look (ruling R46), so the final board shows whole. Zach
+    /// can open it again. So does a move that opens a moment's window (ruling R61): one window
+    /// at a time, and the moment is the one to answer.
+    pub(crate) fn close_look(&mut self) {
+        if self.trash.is_none() {
+            return;
+        }
+        let over = matches!(self.session.waiting(), Waiting::Over(_));
+        if over || self.session.board(self.show_all).popup.is_some() {
             self.trash = None;
         }
     }
@@ -249,6 +336,11 @@ impl Play {
         }
     }
 
+    /// Whether the moment's window is tucked into its bar: it was hidden in this decision.
+    pub fn popup_is_hidden(&self) -> bool {
+        self.popup_hidden == Some(self.session.serial())
+    }
+
     /// Which game this is, for caches that must not outlive it. Each new game, a rematch or a
     /// continued file included, takes a new number.
     pub fn game_id(&self) -> u64 {
@@ -267,7 +359,8 @@ impl Play {
                     | ChooseError::Illegal(_)
                     | ChooseError::WrongOrder
                     | ChooseError::CantGiveDon
-                    | ChooseError::Picks(_)),
+                    | ChooseError::Picks(_)
+                    | ChooseError::ReadOnly),
                 ) => {
                     warn!("a click was refused: {e}");
                     Effect::Nothing
@@ -282,8 +375,60 @@ impl Play {
                 Effect::View
             }
         }
+        if self.replaying() {
+            match command {
+                // Nothing in a replay plays a move, answers one, or records anything.
+                UiCommand::Choose { .. }
+                | UiCommand::Arrange { .. }
+                | UiCommand::DropPutBack { .. }
+                | UiCommand::GiveDon { .. }
+                | UiCommand::TogglePick { .. }
+                | UiCommand::ChooseMany { .. }
+                | UiCommand::NextBotMove
+                | UiCommand::Concede
+                | UiCommand::TogglePlayOnlyChoices
+                | UiCommand::Select(_)
+                | UiCommand::AskAgain(_)
+                // A flag and Play from here write new files, which `apply_commands` does: they
+                // need the library. They never reach here.
+                | UiCommand::SaveFlag(_)
+                | UiCommand::PlayFromHere
+                | UiCommand::Rematch => return Effect::Nothing,
+                UiCommand::ReplayTo(k) => {
+                    self.go_to(*k);
+                    self.pause();
+                    return Effect::View;
+                }
+                UiCommand::TogglePlaying => {
+                    self.toggle_playing();
+                    return Effect::View;
+                }
+                UiCommand::CycleSpeed => {
+                    if let Some(replaying) = self.replay.as_mut() {
+                        replaying.speed = replaying.next_speed();
+                    }
+                    return Effect::View;
+                }
+                _ => {}
+            }
+        }
         match command {
-            UiCommand::Choose { serial, index } => moved(self.session.choose(*serial, *index)),
+            UiCommand::Choose { serial, index } => {
+                let pick = (*serial == self.session.serial())
+                    .then(|| self.session.options().get(*index).map(|o| o.action))
+                    .flatten()
+                    .is_some_and(|a| matches!(a, optcg_core::Action::PickDon(_)));
+                let effect = moved(self.session.choose(*serial, *index));
+                // A DON!! is chosen by a click and leaves a selected card selected, which may
+                // be chosen too, unless the step took away its moves.
+                if pick && effect == Effect::Moved {
+                    let options = self.session.options();
+                    if self.selected.is_some_and(|uid| options.iter().any(|o| o.card == Some(uid))) {
+                        return Effect::BotMoved;
+                    }
+                }
+                effect
+            }
             UiCommand::Arrange { serial, order } => moved(self.session.arrange(*serial, order)),
             UiCommand::DropPutBack {
                 serial,
@@ -309,8 +454,18 @@ impl Play {
                     return Effect::Nothing;
                 }
                 let mut picked = self.picked();
+                let window = self.session.board(false);
+                let one = crate::popup::shown(&window)
+                    .and_then(|p| p.take.as_ref())
+                    .filter(|t| t.most == 1);
                 if let Some(at) = picked.iter().position(|u| u == uid) {
                     picked.remove(at);
+                } else if let Some(take) = one {
+                    // A step that takes one card: another card replaces the one selected.
+                    if !take.offered.contains(uid) {
+                        return Effect::Nothing;
+                    }
+                    picked = vec![*uid];
                 } else {
                     // A card the step stops offering after the ones selected doesn't fit, and
                     // neither does one past the most it takes: the step has ended by then.
@@ -326,7 +481,7 @@ impl Play {
             }
             UiCommand::NextBotMove => {
                 if self.speed == BotSpeed::Step && self.session.bot_move() {
-                    Effect::Moved
+                    Effect::BotMoved
                 } else {
                     Effect::Nothing
                 }
@@ -338,25 +493,41 @@ impl Play {
             }
             UiCommand::Concede => {
                 self.session.concede();
-                self.close_at_game_over();
+                self.close_look();
                 Effect::Recorded
             }
-            UiCommand::Select(uid) => {
-                let effect = set(&mut self.selected, Some(*uid));
-                if effect == Effect::View {
-                    // The Card section shows the card just selected.
-                    self.hovered = None;
+            UiCommand::Select(uid) => set(&mut self.selected, Some(*uid)),
+            UiCommand::AskAgain(uid) => {
+                let before = self.session.asks_again(*uid);
+                self.session.ask_again(*uid);
+                if self.session.asks_again(*uid) == before {
+                    Effect::Nothing
+                } else {
+                    Effect::View
                 }
-                effect
             }
             UiCommand::Deselect => set(&mut self.selected, None),
-            UiCommand::Hover(card) => {
-                self.hovered = *card;
-                Effect::Nothing
+            UiCommand::Read(card) => {
+                // The spot it was opened from empties with it.
+                let was = (self.selected.take(), self.reading.replace(*card));
+                if was == (None, Some(*card)) {
+                    Effect::Nothing
+                } else {
+                    Effect::View
+                }
             }
+            UiCommand::CloseReader => set(&mut self.reading, None),
             UiCommand::ToggleShowAll => {
                 self.show_all = !self.show_all;
                 self.forget_hidden();
+                Effect::View
+            }
+            UiCommand::ToggleTools => {
+                self.tools_open = !self.tools_open;
+                Effect::View
+            }
+            UiCommand::ToggleLog => {
+                self.log_open = !self.log_open;
                 Effect::View
             }
             UiCommand::TogglePlayOnlyChoices => {
@@ -368,6 +539,17 @@ impl Play {
                 Effect::View
             }
             UiCommand::ShowTrash(whose) => set(&mut self.trash, *whose),
+            UiCommand::HidePopUp => {
+                // Only a moment's window has a bar, and only while no look is over it.
+                // A replay with Show everything on also has the bot's windows, which hide too.
+                let window = self.session.board(self.replaying() && self.show_all);
+                if self.trash.is_none() && window.popup.is_some() {
+                    set(&mut self.popup_hidden, Some(self.session.serial()))
+                } else {
+                    Effect::Nothing
+                }
+            }
+            UiCommand::ShowPopUp => set(&mut self.popup_hidden, None),
             UiCommand::CycleSpeed => {
                 self.speed = self.speed.next();
                 Effect::View
@@ -375,9 +557,15 @@ impl Play {
             UiCommand::OpenFlag => set(&mut self.flag_open, true),
             UiCommand::CloseFlag => set(&mut self.flag_open, false),
             UiCommand::Start(_)
+            | UiCommand::StartWith(..)
             | UiCommand::Continue(_)
+            | UiCommand::OpenReplay(_)
+            | UiCommand::ReplayTo(_)
+            | UiCommand::TogglePlaying
+            | UiCommand::PlayFromHere
             | UiCommand::Rematch
-            | UiCommand::BackToStart => Effect::Nothing,
+            | UiCommand::BackToStart
+            | UiCommand::CloseReplay => Effect::Nothing,
         }
     }
 
@@ -386,31 +574,148 @@ impl Play {
         match effect {
             Effect::Nothing => return,
             Effect::View => {}
+            // A replay never writes a file.
+            Effect::Recorded if self.replaying() => {}
             Effect::Recorded => problem.record(self.session.save(dir)),
-            Effect::Moved => {
-                self.selected = None;
+            Effect::Moved | Effect::BotMoved => {
+                if effect == Effect::Moved {
+                    self.selected = None;
+                }
                 self.forget_hidden();
-                self.close_at_game_over();
-                problem.record(self.session.save(dir));
+                self.close_look();
+                if !self.replaying() {
+                    problem.record(self.session.save(dir));
+                }
             }
         }
         self.dirty = true;
     }
 }
 
-/// A new game. Its start time names its file, so a game never takes the file of another game
+/// The first start time from `started` on that no file in `dir` takes: the time goes up a second
+/// while the name `make` gives it is taken, so a game never takes the file of another game
 /// started in the same second.
-fn start(library: &Library, setup: GameSetup) -> Result<Play, String> {
-    let mut started = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+fn first_free<T, E>(
+    dir: &Path,
+    mut started: u64,
+    mut make: impl FnMut(u64) -> Result<T, E>,
+    name_of: impl Fn(&T) -> String,
+) -> Result<T, E> {
     loop {
-        let session = Session::start(Arc::clone(&library.db), &setup, started)
-            .map_err(|e| format!("This game can't start: {e}"))?;
-        if !library.playtests_dir.join(session.file_name()).exists() {
-            return Ok(Play::new(session, setup));
+        let made = make(started)?;
+        if !dir.join(name_of(&made)).exists() {
+            return Ok(made);
         }
         started += 1;
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The card set a saved game was played with.
+fn db_of(library: &Library, playtest: &Playtest) -> Result<Arc<CardDb>, String> {
+    library.sets.for_saved(&playtest.saved.cards_version).map_err(|e| e.to_string())
+}
+
+/// A new game with the cards of `db`. Its start time names its file, so a game never takes the
+/// file of another game started in the same second.
+fn start(
+    library: &Library,
+    db: &Arc<CardDb>,
+    setup: GameSetup,
+    at_random: AtRandom,
+) -> Result<Play, String> {
+    let session = first_free(
+        &library.playtests_dir,
+        now_secs(),
+        |started| {
+            Session::start(Arc::clone(db), &setup, started)
+                .map_err(|e| format!("This game can't start: {e}"))
+        },
+        Session::file_name,
+    )?;
+    Ok(Play {
+        at_random,
+        ..Play::new(session, setup)
+    })
+}
+
+/// The replay's game cut at the move on screen and resumed, as a new game under a name no file has.
+/// `flag` marks it a flag copy. It writes no file: the caller saves the session.
+fn fork(library: &Library, replaying: &Replaying, flag: bool) -> Result<Session, String> {
+    let session = first_free(
+        &library.playtests_dir,
+        now_secs(),
+        |started| {
+            let cut = replaying.replay.cut(replaying.at, started, flag);
+            let db = db_of(library, &cut).map_err(|e| format!("Couldn't copy this game: {e}"))?;
+            Session::resume(db, cut).map_err(|e| format!("Couldn't copy this game: {e}"))
+        },
+        Session::file_name,
+    )?;
+    Ok(session)
+}
+
+impl Play {
+    /// Plays on from the move on screen of the open replay: a new game in a new file, with this
+    /// screen's panels, log mode and bot speed. `None` when the game is over here (no problem is
+    /// set), or when it can't be made or saved (the reason goes in `problem`): the replay stays.
+    fn play_from_here(&self, library: &Library, problem: &mut SaveProblem) -> Option<Play> {
+        let replaying = self.replay.as_ref()?;
+        if !replaying.replay.can_play_from(replaying.at) {
+            return None;
+        }
+        let made = fork(library, replaying, false)
+            .and_then(|session| {
+                session
+                    .save(&library.playtests_dir)
+                    .map(|_| session)
+                    .map_err(|e| format!("Couldn't save this game: {e}"))
+            });
+        match made {
+            Ok(session) => Some(Play {
+                speed: self.speed,
+                play_only_choices: self.play_only_choices,
+                simple_log: self.simple_log,
+                ..Play::new(session, self.setup.clone())
+            }),
+            Err(why) => {
+                warn!("{why}");
+                problem.0 = Some(why);
+                None
+            }
+        }
+    }
+
+    /// A flag in the open replay: a copy of its game cut at the move on screen, saved in a new
+    /// file with the flag. The replay stays as it was and says which file. The dialog closes.
+    fn flag_copy(&mut self, note: &str, library: &Library, problem: &mut SaveProblem) {
+        self.flag_open = false;
+        self.dirty = true;
+        let Some(replaying) = self.replay.as_mut() else {
+            return;
+        };
+        let made = fork(library, replaying, true).and_then(|mut session| {
+            session.flag(note);
+            session
+                .save(&library.playtests_dir)
+                .map(|_| session.file_name())
+                .map_err(|e| format!("Couldn't save this game: {e}"))
+        });
+        match made {
+            Ok(name) => {
+                problem.0 = None;
+                replaying.notice = Some(format!("Flag saved in a new game file: {name}"));
+            }
+            Err(why) => {
+                warn!("{why}");
+                problem.0 = Some(why);
+            }
+        }
     }
 }
 
@@ -418,8 +723,23 @@ fn resume(library: &Library, path: &Path) -> Result<Play, String> {
     let refused = |why: &dyn std::fmt::Display| format!("This game can't continue: {why}.");
     let playtest = Playtest::load(path).map_err(|e| refused(&e))?;
     let setup = setup_of(&playtest);
-    let session = Session::resume(Arc::clone(&library.db), playtest).map_err(|e| refused(&e))?;
+    let db = db_of(library, &playtest).map_err(|e| refused(&e))?;
+    let session = Session::resume(db, playtest).map_err(|e| refused(&e))?;
     Ok(Play::new(session, setup))
+}
+
+/// A saved game opened as a replay, at its first move. Nothing here writes a file.
+/// `last` is the last game's bot speed and only-choice switch, which the replay keeps unchanged.
+fn open_replay(library: &Library, path: &Path, last: (BotSpeed, bool)) -> Result<Play, String> {
+    let refused = |why: &dyn std::fmt::Display| format!("This game can't be replayed: {why}.");
+    let playtest = Playtest::load(path).map_err(|e| refused(&e))?;
+    let setup = setup_of(&playtest);
+    let db = db_of(library, &playtest).map_err(|e| refused(&e))?;
+    let replay = Replay::open(db, playtest).map_err(|e| refused(&e))?;
+    let mut play = Play::new(replay.at(0), setup);
+    (play.speed, play.play_only_choices) = last;
+    play.replay = Some(Replaying::new(replay, last.0));
+    Ok(play)
 }
 
 /// The setup that started a saved game: both decks, my seat, who went first and the seed.
@@ -453,24 +773,56 @@ pub(crate) fn apply_commands(
     mut save_problem: ResMut<SaveProblem>,
     mut wait: ResMut<Wait>,
     mut screen: ResMut<NextState<Screen>>,
+    // The tools menu and the Log, the bot's speed and the only-choice switch, as the last game
+    // left them, while a start page shows.
+    mut kept: Local<Kept>,
 ) {
     // Once a command replaces the game, the rest of this frame's commands were made for the
     // screen before it.
     let mut replaced = false;
-    for command in reader.read() {
-        if replaced {
+    let commands_now: Vec<&UiCommand> = reader.read().collect();
+    // Several moves of a replay in one frame show only the last.
+    let last_replay_to = commands_now
+        .iter()
+        .rposition(|c| matches!(c, UiCommand::ReplayTo(_)));
+    for (i, command) in commands_now.into_iter().enumerate() {
+        if replaced || (matches!(command, UiCommand::ReplayTo(_)) && last_replay_to != Some(i)) {
             continue;
         }
         let begun = match command {
-            UiCommand::Start(setup) => Some(start(&library, setup.clone())),
+            UiCommand::Start(setup) => {
+                Some(start(&library, &library.db, setup.clone(), AtRandom::default()))
+            }
+            UiCommand::StartWith(setup, at_random) => {
+                Some(start(&library, &library.db, setup.clone(), *at_random))
+            }
             UiCommand::Continue(path) => Some(resume(&library, path)),
-            UiCommand::Rematch => play.as_deref().map(|old| {
+            UiCommand::OpenReplay(path) => {
+                let last = play
+                    .as_deref()
+                    .map_or((kept.speed, kept.play_only_choices), |old| {
+                        (old.speed, old.play_only_choices)
+                    });
+                Some(open_replay(&library, path, last))
+            }
+            UiCommand::PlayFromHere => play
+                .as_deref()
+                .and_then(|old| old.play_from_here(&library, &mut save_problem))
+                .map(Ok),
+            UiCommand::SaveFlag(note) if play.as_deref().is_some_and(|p| p.replaying()) => {
+                if let Some(play) = play.as_deref_mut() {
+                    play.flag_copy(note, &library, &mut save_problem);
+                }
+                None
+            }
+            UiCommand::Rematch => play.as_deref().filter(|old| !old.replaying()).map(|old| {
                 let setup = GameSetup {
                     seed: seeds.next_seed(),
                     ..old.setup.clone()
                 };
                 // The Playing screen doesn't show `StartNotice`, so the log says it too.
-                start(&library, setup)
+                db_of(&library, old.session.playtest())
+                    .and_then(|db| start(&library, &db, setup, old.at_random))
                     .map(|new| Play {
                         speed: old.speed,
                         play_only_choices: old.play_only_choices,
@@ -479,9 +831,16 @@ pub(crate) fn apply_commands(
                     })
                     .inspect_err(|why| warn!("{why}"))
             }),
-            UiCommand::BackToStart => {
+            UiCommand::BackToStart | UiCommand::CloseReplay => {
+                if let Some(play) = play.as_deref() {
+                    *kept = Kept {
+                        panels: (play.tools_open, play.log_open),
+                        speed: play.speed,
+                        play_only_choices: play.play_only_choices,
+                    };
+                }
                 commands.remove_resource::<Play>();
-                screen.set(Screen::Start);
+                screen.set(if matches!(command, UiCommand::CloseReplay) { Screen::PastGames } else { Screen::Start });
                 replaced = true;
                 None
             }
@@ -495,6 +854,14 @@ pub(crate) fn apply_commands(
         };
         match begun {
             Some(Ok(mut new)) => {
+                // The panels keep their value across a new game and Play again (ruling R57).
+                (new.tools_open, new.log_open) = play
+                    .as_deref()
+                    .map_or(kept.panels, |old| (old.tools_open, old.log_open));
+                if new.replaying() {
+                    // The last game's save error is not this replay's.
+                    save_problem.0 = None;
+                }
                 new.commit(Effect::Recorded, &library.playtests_dir, &mut save_problem);
                 commands.insert_resource(new);
                 *wait = Wait::default();

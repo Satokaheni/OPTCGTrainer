@@ -4,11 +4,13 @@
 use std::collections::BTreeSet;
 
 use optcg_cards::{CardDb, CardIdx, CardKind};
-use optcg_core::keywords::has_blocker;
+use optcg_core::keywords::{has_blocker, has_rush};
+use optcg_core::Action;
 use optcg_core::view::{CardView, SeatView, SideView};
-use optcg_core::{Game, Phase, Seat, Uid, ZoneKind};
+use optcg_core::{DonSpot, Game, Phase, Seat, Uid, ZoneKind};
 
 use crate::options::{OptionView, my_options};
+use crate::popup::{PopUp, Seen, popup};
 use crate::step::{ManyPicks, StepLine, many_picks, step_line};
 
 /// One card as a box on the table. `uid` is `None` for a card the engine doesn't name to the seat
@@ -30,8 +32,13 @@ pub struct CardBox {
     /// An effect stops this Leader or Character on the field attacking. Being rested or just
     /// played is not this.
     pub cant_attack: bool,
+    /// An effect stops this Character being rested: it can't attack or block, and no ability can
+    /// rest it. Its own mark, apart from `cant_attack`.
+    pub cant_rest: bool,
     /// It has [Blocker] now, printed or given, and isn't negated.
     pub blocker: bool,
+    /// It has [Rush] now, so being just played (`sick`) doesn't stop it attacking.
+    pub rush: bool,
     pub actionable: bool,
 }
 
@@ -44,11 +51,28 @@ pub struct SideBoard {
     pub hand_count: u8,
     pub life_count: u8,
     pub life_face_up: Vec<CardBox>,
+    /// The place of each card of `life_face_up` among the Life cards, 0 for the top one.
+    pub life_face_up_at: Vec<u8>,
     pub deck_count: u8,
     pub trash: Vec<CardBox>,
     pub don_active: u8,
     pub don_rested: u8,
+    /// Of the active and the rested DON!!, how many an effect holds (they stay as they are in
+    /// their owner's next Refresh Phase).
+    pub don_held_active: u8,
+    pub don_held_rested: u8,
     pub don_deck: u8,
+    /// The piles of this side's cost area and the Leaders and Characters holding DON!! that take a
+    /// click now, each with the option it sends. One DON!! per click.
+    pub don_picks: Vec<DonPick>,
+}
+
+/// A kind of DON!! the effect asking me may choose now, and the option that chooses one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DonPick {
+    pub spot: DonSpot,
+    pub index: usize,
+    pub label: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +124,17 @@ pub struct Board {
     /// That effect's step, when it picks two or more cards and the board draws every one of
     /// them, so they can be selected on it (ruling R39).
     pub many: Option<ManyPicks>,
+    /// The DON!! I chose for the step I'm answering that the table doesn't show yet (an effect
+    /// that rests, sets active or holds them does it when the step ends), one entry for each.
+    pub don_chosen: Vec<DonSpot>,
+    /// The cards on the table I chose for the step I'm answering that it applies when it ends,
+    /// as `don_chosen` says for DON!!. Only cards both players see on the table.
+    pub cards_chosen: Vec<Uid>,
+    /// The pop-up window, while I decide one of its moments (ruling R58). In a replay with Show
+    /// everything on it also holds the bot's Search, TrashPick or Pick (ruling R67). The tray,
+    /// the put-back row and the card resolving stay as they are: the window is another way to
+    /// show them.
+    pub popup: Option<PopUp>,
     pub hidden: Option<Hidden>,
 }
 
@@ -116,8 +151,8 @@ impl SideBoard {
 }
 
 impl Board {
-    /// Every box the board draws: both sides' boxes, then the tray, the card resolving and the
-    /// cards being put back.
+    /// Every box the board draws: both sides' boxes, then the tray, the card resolving, the cards
+    /// being put back and the window's source and cards.
     pub fn boxes(&self) -> impl Iterator<Item = &CardBox> {
         self.me
             .boxes()
@@ -125,6 +160,11 @@ impl Board {
             .chain(self.tray.iter().flat_map(|t| &t.cards))
             .chain(&self.resolving)
             .chain(self.arrange.iter().flat_map(|a| &a.cards))
+            .chain(
+                self.popup
+                    .iter()
+                    .flat_map(|p| p.source.iter().chain(&p.cards)),
+            )
     }
 
     /// The box that carries `uid`, if the board draws one.
@@ -143,21 +183,30 @@ fn phase_words(phase: Phase) -> &'static str {
         Phase::Counter => "Counter step",
         Phase::LifeTrigger => "Life [Trigger] check",
         Phase::DeploySwap => "Field is full: trash a Character",
-        Phase::EndTurnEqualDon => "End of turn",
+        Phase::EndTurnEqualDon | Phase::EndingTurn => "End of turn",
         Phase::GameOver => "Game over",
     }
 }
 
 /// Builds boxes from one game, for one seat's list of actionable uids.
-struct Boxes<'a> {
+pub(crate) struct Boxes<'a> {
     game: &'a Game,
     db: &'a CardDb,
     actionable: BTreeSet<Uid>,
 }
 
-impl Boxes<'_> {
+impl<'a> Boxes<'a> {
+    /// Boxes for `game`, with the cards `options` name marked actionable.
+    pub(crate) fn new(game: &'a Game, options: &[OptionView]) -> Self {
+        Boxes {
+            game,
+            db: game.db(),
+            actionable: options.iter().filter_map(|o| o.card).collect(),
+        }
+    }
+
     /// A card the engine named no uid for: printed numbers only.
-    fn printed(&self, card: CardIdx) -> CardBox {
+    pub(crate) fn printed(&self, card: CardIdx) -> CardBox {
         let def = self.db.def(card);
         CardBox {
             uid: None,
@@ -172,7 +221,9 @@ impl Boxes<'_> {
             sick: false,
             silenced: false,
             cant_attack: false,
+            cant_rest: false,
             blocker: false,
+            rush: false,
             actionable: false,
         }
     }
@@ -193,7 +244,9 @@ impl Boxes<'_> {
             sick: v.sick,
             silenced: v.silenced,
             cant_attack: self.cant_attack(v.uid),
+            cant_rest: self.cant_rest(v.uid),
             blocker: has_blocker(self.game, v.uid),
+            rush: has_rush(self.game, v.uid),
             actionable: self.actionable.contains(&v.uid),
             ..self.printed(v.card)
         }
@@ -208,12 +261,18 @@ impl Boxes<'_> {
         on_field && self.game.cant_attack(uid)
     }
 
+    /// An effect stops `uid` being rested: only ever a Character on the field.
+    fn cant_rest(&self, uid: Uid) -> bool {
+        let owner = self.game.card(uid).owner;
+        self.game.zone(owner, ZoneKind::Characters).iter().any(|&(u, _)| u == uid) && self.game.cant_rest(uid)
+    }
+
     fn field(&self, cards: &[CardView]) -> Vec<CardBox> {
         cards.iter().map(|v| self.viewed(v, None)).collect()
     }
 
     /// A card named by uid: one the seat's options name, the look list or the resolving effect.
-    fn by_uid(&self, uid: Uid) -> CardBox {
+    pub(crate) fn by_uid(&self, uid: Uid) -> CardBox {
         let g = self.game;
         CardBox {
             uid: Some(uid),
@@ -221,6 +280,7 @@ impl Boxes<'_> {
             cost: g.cost(uid),
             silenced: g.card(uid).silenced,
             cant_attack: self.cant_attack(uid),
+            cant_rest: self.cant_rest(uid),
             blocker: has_blocker(g, uid),
             actionable: self.actionable.contains(&uid),
             ..self.printed(g.card(uid).card)
@@ -257,17 +317,21 @@ impl Boxes<'_> {
             hand_count: v.hand_count,
             life_count: v.life_count,
             life_face_up: self.printed_all(&v.life_face_up),
+            life_face_up_at: v.life_face_up_at.clone(),
             deck_count: v.deck_count,
             trash: self.printed_all(&v.trash),
             don_active: v.don_active,
             don_rested: v.don_rested,
+            don_held_active: v.don_held_active,
+            don_held_rested: v.don_held_rested,
             don_deck: v.don_deck,
+            don_picks: Vec::new(),
         }
     }
 }
 
 fn battle(game: &Game, boxes: &Boxes, view: &SeatView) -> Option<Battle> {
-    let attacker = game.attacker()?;
+    let attacker = game.attacker().filter(|_| !game.battle_over())?;
     let defender = game.defender();
     let show = |uid: Uid| format!("{} ({})", boxes.by_uid(uid).name, game.power(uid));
     let mut text = match defender {
@@ -295,6 +359,16 @@ fn knows(game: &Game, me: Seat, uid: Uid) -> bool {
             .any(|z| game.zone(owner, z).iter().any(|&(u, _)| u == uid))
 }
 
+/// The tray's title when it holds the cards my options name that nothing else shows.
+pub(crate) const TRAY_CHOOSE: &str = "Cards to choose from";
+
+/// The tray's title when it holds the cards I look at.
+const TRAY_LOOK: &str = "Cards you're looking at";
+
+/// The tray's title when it holds cards the other player looks at that I know are there: the ones
+/// they revealed.
+const TRAY_SHOWN: &str = "Cards shown to you";
+
 /// The tray's title and its cards when it isn't the Life card: the cards the effect lets me look
 /// at, else the cards my options name that nothing else on the table shows. A card `me` can't
 /// identify stays off the tray (its option button still carries the engine's label).
@@ -306,7 +380,12 @@ fn tray_uids(
 ) -> Option<(&'static str, Vec<Uid>)> {
     let look = game.shown_to(me);
     if !look.is_empty() {
-        return Some(("Cards you're looking at", look));
+        let title = if game.looker() == Some(me) {
+            TRAY_LOOK
+        } else {
+            TRAY_SHOWN
+        };
+        return Some((title, look));
     }
     let mut named: Vec<Uid> = Vec::new();
     for uid in options.iter().filter_map(|o| o.card) {
@@ -314,7 +393,7 @@ fn tray_uids(
             named.push(uid);
         }
     }
-    (!named.is_empty()).then_some(("Cards to choose from", named))
+    (!named.is_empty()).then_some((TRAY_CHOOSE, named))
 }
 
 /// The tray holds the first of: the Life card being checked, the cards the effect lets me look
@@ -364,13 +443,15 @@ fn arrange(game: &Game, boxes: &Boxes, me: Seat) -> Option<ArrangeView> {
 /// is looking at, the battle in the open, and the numbers of cards those name. With it on, the
 /// bot's hand and both decks and Life lists are listed too.
 pub fn build_board(game: &Game, me: Seat, show_all: bool) -> Board {
+    build_board_as(game, me, me, show_all)
+}
+
+/// `build_board` for `me`'s view, with the words of any window chosen for `viewer`: every "your"
+/// in them is `viewer`'s. The bot's window in a replay is `me` = the bot, `viewer` = Zach.
+pub(crate) fn build_board_as(game: &Game, me: Seat, viewer: Seat, show_all: bool) -> Board {
     let view = game.view(me);
     let options = my_options(game, me);
-    let boxes = Boxes {
-        game,
-        db: game.db(),
-        actionable: options.iter().filter_map(|o| o.card).collect(),
-    };
+    let boxes = Boxes::new(game, &options);
     let my_hand = view
         .my_hand
         .iter()
@@ -385,10 +466,20 @@ pub fn build_board(game: &Game, me: Seat, show_all: bool) -> Board {
             .map(|card| boxes.printed(card))
             .collect()
     };
-    let (me_side, opp_side) = (
+    let (mut me_side, mut opp_side) = (
         boxes.side(&view.me, my_hand),
         boxes.side(&view.opp, opp_hand),
     );
+    for o in &options {
+        if let Action::PickDon(spot) = o.action {
+            let seat = match spot {
+                DonSpot::Active { seat, .. } | DonSpot::Rested { seat, .. } => seat,
+                DonSpot::Given(uid) => game.card(uid).owner,
+            };
+            let side = if seat == me { &mut me_side } else { &mut opp_side };
+            side.don_picks.push(DonPick { spot, index: o.index, label: o.label.clone() });
+        }
+    }
     let on_table: Vec<Uid> = me_side
         .boxes()
         .chain(opp_side.boxes())
@@ -414,6 +505,26 @@ pub fn build_board(game: &Game, me: Seat, show_all: bool) -> Board {
         },
     );
     let arrange = arrange(game, &boxes, me);
+    // The put-back row shows the cards being put back, so the tray doesn't.
+    let tray = match arrange {
+        Some(_) => None,
+        None => tray(&boxes, &view, &options, me, &on_table),
+    };
+    let many = many_picks(game, me);
+    let popup = popup(
+        game,
+        &boxes,
+        &Seen {
+            me,
+            viewer,
+            my_decision,
+            trigger: view.trigger,
+            options: &options,
+            arrange: arrange.as_ref(),
+            tray: tray.as_ref(),
+            many: many.as_ref(),
+        },
+    );
     let mut board = Board {
         turn: view.turn,
         my_turn: view.my_turn,
@@ -421,15 +532,27 @@ pub fn build_board(game: &Game, me: Seat, show_all: bool) -> Board {
         my_decision,
         status,
         battle: battle(game, &boxes, &view),
-        // The put-back row shows the cards being put back, so the tray doesn't.
-        tray: match arrange {
-            Some(_) => None,
-            None => tray(&boxes, &view, &options, me, &on_table),
-        },
+        tray,
         resolving: game.resolving_for(me).map(|u| boxes.by_uid(u)),
         arrange,
         step: step_line(game, me),
         many: None,
+        don_chosen: game.effect_step(me).map(|s| s.chosen_dons).unwrap_or_default(),
+        cards_chosen: game
+            .effect_step(me)
+            .map(|s| s.chosen_cards)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|u| {
+                [&me_side, &opp_side].into_iter().any(|side| {
+                    std::iter::once(&side.leader)
+                        .chain(&side.characters)
+                        .chain(&side.stage)
+                        .any(|b| b.uid == Some(*u))
+                })
+            })
+            .collect(),
+        popup,
         hidden: show_all.then(|| Hidden {
             my_deck: boxes.zone(me, ZoneKind::Deck),
             my_life: boxes.zone(me, ZoneKind::Life),
@@ -439,6 +562,6 @@ pub fn build_board(game: &Game, me: Seat, show_all: bool) -> Board {
         me: me_side,
         opp: opp_side,
     };
-    board.many = many_picks(game, me).filter(|m| m.cards.iter().all(|&u| board.find(u).is_some()));
+    board.many = many.filter(|m| m.cards.iter().all(|&u| board.find(u).is_some()));
     board
 }

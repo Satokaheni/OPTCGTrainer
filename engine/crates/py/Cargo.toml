@@ -1,0 +1,19 @@
+[package]
+name = "optcg_py"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "optcg_engine"
+crate-type = ["cdylib"]
+# The tests are the pytest ones: a Rust test binary would need libpython at run time.
+test = false
+doctest = false
+
+[dependencies]
+optcg_core.workspace = true
+optcg_cards.workspace = true
+optcg_simfmt.workspace = true
+optcg_conform = { path = "../conform" }
+serde_json.workspace = true
+pyo3 = { version = "=0.30.1", features = ["abi3-py312"] }

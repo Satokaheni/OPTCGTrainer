@@ -21,7 +21,7 @@ pub fn option_card(a: &Action) -> Option<Uid> {
         Action::Deploy(uid) | Action::Attack(uid) | Action::AttachDon(uid) => Some(uid),
         Action::Activate { card, .. } => Some(card),
         Action::Pick(uid) if uid < ORDER_BASE => Some(uid),
-        Action::Pick(_) | Action::Button { .. } | Action::EndTurn => None,
+        Action::Pick(_) | Action::PickDon(_) | Action::Button { .. } | Action::EndTurn => None,
     }
 }
 

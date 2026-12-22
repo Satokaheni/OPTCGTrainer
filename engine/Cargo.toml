@@ -8,6 +8,7 @@ members = [
     "crates/cli",
     "crates/play",
     "crates/app",
+    "crates/py",
 ]
 
 [workspace.package]

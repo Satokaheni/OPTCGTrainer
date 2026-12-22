@@ -9,6 +9,11 @@ namespace OptcgBridge
         public int? Port;
         public int Worker;
         public string DumpCardsPath;
+        /// <summary>Where to write the sim's deck rules, right after the card dump (see RulesDumper).</summary>
+        public string DumpRulesPath;
+        /// <summary>A folder of deck files (*.txt) to run through the sim's own deck check, once the cards are loaded;
+        /// the answers go to answers.json in the same folder (see DeckChecker).</summary>
+        public string CheckDecksPath;
         public int MaxDecisions = 3000;
         public int StallFrames = 600;
         /// <summary>Test hook: report no legal actions so the stall path can be exercised.</summary>
@@ -39,6 +44,9 @@ namespace OptcgBridge
         /// <summary>Send single-option decisions to the trainer too (marked forced) and play its reply, instead of
         /// playing them unseen, so a recorder sees every move of the game.</summary>
         public bool SendForced;
+        /// <summary>Recorder only: each decision's state lists every DON!! card by itself (see StateWriter.DonCards).
+        /// Off by default, because a reader that doesn't know the field takes it for a difference.</summary>
+        public bool DonCards;
 
         public static BridgeArgs Parse(string[] argv)
         {
@@ -48,9 +56,12 @@ namespace OptcgBridge
                 string next = i + 1 < argv.Length ? argv[i + 1] : null;
                 switch (argv[i])
                 {
+                    case "-optcgDonCards": a.DonCards = true; break;
                     case "-optcgPort": a.Port = int.Parse(next); i++; break;
                     case "-optcgWorker": a.Worker = int.Parse(next); i++; break;
                     case "-optcgDumpCards": a.DumpCardsPath = next; i++; break;
+                    case "-optcgDumpRules": a.DumpRulesPath = next; i++; break;
+                    case "-optcgCheckDecks": a.CheckDecksPath = next; i++; break;
                     case "-optcgMaxDecisions": a.MaxDecisions = int.Parse(next); i++; break;
                     case "-optcgStallFrames": a.StallFrames = int.Parse(next); i++; break;
                     case "-optcgDebugNoActions": a.DebugNoActions = true; break;

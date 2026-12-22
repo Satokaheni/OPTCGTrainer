@@ -1,6 +1,6 @@
 //! The arrow from the attacking card to the attacked card, from the moment an attack is declared
 //! until the battle ends (ruling R36): a thick line in the attacker's side color with a head at
-//! the target's end, a little see-through, above the mats and below the menus and the trash
+//! the target's end, a little see-through, above the mats and below the trash
 //! viewer. It never takes a click. Only the arrow idea follows the sim, at Zach's request; the
 //! look is our own.
 //!

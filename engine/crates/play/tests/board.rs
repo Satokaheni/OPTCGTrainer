@@ -95,6 +95,35 @@ fn battle_banner_names_both_cards() {
     );
 }
 
+/// PRB02-015 Shiryu is K.O.'d in battle and its [On K.O.] asks which Character to K.O.: the battle is
+/// over, so the board shows no battle, though the engine still names its two cards for the table.
+#[test]
+fn no_battle_is_shown_while_a_kod_cards_effect_asks() {
+    let mut g = Scenario::new(real_db(), ["OP09-081", "OP17-039"])
+        .turn(4, P1)
+        .deck(P0, &[FILLER; 8])
+        .deck(P1, &[FILLER; 8])
+        .life(P0, &[FILLER])
+        .life(P1, &[FILLER])
+        .rested_field(P0, &["PRB02-015"])
+        .field(P1, &["OP01-065", FILLER])
+        .build();
+    let (vergo, shiryu) = (
+        uid(&g, P1, ZoneKind::Characters, "OP01-065"),
+        uid(&g, P0, ZoneKind::Characters, "PRB02-015"),
+    );
+    act(&mut g, Action::Attack(vergo));
+    act(&mut g, Action::Pick(shiryu));
+    assert!(build_board(&g, P0, false).battle.is_some(), "the attack is a battle");
+    for kind in [ButtonKind::NoBlocker, ButtonKind::ResolveAttack] {
+        act(&mut g, Action::Button { kind, choice: -1 });
+    }
+    assert!(g.battle_over() && g.attacker() == Some(vergo), "Shiryu's [On K.O.] is asking");
+    for me in Seat::BOTH {
+        assert!(build_board(&g, me, false).battle.is_none(), "{me:?}: the battle is over");
+    }
+}
+
 #[test]
 fn tray_shows_the_look() {
     let deck = [

@@ -129,8 +129,25 @@ fn spawn(commands: &mut Commands) {
         });
 }
 
+/// The move a key of a replay goes to, while its flag dialog is closed: Left the one before,
+/// Right the one after, Home the first and End the last.
+fn replay_key(keys: &ButtonInput<KeyCode>, at: usize, last: usize) -> Option<usize> {
+    if keys.just_pressed(KeyCode::ArrowLeft) {
+        Some(at.saturating_sub(1))
+    } else if keys.just_pressed(KeyCode::ArrowRight) {
+        Some((at + 1).min(last))
+    } else if keys.just_pressed(KeyCode::Home) {
+        Some(0)
+    } else if keys.just_pressed(KeyCode::End) {
+        Some(last)
+    } else {
+        None
+    }
+}
+
 /// With the flag dialog open, Enter saves the flag and Esc closes the dialog. Otherwise Esc closes
-/// the open card menu, or else the trash viewer.
+/// only the topmost of what is open: the reader, else the moves spot, else the trash look. In a
+/// replay the arrow keys, Home and End move through it; Esc never closes the replay.
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     play: Res<Play>,
@@ -144,6 +161,12 @@ pub fn keys(
         } else if esc {
             out.write(UiCommand::CloseFlag);
         }
+    } else if let Some(replaying) = &play.replay
+        && let Some(to) = replay_key(&keys, replaying.at, replaying.replay.fits())
+    {
+        out.write(UiCommand::ReplayTo(to));
+    } else if esc && play.reading.is_some() {
+        out.write(UiCommand::CloseReader);
     } else if esc && play.selected.is_some() {
         out.write(UiCommand::Deselect);
     } else if esc && play.trash.is_some() {

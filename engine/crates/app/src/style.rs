@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use bevy::ui::Pressed;
 use bevy::ui_widgets::Button;
 
-pub const BACKGROUND: Color = Color::srgb(0.11, 0.12, 0.14);
+/// The table: a dark navy.
+pub const BACKGROUND: Color = Color::srgb(0.04, 0.06, 0.12);
 pub const PANEL: Color = Color::srgb(0.16, 0.17, 0.20);
 pub const TEXT: Color = Color::srgb(0.92, 0.92, 0.90);
 pub const MUTED: Color = Color::srgb(0.50, 0.51, 0.54);
@@ -15,11 +16,13 @@ pub const BUTTON_HOVER: Color = Color::srgb(0.32, 0.35, 0.40);
 pub const BUTTON_PRESSED: Color = Color::srgb(0.40, 0.44, 0.50);
 pub const CHOSEN: Color = Color::srgb(0.20, 0.42, 0.66);
 pub const CHOSEN_HOVER: Color = Color::srgb(0.26, 0.50, 0.76);
-pub const TOP_BAR: Color = Color::srgb(0.08, 0.09, 0.10);
 pub const CENTER: Color = Color::srgb(0.14, 0.15, 0.17);
 pub const CARD_FACE: Color = Color::srgb(0.20, 0.21, 0.24);
 pub const CARD_BACK: Color = Color::srgb(0.30, 0.18, 0.16);
 pub const DIMMED: Color = Color::srgb(0.55, 0.55, 0.55);
+/// Over a card I can't take: the prompt's background (`CENTER`) at 55%, so the card shows through
+/// at about 45% (ruling R54).
+pub const FADE: Color = Color::srgba(0.14, 0.15, 0.17, 0.55);
 pub const BARRIER: Color = Color::srgba(0.0, 0.0, 0.0, 0.6);
 /// Outlines: a box with an option, the selected box, and the box the pointed-at option names.
 pub const ACTIONABLE: Color = Color::srgb(0.42, 0.86, 0.50);
@@ -28,11 +31,15 @@ pub const POINTED: Color = Color::srgb(0.35, 0.82, 1.0);
 /// The outline of a card selected for a step that picks several cards (ruling R39).
 pub const PICKED: Color = Color::srgb(0.98, 0.42, 0.82);
 pub const CHIP: Color = Color::srgba(0.04, 0.04, 0.06, 0.85);
-/// The two playmats.
-pub const MAT_MINE: Color = Color::srgb(0.12, 0.19, 0.20);
-pub const MAT_BOTS: Color = Color::srgb(0.19, 0.14, 0.18);
-/// Status symbols: can't attack, effects negated, [Blocker].
+/// The two playmats, dark tints of blue (mine) and red (the bot's), and the brighter tints of their
+/// edges and glows.
+pub const MAT_MINE: Color = Color::srgb(0.07, 0.12, 0.25);
+pub const MAT_BOTS: Color = Color::srgb(0.24, 0.08, 0.11);
+pub const MINE_EDGE: Color = Color::srgb(0.29, 0.51, 0.93);
+pub const BOTS_EDGE: Color = Color::srgb(0.90, 0.32, 0.38);
+/// Status symbols: can't attack, can't be rested, effects negated, [Blocker].
 pub const CANT_ATTACK: Color = Color::srgb(0.86, 0.20, 0.20);
+pub const CANT_REST: Color = Color::srgb(0.88, 0.52, 0.10);
 pub const NEGATED: Color = Color::srgb(0.55, 0.30, 0.78);
 pub const BLOCKER: Color = Color::srgb(0.16, 0.48, 0.86);
 pub const MENU: Color = Color::srgb(0.20, 0.21, 0.25);
@@ -106,7 +113,7 @@ pub fn button(label: impl Into<String>, look: Look) -> impl Bundle {
     sized_button(label, look, BODY, (14.0, 7.0))
 }
 
-/// A smaller button, for the top bar and the options.
+/// A smaller button, for the tools menu and the options.
 pub fn small_button(label: impl Into<String>, look: Look) -> impl Bundle {
     sized_button(label, look, SMALL, (8.0, 4.0))
 }
@@ -116,7 +123,7 @@ fn sized_button(label: impl Into<String>, look: Look, size: f32, pad: (f32, f32)
         Button,
         Hovered::default(),
         look,
-        // A label too long for where the button sits wraps, in the left column's narrow prompt.
+        // A label too long for where the button sits wraps, in a narrow margin or the banner.
         Node {
             max_width: percent(100),
             padding: UiRect::axes(px(pad.0), px(pad.1)),

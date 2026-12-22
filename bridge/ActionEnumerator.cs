@@ -126,8 +126,10 @@ namespace OptcgBridge
                     // The engine shows ability buttons on a looser check than it uses when pressed, and the
                     // press-time check skips the first step's cost (Buggy's Leader with under 5 DON!!); only
                     // offer the ones that will actually do something (the dead-button bug class).
-                    else if (b.myType == ButtonChoiceType.CardAction && Engine.CanUseV3Action(gls, card, b.iChoiceInt)
-                             && Engine.FirstStepRuns(gls, card, b.iChoiceInt))
+                    else if (b.myType == ButtonChoiceType.CardAction
+                             && (Engine.IsOld(card)
+                                 ? Engine.CanUseCardAction(gls, card, b.iChoiceInt)
+                                 : Engine.CanUseV3Action(gls, card, b.iChoiceInt) && Engine.FirstStepRuns(gls, card, b.iChoiceInt)))
                         actions.Add(GameAction.Ability(card, b.iChoiceInt));
                     // The Attack button also shows when no target is reachable (a just-played [Rush: Character]
                     // with no rested opposing Character); that attack cancels straight back to this screen.
@@ -183,7 +185,8 @@ namespace OptcgBridge
             var cls = go.GetComponent<CardLogicScript>();
             return cls.myCard.cardDef.cardType == CardType.Event
                 && Engine.AvailableDon(gls, me) >= gls.GetCardCost(go)
-                && cls.V3Actions().Any(a => a.proc.Counter);
+                && (cls.V3Actions().Any(a => a.proc.Counter)
+                    || (Engine.IsOld(go) && cls.GetCardActions().Select((a, i) => (a, i)).Any(x => x.a.actionTrigger.Counter && Engine.CanUseCardAction(gls, go, x.i))));
         }
 
         /// <summary>Every card an effect could target. Trash is excluded: clicking it opens the trash viewer;

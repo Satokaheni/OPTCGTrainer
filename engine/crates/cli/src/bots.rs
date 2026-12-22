@@ -43,8 +43,8 @@ pub fn deck_file(root: &Path, name: &str) -> PathBuf {
 
 static PANIC_NOTE: Mutex<String> = Mutex::new(String::new());
 
-pub fn run(root: &Path, args: Args) -> Result<ExitCode, String> {
-    let db = crate::load_db(root)?;
+pub fn run(root: &Path, set: Option<&str>, args: Args) -> Result<ExitCode, String> {
+    let db = crate::load_db(root, set)?;
     let texts: Vec<String> = args
         .decks
         .iter()

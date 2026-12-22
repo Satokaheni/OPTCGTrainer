@@ -14,6 +14,9 @@ namespace OptcgBridge
         /// <summary>Test only (-optcgDebugView): add what the human-seat window shows, after hiding.</summary>
         public static bool IncludeView;
 
+        /// <summary>Recorder only (-optcgDonCards): add every DON!! card by itself, see DonCards.</summary>
+        public static bool IncludeDonCards;
+
         public static JObject Write(GameplayLogicScript gls)
         {
             var g = gls.gsv_CurrentGame;
@@ -40,6 +43,8 @@ namespace OptcgBridge
                 state["placed"] = PutBack.Placed(gls);
                 state["to_top"] = PutBack.ToTop(gls);
             }
+            if (IncludeDonCards)
+                state["don_cards"] = new JArray(DonCards(gls.Lps_Players[0]), DonCards(gls.Lps_Players[1]));
             if (IncludeView && HiddenView.Instance != null)
                 state["view"] = HiddenView.Instance.DebugView();
             return state;
@@ -60,6 +65,33 @@ namespace OptcgBridge
                 ["don_deck"] = p.Lgo_MyDonDeck?.Count ?? 0,
                 ["don_active"] = donArea.Count(d => d != null && !d.GetComponent<CardLogicScript>().myCard.bTapped),
                 ["don_rested"] = donArea.Count(d => d != null && d.GetComponent<CardLogicScript>().myCard.bTapped),
+            };
+        }
+
+        /// <summary>The player's DON!! cards in the cost area, in its order, then those given to a card: the uid a click
+        /// on one carries, whether it is rested, whether it is held ("will not become active" in the next Refresh
+        /// Phase), and the uid of the card that has it. The counts in "players" say nothing of which DON!! is which,
+        /// and nothing else shows a held one.</summary>
+        static JArray DonCards(PlayerState p)
+        {
+            var dons = new JArray();
+            foreach (var go in (p.Lgo_MyDonCostArea ?? new List<GameObject>()).Where(go => go != null))
+                dons.Add(Don(go, null));
+            foreach (var holder in (p.Lgo_MyLeader ?? new List<GameObject>()).Concat(p.Lgo_MyDeploy ?? new List<GameObject>()).Where(go => go != null))
+                foreach (var go in (holder.GetComponent<CardLogicScript>().lgo_AttachedDon ?? new List<GameObject>()).Where(go => go != null))
+                    dons.Add(Don(go, holder));
+            return dons;
+        }
+
+        static JObject Don(GameObject go, GameObject holder)
+        {
+            var c = go.GetComponent<CardLogicScript>().myCard;
+            return new JObject
+            {
+                ["uid"] = c.deckUniqueID,
+                ["rested"] = c.bTapped,
+                ["held"] = c.bSkipNextActive,
+                ["on"] = UidOrNull(holder),
             };
         }
 

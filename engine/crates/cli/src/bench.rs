@@ -47,8 +47,8 @@ struct Run {
     load_after: String,
 }
 
-pub fn run(root: &Path, args: Args) -> Result<ExitCode, String> {
-    let db = crate::load_db(root)?;
+pub fn run(root: &Path, set: Option<&str>, args: Args) -> Result<ExitCode, String> {
+    let db = crate::load_db(root, set)?;
     let decks = ["rocks", "buggy_user"].map(|name| {
         let path = root.join("decks").join(format!("{name}.txt"));
         let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;

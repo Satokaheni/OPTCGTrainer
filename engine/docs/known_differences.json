@@ -8,7 +8,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3, 8-3-1-4, 8-3-1-5 and 8-4-1-3; rules Q&A data/rules/qa/rules.txt:347-353; sim behaviour from bridge/ActionEnumerator.cs (FirstStepRuns)",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D002",
@@ -19,7 +19,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1, 7-1-1-2, 3-7-4 and 10-1-6-1; sim behaviour from bridge/ActionEnumerator.cs (Attack button comment)",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D003",
@@ -32,16 +32,19 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-1-7, 3-2-3 and 11-3-2; sim prompts decompiled-1.45a/GameplayLogicScript.cs:31871 and 31879; sim behaviour confirmed by Zach",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D004",
     "kind": "rule_fix",
     "title": "Life cards placed right after each player's own mulligan instead of after both",
-    "cards": [],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 5-2-1-6 and 5-2-1-7; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:23255-23262 and 23349-23361 (PopulateLifeDeck); seen in saved games 1000000 and 1000010",
+    "cards": [
+      "OP13-004",
+      "ST10-003"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 5-2-1-6 and 5-2-1-7; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:23255-23262 and 23349-23361 (PopulateLifeDeck); seen in saved games 1000000 and 1000010; widened 2026-12-21 for passives that count Life (ST10-003 and OP13-004, 95 of the 900 games recorded on 2026-12-21): that part is provisional, Zach approved only the entry before it",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D005",
@@ -50,7 +53,7 @@
     "cards": [],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 1-2-2, 9-1-2 and 9-2-1-2; official Q&A data/rules/qa/P.txt:109-113 and data/rules/qa/OP09.txt:161-217; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:33627 and 31136 (EmptyDeckCheck once per frame)",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D006",
@@ -59,7 +62,7 @@
     "cards": [],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 9-2-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:31144-31160 (if / else if)",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D007",
@@ -68,40 +71,45 @@
     "cards": [],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-1-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:24563-24566; bridge/ActionEnumerator.cs:66-68",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D008",
     "kind": "rule_fix",
     "title": "The hit Life card is already in hand during the [Trigger] question",
     "cards": [
+      "OP06-058",
       "OP09-057",
-      "OP06-058"
+      "OP13-004"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:26014 (DrawLifeForCurrent) and 27540 (BeginTriggerPhase); 10 recorded prompts",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:26014 (DrawLifeForCurrent) and 27540 (BeginTriggerPhase); 10 recorded prompts; widened 2026-12-21 for passives that count Life (OP13-004, 4 of the 900 games recorded on 2026-12-21): that part is provisional, Zach approved only the entry before it",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D009",
     "kind": "reading",
     "title": "A Character counter always adds to the card being attacked",
     "cards": [],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-3-1-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:9855-9866 (DiscardCardForCounter); 122 recorded Character counters",
-    "date": "2026-11-14",
-    "status": "provisional"
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-3-1-1; Zach's ruling in chat, 2026-11-25; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:9855-9866 (DiscardCardForCounter); 122 recorded Character counters",
+    "date": "2026-11-25",
+    "status": "approved"
   },
   {
     "id": "D010",
     "kind": "rule_fix",
     "title": "A [Trigger] card is in the trash while its effect runs, instead of in no area",
     "cards": [
+      "OP06-058",
+      "OP08-094",
       "OP09-057",
-      "OP06-058"
+      "OP09-086",
+      "OP09-096",
+      "OP15-097"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-3; 10 recorded [Trigger] uses with 20 effect decisions",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-3; 10 recorded [Trigger] uses with 20 effect decisions; widened 2026-12-20 from 1.46b games 813 move 70, 880 move 157 and 925 move 165; widened 2026-12-20 for passives that count the trash (reports/wave4-check.md 1.12)",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D011",
@@ -110,7 +118,7 @@
     "cards": [],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-6-1 and 8-6-1-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:21207 (InvalidV3ActionChoice); bridge/ActionEnumerator.cs action choices",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D012",
@@ -119,7 +127,7 @@
     "cards": [],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-1-3; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:33236 (ClearInvalidV3 omits OnAttack)",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D013",
@@ -130,7 +138,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-1-7 and 3-1-8; official Q&A data/rules/qa/OP06.txt (OP06-058); sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:2466-2525",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D014",
@@ -142,7 +150,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-6-1-2; official Q&A OP09-093; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:23608",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D015",
@@ -151,18 +159,19 @@
     "cards": [],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-1-6; 1,599 deck and 2,068 trash card states marked sick in the 24 saved games",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D016",
     "kind": "offered_not_allowed",
-    "title": "A replacement offered that can't be carried out (Kyo with fewer than 2 cards in hand)",
+    "title": "A replacement offered that can't be carried out (Kyo or Crocodile & Mihawk with too few cards in hand)",
     "cards": [
-      "OP17-045"
+      "OP17-045",
+      "ST25-003"
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-5; official Q&A data/rules/qa/OP17.txt:112-115; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:17672-17900 and 2633-2860",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D017",
@@ -174,7 +183,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:2250, 2481, 2490",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D018",
@@ -186,7 +195,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-3; sim behaviour by code reading, decompiled-1.45a/GameplayLogicScript.cs:18176-18191 and 33244",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D019",
@@ -197,7 +206,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-4-1-1-2, 7-1-5-3 and 7-1-5-4; sim ResetCombatPower (decompiled-1.45a/GameplayLogicScript.cs:27197) called at :27726 before BeginTriggerPhase; game 1000002 move 43",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D020",
@@ -209,7 +218,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-3; sim behaviour from recordings engine/recordings/22.json.gz moves 152-155 and 43.json.gz moves 205-212 (26 games in all); decompiled-1.45a/GameplayLogicScript.cs:18176-18191",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D021",
@@ -218,7 +227,7 @@
     "cards": [],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 1-2-2, 9-1-2 and 9-2-1-2; sim EmptyDeckCheck (decompiled-1.45a/GameplayLogicScript.cs:31136) runs once per frame, before input (:33627); recordings engine/recordings/0, 59, 111, 164 and 498 (.json.gz), each one last decision",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D022",
@@ -230,7 +239,7 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-4-1-1-2, 7-1-5, 8-1-3-4-4 and 10-1-5-3; sim behaviour from recordings engine/recordings/122.json.gz moves 158-162, 517.json.gz moves 83-88 and 543.json.gz moves 125-130",
     "date": "2026-11-14",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D023",
@@ -239,6 +248,840 @@
     "cards": [],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-7-4; sim behaviour seen in all 24 saved games; engine core/src/rules/turn.rs",
     "date": "2026-11-14",
+    "status": "approved"
+  },
+  {
+    "id": "D024",
+    "kind": "rule_fix",
+    "title": "The trash cards past the tenth of a choice list are face down",
+    "cards": [
+      "ST27-003",
+      "OP17-095"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 3-5-2; sim trash view (decompiled-1.46b/GameplayLogicScript.cs:8820-8870); recordings engine/recordings-1.45b/804.json.gz move 184, 811 move 265, 824 move 289, 903 move 286, 932 move 273, 1017 move 354, 1024 move 128 and 1047 move 229",
+    "date": "2026-12-19",
+    "status": "provisional"
+  },
+  {
+    "id": "D025",
+    "kind": "offered_not_allowed",
+    "title": "A price that can't be paid in full: cards from the top of the deck, DON!! to return",
+    "cards": [
+      "EB01-031",
+      "EB01-033",
+      "EB01-034",
+      "EB01-035",
+      "EB01-037",
+      "EB01-039",
+      "EB01-051",
+      "EB02-036",
+      "EB03-036",
+      "EB04-036",
+      "EB04-040",
+      "EB04-042",
+      "EB04-049",
+      "EB05-035",
+      "EB05-039",
+      "EB05-040",
+      "OP01-102",
+      "OP02-085",
+      "OP05-077",
+      "OP06-060",
+      "OP06-062",
+      "OP06-064",
+      "OP06-066",
+      "OP06-068",
+      "OP06-071",
+      "OP06-075",
+      "OP07-061",
+      "OP07-063",
+      "OP07-072",
+      "OP07-075",
+      "OP07-076",
+      "OP07-079",
+      "OP08-057",
+      "OP08-061",
+      "OP08-064",
+      "OP08-068",
+      "OP08-070",
+      "OP08-077",
+      "OP09-064",
+      "OP09-077",
+      "OP09-078",
+      "OP09-079",
+      "OP10-039",
+      "OP10-062",
+      "OP10-067",
+      "OP10-069",
+      "OP10-071",
+      "OP11-063",
+      "OP11-098",
+      "OP12-069",
+      "OP12-075",
+      "OP12-090",
+      "OP13-069",
+      "OP14-061",
+      "OP14-065",
+      "OP14-072",
+      "OP14-078",
+      "OP15-059",
+      "OP15-075",
+      "OP15-076",
+      "OP15-077",
+      "OP15-088",
+      "OP16-060",
+      "OP16-073",
+      "OP16-074",
+      "OP16-078",
+      "OP17-058",
+      "OP17-059",
+      "OP17-061",
+      "OP17-069",
+      "OP17-071",
+      "OP17-076",
+      "OP17-077",
+      "OP18-065",
+      "P-005",
+      "P-099",
+      "ST03-001",
+      "ST04-002",
+      "ST04-003",
+      "ST04-004",
+      "ST04-005",
+      "ST04-006",
+      "ST04-010",
+      "ST04-016",
+      "ST05-001",
+      "ST05-006",
+      "ST05-011",
+      "ST05-016",
+      "ST10-001",
+      "ST18-005",
+      "ST26-002",
+      "ST26-003",
+      "ST26-004",
+      "ST35-003",
+      "ST38-012",
+      "OP05-082",
+      "OP10-092",
+      "OP12-091",
+      "OP13-081",
+      "ST19-004",
+      "ST19-005"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3 and 8-3-1-3-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:875-879, 2633-2860 and 3739-4140; DON!! -N: decompiled-1.46b/GameplayLogicScript.cs:3903, 17410, 31941; reports/wave2-check.md corrections 6 and 7; widened 2026-12-20 for the look into the trash that is a price, by shape (reports/wave4-check.md question 3, wave4-review.md)",
+    "date": "2026-12-19",
+    "status": "provisional"
+  },
+  {
+    "id": "D026",
+    "kind": "left_rules",
+    "title": "The battle goes on after an attacker trashed itself for its own [When Attacking] effect",
+    "cards": [
+      "OP13-053"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-1-4, 7-1-2-3 and 7-1-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:2204-2250 and recordings 954 move 131, 972 move 172 and 1067 move 55 of the 1.46b games recorded 2026-12-19",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D027",
+    "kind": "left_rules",
+    "title": "A step that must be done in full is not done when fewer cards are chosen than it asks for",
+    "cards": [
+      "OP11-083",
+      "OP12-046"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 1-3-2; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:17326 (V3NextStep) and recordings 961 move 100, 827 move 81 and 158, 949 move 195 and 1021 move 175 of the 1.46b games recorded 2026-12-19",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D028",
+    "kind": "left_rules",
+    "title": "A price in DON!! is paid in full: the sim's Select button after the first DON!!",
+    "cards": [
+      "EB01-031",
+      "EB01-033",
+      "EB01-034",
+      "EB01-035",
+      "EB01-037",
+      "EB01-039",
+      "EB02-036",
+      "EB03-036",
+      "EB04-036",
+      "EB04-040",
+      "EB05-035",
+      "EB05-039",
+      "EB05-040",
+      "OP01-102",
+      "OP02-085",
+      "OP05-077",
+      "OP06-060",
+      "OP06-062",
+      "OP06-064",
+      "OP06-066",
+      "OP06-068",
+      "OP06-071",
+      "OP06-075",
+      "OP07-061",
+      "OP07-063",
+      "OP07-072",
+      "OP07-075",
+      "OP07-076",
+      "OP08-057",
+      "OP08-061",
+      "OP08-064",
+      "OP08-068",
+      "OP08-070",
+      "OP08-077",
+      "OP09-064",
+      "OP09-077",
+      "OP09-078",
+      "OP09-079",
+      "OP10-062",
+      "OP10-067",
+      "OP10-069",
+      "OP10-071",
+      "OP11-063",
+      "OP12-069",
+      "OP12-075",
+      "OP13-069",
+      "OP14-061",
+      "OP14-065",
+      "OP14-072",
+      "OP14-078",
+      "OP15-059",
+      "OP15-075",
+      "OP15-076",
+      "OP15-077",
+      "OP16-060",
+      "OP16-073",
+      "OP16-074",
+      "OP16-078",
+      "OP17-058",
+      "OP17-059",
+      "OP17-061",
+      "OP17-069",
+      "OP17-071",
+      "OP17-076",
+      "OP17-077",
+      "OP18-065",
+      "P-005",
+      "P-099",
+      "ST03-001",
+      "ST04-002",
+      "ST04-003",
+      "ST04-004",
+      "ST04-005",
+      "ST04-006",
+      "ST04-010",
+      "ST04-016",
+      "ST05-001",
+      "ST05-006",
+      "ST05-011",
+      "ST05-016",
+      "ST10-001",
+      "ST18-005",
+      "ST26-002",
+      "ST26-003",
+      "ST26-004"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:33150-33163 (PopulateV3Choice) and 17326 (V3NextStep); reports/wave2-check.md corrections 5 and 6",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D029",
+    "kind": "left_rules",
+    "title": "Only a player's own DON!! can be returned or set active",
+    "cards": [
+      "OP10-062",
+      "OP10-071",
+      "OP13-037"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3 and 6-5-5; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:17397-17418, 17968, 1614-1640; reports/wave2-check.md correction 8",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D030",
+    "kind": "reading",
+    "title": "A DON!! given to a card is one that is not held first",
+    "cards": [
+      "OP07-026"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-5-5-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:10729, 10656, 25947, 25985; reports/wave2-check.md correction 3",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D031",
+    "kind": "reading",
+    "title": "An [End of Your Turn] effect of a Character that has left the field does not start",
+    "cards": [
+      "EB01-021",
+      "EB01-022",
+      "OP18-024",
+      "ST11-002"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:34553-34600, 24959; reports/bundle1-check.md Part 1 correction 3",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D032",
+    "kind": "picked_no_effect",
+    "title": "A button of an effect that has ended stays on the sim's screen",
+    "cards": [],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-2 to 6-4 and 6-6; sim behaviour from the 48 games recorded 2026-12-20 (don/c14), which show 1,308 such decisions; reports/wave2-fix1.md",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D033",
+    "kind": "rule_fix",
+    "title": "The battle is over as soon as the effect that took away its attacked card ends",
+    "cards": [
+      "ST24-002"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-1-4; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:1272-1280 and 17028; the 2026-12-20 recording don/c14, game 27 decisions 205 to 208",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D034",
+    "kind": "picked_no_effect",
+    "title": "The attacked card listed as its own Blocker",
+    "cards": [
+      "OP09-032"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-4-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:13820-13836; the 2026-12-20 recording of 300 games, game 235 decisions 202 to 205",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D035",
+    "kind": "left_rules",
+    "title": "The defender's counter window shown to the attacker",
+    "cards": [
+      "OP13-017",
+      "OP10-040"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-3; the 2026-12-20 recording of 300 games, game 152 decisions 148 to 150",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D036",
+    "kind": "rule_fix",
+    "title": "A gift \"until the end of your opponent's next turn\" made in the opponent's own turn",
+    "cards": [
+      "OP08-014",
+      "OP08-095",
+      "OP09-013",
+      "OP12-101",
+      "OP13-026",
+      "EB02-010",
+      "EB02-060",
+      "OP08-103",
+      "OP09-068",
+      "OP09-084",
+      "OP10-099",
+      "OP11-119",
+      "ST13-007",
+      "ST13-010",
+      "ST13-014",
+      "ST22-012",
+      "ST22-015",
+      "EB02-011",
+      "EB02-041",
+      "OP08-088",
+      "OP10-093",
+      "OP11-034",
+      "OP11-077",
+      "OP13-120",
+      "ST14-004",
+      "ST14-008",
+      "ST14-011",
+      "ST14-016"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-6-1-2; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:24645, 24672, 24804, 24828; reports/wave3-check.md correction 5; widened 2026-12-20 for cost and cannot-be-rested gifts: decompiled-1.46b/GameplayLogicScript.cs:24648, 24768, 24820, reports/wave4-check.md question 1",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D037",
+    "kind": "rule_fix",
+    "title": "A price of \"DON!! -N\" whose step also asks for N on the field",
+    "cards": [
+      "OP09-072"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:737, 17397, 33093; reports/wave3-check.md correction 1",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D038",
+    "kind": "left_rules",
+    "title": "The way out of the second part of a price of two parts, which the sim's data leaves open",
+    "cards": [
+      "OP06-062"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:32978-32994, 33005-33008; the 19 games of the 1,200 recorded on 2026-12-20 that reach it (games 10, 31, 62, 107, 123, 124, 133, 219, 270, 281, 288 and 8 more)",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D039",
+    "kind": "offered_not_allowed",
+    "title": "A replacement whose DON!! price can't be paid is listed in the order question",
+    "cards": [
+      "P-111"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-5 and 8-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:2790, 3763, 3991, 32507; game 137 of the 1,200 recorded on 2026-12-20 at decision 138",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D040",
+    "kind": "left_rules",
+    "title": "An [On K.O.] effect that the sim starts one frame after the Counter Event that K.O.'d its card",
+    "cards": [
+      "OP06-027",
+      "OP14-088",
+      "P-072",
+      "P-146"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-3-1, 8-6-3 and 10-2-17-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:11047, 14829, 14891, 14954, 14964, 17034, 33204, 33214, 33266, 34842, 34938, bridge/ActionEnumerator.cs; games 50 at 248, 60 at 87, 276 at 112 and 284 at 227 of the 1,200 recorded on 2026-12-20",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D041",
+    "kind": "left_rules",
+    "title": "An [On Play] of a price of two parts that the hand can't pay",
+    "cards": [
+      "OP06-062"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3 and 8-3-1-3-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:2633-2860, 3739-4140; games 94 at 55, 170 at 142, 221 at 88 and 293 at 70 of the 1,200 recorded on 2026-12-20",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D042",
+    "kind": "offered_not_allowed",
+    "title": "The redirect that can be declined after it was paid for",
+    "cards": [
+      "EB01-038",
+      "OP14-060",
+      "OP16-080"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3 and 8-4-4-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:32978, 33005; reports/wave4-check.md 1.7",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D043",
+    "kind": "rule_fix",
+    "title": "A counter given before a redirect stays with the card it was given to",
+    "cards": [
+      "EB01-038"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-3-1-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs (iCounterAmount); reports/wave4-check.md question 7",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D044",
+    "kind": "offered_not_allowed",
+    "title": "A card that can't be rested pays an ability that rests it for nothing",
+    "cards": [
+      "EB02-011",
+      "EB03-017",
+      "OP11-034",
+      "OP13-032",
+      "OP14-033",
+      "OP14-069",
+      "OP15-029",
+      "OP18-118",
+      "ST32-002",
+      "OP11-025",
+      "OP15-059",
+      "OP18-031"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3779, CardLogicScript 411; reports/wave4-check.md 1.1",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D045",
+    "kind": "rule_fix",
+    "title": "A cost gift until the end of the opponent's next turn is dropped at its owner's end of turn when a cost change during this turn is on the card",
+    "cards": [
+      "OP16-087",
+      "OP08-088",
+      "OP10-093",
+      "OP13-120",
+      "ST14-016",
+      "ST14-007"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-6-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:24777, 12882; reports/wave4-check.md question 2 and 1.8",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D046",
+    "kind": "rule_fix",
+    "title": "A hit with [Banish] queues no \"when you deal damage\" effect",
+    "cards": [
+      "OP03-043",
+      "EB06-024",
+      "P-117",
+      "OP13-002"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-3-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:27017, 27341, 28471; reports/wave4-check.md question 6",
+    "date": "2026-12-20",
+    "status": "provisional"
+  },
+  {
+    "id": "D047",
+    "kind": "left_rules",
+    "title": "A Select pressed with nothing chosen ends the sim's effect, and the engine goes on to \"Then, draw 2 cards\"",
+    "cards": [
+      "OP09-078"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 1-3-5-1, 4-10-2 and 8-4-4-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:17326-17335 (V3NextStep), 737-745 (DoV3ActionStep_Internal); games n1-93 at 110, n1-133 at 101, n1-150 at 15, n1-186 at 174, n1-269 at 154, n2-213 at 102 and n3-235 at 45 of the 900 recorded on 2026-12-21",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D048",
+    "kind": "left_rules",
+    "title": "An effect of the attacker's card that the sim starts one frame after the defender's [On Your Opponent's Attack] effect ended",
+    "cards": [
+      "EB01-037",
+      "EB04-035",
+      "OP14-060",
+      "OP17-012"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-2, 8-6-3 and 10-2-17-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:14891-14935 (ResolveAction), 33204, 33214, 34938 as D040; games 251 at decision 51, n2-169 at 59 and n3-214 at 95 of the 900 recorded on 2026-12-21",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D049",
+    "kind": "rule_fix",
+    "title": "A Life card turned face up as a price is not turned again when none is face down on top",
+    "cards": [
+      "EB01-040",
+      "EB02-060",
+      "OP08-058",
+      "OP10-099",
+      "OP11-022",
+      "OP11-117",
+      "OP13-109",
+      "OP13-114",
+      "ST20-001"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-5 and 8-3-1-3; official Q&A OP08-058 (OP08.txt:89) and P-106 (P.txt:193); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:2944, 12559; reports/wave5-check.md 1.6",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D050",
+    "kind": "offered_not_allowed",
+    "title": "Carrot's ability is not offered when no {Minks} Character lets it do anything",
+    "cards": [
+      "OP08-021"
+    ],
+    "source": "Sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3843 (`CanUseV3ActionStep`), 737-743, 770; the rules say nothing about it (CR 8-3-1 and 8-1-3-4-5 are about prices and replacements); reports/wave6-check.md 1.10, reports/wave6-review.md M2",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D051",
+    "kind": "rule_fix",
+    "title": "A replacement that is declined lays a Character into the Life cards the way the move said, not always face up",
+    "cards": [
+      "OP12-117"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-1 and 3-10-2; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:25232, 25243 (`EndActionEarlyV3`, `bForceFaceUp: true`); reports/wave6-check.md 1.6",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D052",
+    "kind": "rule_fix",
+    "title": "An effect that waits for a K.O. of the opponent's Character still starts when another Character is saved in the same K.O.",
+    "cards": [
+      "EB01-057",
+      "OP09-052",
+      "OP11-024",
+      "OP11-035",
+      "OP11-051",
+      "OP16-024",
+      "ST15-003"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-1; the cards' own words; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:14891, 17034, 27485; reports/wave6-check.md 1.12",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D053",
+    "kind": "rule_fix",
+    "title": "A Character at negative power counts as the Character a card names",
+    "cards": [
+      "EB02-012",
+      "EB02-033",
+      "OP07-030",
+      "OP08-004",
+      "OP08-109",
+      "OP11-109",
+      "OP15-050",
+      "OP18-081",
+      "P-128"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 1-3-6-1 (power can be negative); the cards' own words; Zach, 2026-12-21: the engine follows the rules wherever the sim breaks them; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:13438, 13459 (`CharacterNameIsInDeploy`); reports/wave6-check.md 3.8",
+    "date": "2026-12-21",
+    "status": "approved"
+  },
+  {
+    "id": "D054",
+    "kind": "reading",
+    "title": "Otama and Orochi look at the Characters of both players for \"a Character with a cost of ...\"",
+    "cards": [
+      "OP16-081",
+      "OP17-066"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28); official Q&A OP16-081 (data/rules/qa/OP16.txt:290: a cost-8 Character only on the opponent's side is enough); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3867, 29587; reports/wave6-check.md 1.4",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D055",
+    "kind": "reading",
+    "title": "The order question lists an ally's replacement beside the card's own",
+    "cards": [
+      "OP13-046",
+      "OP08-045",
+      "EB04-030",
+      "OP12-053",
+      "ST25-003",
+      "OP17-045"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-2; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:18997, 32507; reports/wave6-check.md 1.14, reports/wave6-review.md I3",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D060",
+    "kind": "rule_fix",
+    "title": "The order of the cards an old-format effect puts in the trash",
+    "cards": [
+      "OP03-072",
+      "OP03-097",
+      "OP04-016",
+      "OP05-037",
+      "OP05-076",
+      "OP05-021",
+      "OP05-041",
+      "OP05-073",
+      "OP05-105",
+      "OP05-027",
+      "OP05-028"
+    ],
+    "source": "reports/legacy-design.md 2.1 and 2.4; decompiled-1.46b/GameplayLogicScript.cs 20715 (`PayActionCost`), 25389; seen in ranked logs (`use.py`)",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D061",
+    "kind": "rule_fix",
+    "title": "An old [Counter] boost is kept in `counter_amount`, and goes to the attacked card",
+    "cards": [
+      "OP03-072",
+      "OP03-097",
+      "OP04-016",
+      "OP05-037"
+    ],
+    "source": "reports/legacy-design.md 2.1 and 2.4; decompiled-1.46b/GameplayLogicScript.cs 21399-21442 (`iCounterAmount`)",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D062",
+    "kind": "rule_fix",
+    "title": "An old action the engine offers and the sim doesn't start without a target or a card to pay with",
+    "cards": [
+      "OP05-021",
+      "OP05-025",
+      "OP05-027",
+      "OP05-028",
+      "OP05-041",
+      "OP05-105",
+      "OP05-094",
+      "OP05-096",
+      "OP05-116"
+    ],
+    "source": "reports/legacy-design.md 2.1 and 2.4; decompiled-1.46b/GameplayLogicScript.cs 27640, 27655, 27663 (`CanUseCardAction`), 28097, 28720",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D063",
+    "kind": "rule_fix",
+    "title": "An automatic old effect runs at once in the sim and the engine asks which comes first",
+    "cards": [
+      "OP05-050",
+      "OP05-067",
+      "OP05-086",
+      "OP03-044",
+      "OP05-090"
+    ],
+    "source": "reports/legacy-design.md 2.1 and 2.4; decompiled-1.46b/GameplayLogicScript.cs 34149, 34166 (`ResolveAutomaticAction`)",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D064",
+    "kind": "card_fix",
+    "title": "An old passive of a negated card keeps working in the sim",
+    "cards": [
+      "OP05-066",
+      "OP05-084",
+      "OP05-092",
+      "OP05-101"
+    ],
+    "source": "reports/legacy-design.md 2.1 and 2.4; decompiled-1.46b/GameplayLogicScript.cs 26870 (`BuffSelf`), 30062 (`OpponentFieldCostChange`)",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D065",
+    "kind": "left_rules",
+    "title": "An old effect given up after part of its price was paid",
+    "cards": [
+      "OP05-021",
+      "OP05-033",
+      "OP05-034",
+      "OP05-041",
+      "OP05-073",
+      "OP05-105",
+      "OP01-055"
+    ],
+    "source": "reports/legacy-design.md 2.4; decompiled-1.46b/GameplayLogicScript.cs 25389, 25402",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D066",
+    "kind": "rule_fix",
+    "title": "An old ability cancelled before anything was picked costs nothing in the sim",
+    "cards": [
+      "OP05-025",
+      "OP05-027",
+      "OP05-028",
+      "OP05-033",
+      "OP05-034",
+      "OP05-041",
+      "OP01-055",
+      "OP05-076",
+      "OP03-072",
+      "OP03-097",
+      "OP04-016",
+      "OP05-037",
+      "OP05-105"
+    ],
+    "source": "reports/legacy1-review.md 8; decompiled-1.46b/GameplayLogicScript.cs 25389, 25402, 20715",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D067",
+    "kind": "rule_fix",
+    "title": "The engine asks whether to add \"up to 1\" DON!!, the old sim adds it at once",
+    "cards": [
+      "OP03-072",
+      "OP05-067",
+      "OP05-073"
+    ],
+    "source": "decompiled-1.46b/GameplayLogicScript.cs 34149",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D068",
+    "kind": "offered_not_allowed",
+    "title": "An option the words of the card don't have",
+    "cards": [
+      "OP07-062",
+      "OP14-048",
+      "ST34-005",
+      "ST07-009",
+      "EB05-006",
+      "P-060"
+    ],
+    "source": "Zach, 2026-12-21: these cards follow their printed text. The order of sources in docs/differences.md: the printed card (data/card_text_checks.jsonl, data/card_text_1.46b.jsonl) before the sim; the sim's data from data/1.46b/cards.jsonl; engine/cards/by-text.jsonl",
+    "date": "2026-12-21",
+    "status": "approved"
+  },
+  {
+    "id": "D069",
+    "kind": "left_rules",
+    "title": "An effect the words of the card don't allow",
+    "cards": [
+      "OP08-032",
+      "EB03-029",
+      "OP12-058",
+      "EB03-037"
+    ],
+    "source": "Zach, 2026-12-21: these cards follow their printed text. The order of sources in docs/differences.md: the printed card (data/card_text_1.46b.jsonl, data/card_text_checks.jsonl) before the sim; Comprehensive Rules v1.2.1, CR 8-4-1-3 and 8-3-3 for a condition after the price; engine/cards/by-text.jsonl",
+    "date": "2026-12-21",
+    "status": "approved"
+  },
+  {
+    "id": "D070",
+    "kind": "offered_not_allowed",
+    "title": "An Event whose DON!! cost is only in its first step is played with too few DON!!",
+    "cards": [
+      "EB04-060"
+    ],
+    "source": "Sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:9500 (`EventFindPossibleActions`), 737-743 (`DoV3ActionStep_Internal`); Comprehensive Rules v1.2.1, CR 6-5-3-1 and 8-3-1-3; recordings run 1 game 57 decisions 6-8; reports/rec-fix6.md",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D071",
+    "kind": "offered_not_allowed",
+    "title": "The sim asks \"use this?\" for an effect whose \"DON!! -N\" the field can't pay",
+    "cards": [
+      "OP07-059",
+      "EB02-061",
+      "OP11-062",
+      "OP10-062",
+      "OP07-061",
+      "OP07-063",
+      "OP07-072",
+      "OP09-065",
+      "OP09-072",
+      "OP09-076",
+      "OP10-071",
+      "ST10-010"
+    ],
+    "source": "Sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3903 (`CanUseV3ActionStep`), 737-743; Comprehensive Rules v1.2.1, CR 8-3-1-3 and 8-3-1-3-1; recordings run 1 games 126, 127 and 136; D025; reports/rec-fix6.md",
+    "date": "2026-12-21",
+    "status": "provisional"
+  },
+  {
+    "id": "D072",
+    "kind": "left_rules",
+    "title": "\"Play with no effect\" pays the price again in the sim, each time it is pressed",
+    "cards": [
+      "OP05-033"
+    ],
+    "source": "decompiled-1.46b/GameplayLogicScript.cs 30895, 20715; trial 3 game 15",
+    "date": "2026-12-22",
     "status": "provisional"
   }
 ]

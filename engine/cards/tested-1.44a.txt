@@ -1,0 +1,32 @@
+# Cards that play in set 1.44a: the 30 ids of crates/cards/verified.txt, which the Rocks and Buggy decks use.
+# One card id per line. The newest set with a list in this folder is the current set.
+OP17-039
+OP08-051
+OP17-050
+OP17-045
+OP17-052
+OP17-054
+OP17-046
+OP17-044
+EB05-028
+OP17-049
+OP17-040
+OP17-048
+OP17-118
+OP17-055
+OP17-056
+OP09-042
+OP09-056
+OP16-056
+ST25-001
+ST25-002
+ST25-005
+OP09-048
+OP16-051
+ST33-004
+P-084
+ST25-003
+EB05-021
+OP09-051
+OP09-057
+OP06-058

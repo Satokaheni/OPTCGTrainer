@@ -1,13 +1,16 @@
-//! The put-back (ruling R22): the cards I'm putting back in a deck, among the prompt's cards
-//! (ruling R52), read left to right and then the next row. Zach drags a card among them; as the
+//! The put-back (ruling R22), drawn in the pop-up window (ruling R60): the cards I'm putting back
+//! in a deck, large, read left to right and then the next row. Zach drags a card among them; as the
 //! pointer passes the middle of another card, along a row or into the next, the dragged card takes
 //! its place and the others shift over, and letting go keeps the order shown (ruling R35). One
 //! button sends the whole order. The first card goes nearest the top of the deck, the last lowest.
 //! The pointer over a card is an open hand, closed while it drags.
 
 use bevy::picking::Pickable;
-use bevy::picking::events::{PointerDrag, PointerDragEnd, PointerDragStart};
+use bevy::picking::events::{
+    PointerClick, PointerDrag, PointerDragEnd, PointerDragStart, PointerPress,
+};
 use bevy::picking::hover::Hovered;
+use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 use bevy::ui_widgets::{Activate, observe};
@@ -18,7 +21,7 @@ use optcg_play::board::ArrangeView;
 use crate::board_ui::Draw;
 use crate::card::{Click, Size, card};
 use crate::style::{self, Look};
-use crate::{Play, UiCommand};
+use crate::{Play, Pointed, UiCommand};
 
 /// A card of the put-back row.
 #[derive(Component)]
@@ -34,6 +37,15 @@ pub(crate) struct Dragging {
     grab: Vec2,
 }
 
+/// How far the pointer moves from where it pressed a put-back card, in points, before the press
+/// is a drag and not a click.
+const DRAG_SLOP: f32 = 4.0;
+
+/// A put-back card that was dragged since it was last pressed, so the click that ends the drag
+/// doesn't read it. A drag with any button marks it; only the left one moves the card.
+#[derive(Component)]
+pub(crate) struct Dragged;
+
 /// `order` with `dragged` moved to where `onto` is: just after it when moved right, just before
 /// it when moved left. An order without both stays as it is.
 pub fn reorder(order: &[Uid], dragged: Uid, onto: Uid) -> Vec<Uid> {
@@ -46,30 +58,36 @@ pub fn reorder(order: &[Uid], dragged: Uid, onto: Uid) -> Vec<Uid> {
     out
 }
 
-/// The put-back's words over its cards, which say where its cards go, and its button.
-pub(crate) fn words(p: &mut ChildSpawnerCommands, view: &ArrangeView, d: &Draw) {
-    let order = d.play.put_back_order(view);
-    let serial = d.play.session.serial();
-    let (title, how, send) = if view.to_bottom {
+/// The put-back's words under its cards, which say where its cards go.
+pub(crate) fn words(p: &mut ChildSpawnerCommands, view: &ArrangeView, replaying: bool) {
+    let (title, how) = if view.to_bottom {
         (
             "To the bottom of your deck",
             "Drag to reorder. The last card goes to the very bottom.",
-            "Put on bottom",
         )
     } else {
         (
             "On top of your deck",
             "Drag to reorder. The first card goes on top.",
-            "Put on top",
         )
     };
     p.spawn(style::centered(title, style::SMALL, style::TEXT));
-    p.spawn(style::centered(how, style::TINY, style::MUTED));
-    p.spawn(Node {
-        justify_content: JustifyContent::Center,
-        ..default()
-    })
-    .with_child((
+    // A replay's row can't be dragged.
+    if !replaying {
+        p.spawn(style::centered(how, style::TINY, style::MUTED));
+    }
+}
+
+/// The button that sends the order shown, for the window's row of buttons.
+pub(crate) fn send_button(row: &mut ChildSpawnerCommands, view: &ArrangeView, d: &Draw) {
+    let order = d.play.put_back_order(view);
+    let serial = d.play.session.serial();
+    let send = if view.to_bottom {
+        "Put on bottom"
+    } else {
+        "Put on top"
+    };
+    row.spawn((
         PutBackButton,
         style::small_button(send, Look::Chosen),
         observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
@@ -81,20 +99,31 @@ pub(crate) fn words(p: &mut ChildSpawnerCommands, view: &ArrangeView, d: &Draw) 
     ));
 }
 
-/// The put-back's cards in the order shown.
+/// The put-back's cards in the order shown, at the window's card size.
 pub(crate) fn cards(c: &mut ChildSpawnerCommands, view: &ArrangeView, d: &mut Draw) {
     let serial = d.play.session.serial();
+    if d.play.replaying() {
+        // The row as the engine has it, read only: no drag, no button.
+        for b in &view.cards {
+            card(c, b, Size::PopUp, d, Click::Read);
+        }
+        return;
+    }
     for uid in &d.play.put_back_order(view) {
         if let Some(b) = view.cards.iter().find(|b| b.uid == Some(*uid)) {
-            let entity = card(c, b, Size::Hand, d, Click::Through);
-            draggable(c.commands().entity(entity), *uid, serial);
+            let entity = card(c, b, Size::PopUp, d, Click::Through);
+            let pointed = Pointed {
+                card: b.card,
+                uid: b.uid,
+            };
+            draggable(c.commands().entity(entity), *uid, serial, pointed);
         }
     }
 }
 
 /// A put-back card follows the pointer while dragged, and the row reorders under it. It doesn't
 /// block the pointer, so the cards under a dragged one stay pointed at.
-fn draggable(mut e: EntityCommands, uid: Uid, serial: u64) {
+fn draggable(mut e: EntityCommands, uid: Uid, serial: u64, pointed: Pointed) {
     e.insert((
         PutBackCard(uid),
         Pickable {
@@ -102,10 +131,27 @@ fn draggable(mut e: EntityCommands, uid: Uid, serial: u64) {
             is_hoverable: true,
         },
     ))
+    // A click that isn't the end of a drag reads the card (ruling R56). Bevy sends a click when
+    // a drag is let go over the card it began on, so a press clears the mark a drag leaves.
+    .observe(|press: On<PointerPress>, mut commands: Commands| {
+        commands.entity(press.event_target()).remove::<Dragged>();
+    })
+    .observe(
+        move |click: On<PointerClick>,
+              dragged: Query<(), With<Dragged>>,
+              mut out: MessageWriter<UiCommand>| {
+            if click.button == PointerButton::Primary && !dragged.contains(click.event_target()) {
+                out.write(UiCommand::Read(pointed));
+            }
+        },
+    )
     .observe(
         |start: On<PointerDragStart>,
          placed: Query<(&ComputedNode, &UiGlobalTransform)>,
          mut commands: Commands| {
+            if start.button != PointerButton::Primary {
+                return;
+            }
             let card = start.event_target();
             let grab = placed.get(card).map_or(Vec2::ZERO, |(node, at)| {
                 at.translation * node.inverse_scale_factor - start.pointer.position
@@ -123,6 +169,9 @@ fn draggable(mut e: EntityCommands, uid: Uid, serial: u64) {
               play: Res<Play>,
               mut out: MessageWriter<UiCommand>,
               mut commands: Commands| {
+            if end.button != PointerButton::Primary {
+                return;
+            }
             let card = end.event_target();
             if let Ok(mut transform) = moved.get_mut(card) {
                 transform.translation = Val2::ZERO;
@@ -221,6 +270,15 @@ fn follow(
     mut commands: Commands,
 ) {
     let card = drag.event_target();
+    // Bevy starts a drag on the first move of the pointer, so a press that slips a point is a
+    // click. Past `DRAG_SLOP` it is a drag, and its click doesn't read the card, whichever button
+    // it was.
+    if drag.distance.length() >= DRAG_SLOP {
+        commands.entity(card).insert(Dragged);
+    }
+    if drag.button != PointerButton::Primary {
+        return;
+    }
     let Ok((dragging, mut transform)) = held.get_mut(card) else {
         return;
     };
@@ -254,7 +312,7 @@ fn follow(
 }
 
 /// The pointer over a put-back card is an open hand, and a closed one while it drags a card: the
-/// cards move by dragging, a click does nothing.
+/// cards move by dragging, and a click reads the card.
 pub(crate) fn grab_cursor(
     cards: Query<(&Hovered, Has<Dragging>), With<PutBackCard>>,
     windows: Query<(Entity, Option<&CursorIcon>), With<PrimaryWindow>>,

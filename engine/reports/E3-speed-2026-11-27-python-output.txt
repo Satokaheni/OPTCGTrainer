@@ -1,0 +1,26 @@
+hw.perflevel0.logicalcpu: 4
+hw.perflevel1.logicalcpu: 4
+hw.ncpu: 8
+== length: 17:48  up 83 days, 16 hrs, 2 users, load averages: 4.11 3.53 4.31
+decisions per game over 50 random FullGame.new games: mean 178.8 median 173 min 69 max 347
+== positions: 17:48  up 83 days, 16 hrs, 2 users, load averages: 3.94 3.51 4.30
+seat_copies_per_s median 125423.0 min 97174.8 max 153795.4
+steps_per_s median 119694.3 min 99572.6 max 139190.6
+decisions_per_s median 3253.3 min 3108.7 max 3417.0
+py_moves_per_s median 2761.1 min 2720.0 max 2879.1
+py_games_per_s median 22.0 min 14.0 max 73.0
+seat copy per position: [131021, 125534, 133116, 100341, 114456, 140232, 131327, 97175, 153795, 114022, 113621, 134608, 144085, 118408, 125312, 122697, 103326, 117475, 132694, 137604]
+== threads 1: 17:48  up 83 days, 16:01, 2 users, load averages: 3.44 3.43 4.23
+== threads 2: 17:48  up 83 days, 16:01, 2 users, load averages: 3.44 3.43 4.23
+== threads 4: 17:48  up 83 days, 16:01, 2 users, load averages: 3.44 3.43 4.23
+== threads 1: 17:48  up 83 days, 16:01, 2 users, load averages: 3.44 3.43 4.23
+17:48  up 83 days, 16:01, 2 users, load averages: 3.44 3.43 4.23
+== threads 1: 17:49  up 83 days, 16:01, 2 users, load averages: 3.24 3.39 4.21
+1 thread(s): 2702 moves/s total, per thread [2703]
+== threads 2: 17:49  up 83 days, 16:01, 2 users, load averages: 3.22 3.38 4.21
+2 thread(s): 5099 moves/s total, per thread [2535, 2565]
+== threads 4: 17:49  up 83 days, 16:01, 2 users, load averages: 3.20 3.37 4.20
+4 thread(s): 7844 moves/s total, per thread [1943, 1974, 1961, 1966]
+== threads 1: 17:49  up 83 days, 16:01, 2 users, load averages: 3.20 3.37 4.20
+1 thread(s): 2715 moves/s total, per thread [2716]
+17:49  up 83 days, 16:01, 2 users, load averages: 3.35 3.40 4.20

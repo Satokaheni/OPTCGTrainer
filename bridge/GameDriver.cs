@@ -300,6 +300,8 @@ namespace OptcgBridge
 
         void SendDecision(int actor, List<GameAction> actions, bool isForced)
         {
+            var log = TakeLog();
+            OldFormat.Note(gls, actions, log);
             var msg = new JObject
             {
                 ["type"] = "decision",
@@ -307,7 +309,7 @@ namespace OptcgBridge
                 ["step"] = step++,
                 ["actor"] = actor,
                 ["state"] = StateWriter.Write(gls),
-                ["log"] = TakeLog(),
+                ["log"] = log,
                 ["actions"] = new JArray(actions.Select(a => (JToken)a.ToJson(gls))),
                 ["last_noop"] = lastNoop,
             };
@@ -480,6 +482,7 @@ namespace OptcgBridge
                 MakeConcedeButton();
             }
             StateWriter.IncludeView = args.DebugView;
+            StateWriter.IncludeDonCards = args.DonCards;
             return true;
         }
 

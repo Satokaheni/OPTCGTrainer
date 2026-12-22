@@ -9,8 +9,12 @@ use optcg_core::bot::{RandomBot, play_out};
 use optcg_core::save::SavedGame;
 use optcg_simfmt::export_state;
 
+/// Runs `optcg` on the old set `1.44a`, which these tests were written for, unless the test brings its
+/// own root or names a set. The current set is whichever newest set has a tested list.
 fn optcg(args: &[&str]) -> Output {
+    let own = args.iter().any(|a| matches!(*a, "--root" | "--set"));
     Command::new(env!("CARGO_BIN_EXE_optcg"))
+        .args(if own { &[][..] } else { &["--set", "1.44a"][..] })
         .args(args)
         .output()
         .expect("optcg runs")
@@ -43,7 +47,7 @@ fn cli_coverage_luffy_lists_missing() {
         stdout.contains("proc.") || stdout.contains("effect."),
         "{stdout}"
     );
-    assert!(stdout.contains("not text-checked"), "{stdout}");
+    assert!(stdout.contains("not tested against the sim yet"), "{stdout}");
 }
 
 #[test]
@@ -107,7 +111,7 @@ fn cli_bots_exits_1_when_a_game_hangs() {
 fn cli_bots_refuses_an_unsupported_deck() {
     let out = optcg(&["bots", "--games", "1", "--decks", "rocks,luffy_rg"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).contains("not text-checked") || text(&out.stderr).contains("proc."));
+    assert!(text(&out.stderr).contains("not tested against the sim yet") || text(&out.stderr).contains("proc."));
 }
 
 #[test]
@@ -406,4 +410,444 @@ fn cli_playtest_at_needs_a_file() {
     let stderr = text(&out.stderr);
     assert!(stderr.contains("--at") && stderr.contains("cannot be used with"), "{stderr}");
     assert!(!stderr.contains("unrecognized subcommand"), "{stderr}");
+}
+
+fn card_line(id: &str, extra: &str) -> String {
+    format!("{id}\t{{\"cardDefinition\":{{\"cardType\":1{extra}}}}}\n")
+}
+
+/// A root with the sets `1.45b` and `1.46a` made of a few cards, and one deck in `decks/mine/`.
+fn sets_root(name: &str) -> PathBuf {
+    let root = scratch(name);
+    let rules = r#"{"formats":[],"blocks":{},"any_number":[],"leader_refuses":{},"categories":{}}"#;
+    let set = |set: &str, cards: String| {
+        let dir = root.join("data").join(set);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("cards.jsonl"), cards).unwrap();
+        fs::write(dir.join("rules.json"), rules).unwrap();
+    };
+    set(
+        "1.45b",
+        card_line("T-001", ",\"cardCost\":1,\"actionV3s\":[{\"proc\":{\"OnPlay\":true}}]")
+            + &card_line("T-002", ",\"cardCost\":2")
+            + &card_line("T-009", ",\"cardCost\":9"),
+    );
+    set(
+        "1.46a",
+        // T-001 gained fields at their default value, which is no change. T-002 costs 3 now.
+        card_line(
+            "T-001",
+            ",\"cardCost\":1,\"actionV3s\":[{\"proc\":{\"OnPlay\":true,\"OncePerTurn\":false},\"temp\":false,\"newCount\":0,\"newList\":[]}]",
+        )
+            + &card_line("T-002", ",\"cardCost\":3")
+            + &card_line("T-003", ",\"cardCost\":3")
+            + &card_line("T-004", ",\"cardCost\":4,\"cardActions\":[{\"x\":1}]")
+            + &card_line("T-009", ",\"cardCost\":9"),
+    );
+    fs::create_dir_all(root.join("decks/mine")).unwrap();
+    fs::write(root.join("decks/mine/my_deck.txt"), "1xT-001\n4xT-004\n").unwrap();
+    root
+}
+
+#[test]
+fn cli_sets_compare_names_new_and_changed_cards_and_the_missing_pieces() {
+    let root = sets_root("compare");
+    let out = optcg(&["--root", path_str(&root), "sets", "compare", "1.45b", "1.46a"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("New cards: 2"), "{stdout}");
+    assert!(stdout.contains("Cards whose data changed: 1"), "{stdout}");
+    let (new, changed) = stdout.split_once("Cards whose data changed").expect("both sections");
+    assert!(new.contains("T-003") && new.contains("T-004") && !new.contains("T-001") && !new.contains("T-009"), "{stdout}");
+    assert!(new.find("T-004").unwrap() < new.find("T-003").unwrap(), "the card in decks/mine/ comes first: {stdout}");
+    assert!(new.contains("T-004") && new.contains("[mine]"), "{stdout}");
+    assert!(changed.contains("T-002") && !changed.contains("T-001"), "default-valued fields are no change: {stdout}");
+    assert!(stdout.contains("legacy.cardActions: 1 cards, 1 in your decks"), "{stdout}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cli_sets_compare_with_no_names_takes_the_two_newest() {
+    let root = sets_root("compare-default");
+    let out = optcg(&["--root", path_str(&root), "sets", "compare"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("Comparing 1.45b with 1.46a."), "{stdout}");
+    let one = optcg(&["--root", path_str(&root), "sets", "compare", "1.45b"]);
+    assert_eq!(one.status.code(), Some(2));
+    let nope = optcg(&["--root", path_str(&root), "sets", "compare", "1.45b", "1.99z"]);
+    assert_eq!(nope.status.code(), Some(2));
+    assert!(text(&nope.stderr).contains("1.99z"), "{}", text(&nope.stderr));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cli_sets_add_files_a_dump_once() {
+    let root = scratch("add");
+    let dump = root.join("dump");
+    fs::create_dir_all(&dump).unwrap();
+    fs::write(dump.join("cards.jsonl"), card_line("T-001", ",\"cardCost\":1")).unwrap();
+    fs::write(dump.join("rules.json"), r#"{"formats":[]}"#).unwrap();
+    let args = ["--root", path_str(&root), "sets", "add", "--version", "1.46a", "--from", path_str(&dump)];
+    let first = text(&optcg(&args).stdout);
+    assert!(first.contains("added the set 1.46a"), "{first}");
+    assert!(root.join("data/1.46a/cards.jsonl").is_file() && root.join("data/1.46a/source.json").is_file());
+    let second = text(&optcg(&args).stdout);
+    assert!(second.contains("nothing added"), "{second}");
+    let listed = text(&optcg(&["--root", path_str(&root), "sets"]).stdout);
+    assert!(listed.contains("1.46a") && listed.contains("no tested list"), "{listed}");
+    assert!(listed.lines().count() == 1, "{listed}");
+    let bad = optcg(&["--root", path_str(&root), "sets", "add", "--version", "../x", "--from", path_str(&dump)]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert_eq!(fs::read_dir(root.join("data")).unwrap().count(), 1, "nothing else was made");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cli_sets_lists_the_real_sets_with_the_current_one_marked() {
+    let out = optcg(&["sets"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", text(&out.stderr));
+    let old = stdout.lines().find(|l| l.starts_with("1.44a")).unwrap_or_else(|| panic!("{stdout}"));
+    assert!(old.contains("tested cards"), "{old}");
+    assert!(stdout.contains("(current)"), "{stdout}");
+}
+
+#[test]
+fn cli_set_picks_the_card_set() {
+    let deck = repo_path("decks/rocks.txt");
+    let ok = optcg(&["--set", "1.44a", "coverage", "--deck", path_str(&deck)]);
+    assert!(ok.status.success(), "{}{}", text(&ok.stdout), text(&ok.stderr));
+    let nope = optcg(&["--set", "9.9z", "coverage", "--deck", path_str(&deck)]);
+    assert_eq!(nope.status.code(), Some(2));
+    assert!(text(&nope.stderr).contains("no card set \"9.9z\""), "{}", text(&nope.stderr));
+}
+
+// optcg pieces
+
+fn blocked_card(id: &str, pieces: &[&str]) -> String {
+    let flags: Vec<String> = pieces.iter().map(|p| format!("\"{p}\":1")).collect();
+    card_line(id, &format!(",\"cardCost\":1,\"actionV3s\":[{{{},\"proc\":{{\"OnPlay\":true}}}}]", flags.join(",")))
+}
+
+/// A root whose set `1.45b` has cards lacking made-up pieces, and a format that bans a set and a block.
+fn pieces_root(name: &str) -> PathBuf {
+    let root = scratch(name);
+    let rules = r#"{"formats":[{"formatName":"Western","bannedBlocks":[9],"bannedSets":["T2"],"bannedCards":["T1-006"],"bannedPair1":[],"bannedPair2":[]}],
+        "blocks":{"T1":1,"T2":2,"T3":9},"any_number":[],"leader_refuses":{},"categories":{}}"#;
+    let mut cards = blocked_card("T1-001", &["pieceA"]);
+    for n in 2..=4 {
+        cards += &blocked_card(&format!("T1-00{n}"), &["pieceB"]);
+    }
+    cards += &blocked_card("T1-005", &["pieceA", "pieceC"]);
+    cards += &blocked_card("T1-006", &["pieceF"]);
+    for n in 1..=4 {
+        cards += &blocked_card(&format!("T2-00{n}"), &["pieceD"]);
+    }
+    for n in 1..=2 {
+        cards += &blocked_card(&format!("T3-00{n}"), &["pieceE"]);
+    }
+    cards += &card_line("T1-007", ",\"cardCost\":1");
+    let dir = root.join("data/1.45b");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("cards.jsonl"), cards).unwrap();
+    fs::write(dir.join("rules.json"), rules).unwrap();
+    root
+}
+
+fn piece_order(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter_map(|l| l.split_once(". ").and_then(|(n, rest)| n.trim().parse::<u32>().ok().map(|_| rest)))
+        .filter_map(|rest| rest.split_once(':').map(|(piece, _)| piece.trim_start_matches("action.").to_owned()))
+        .collect()
+}
+
+#[test]
+fn cli_pieces_ranks_by_the_cards_each_frees() {
+    let root = pieces_root("pieces");
+    let out = optcg(&["--root", path_str(&root), "--set", "1.45b", "pieces"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", text(&out.stderr));
+    assert_eq!(piece_order(&stdout), ["pieceD", "pieceB", "pieceE", "pieceA", "pieceF", "pieceC"], "{stdout}");
+    assert!(stdout.contains("12 blocked cards"), "{stdout}");
+    assert!(stdout.contains("action.pieceD: frees 4 cards on its own, lacked by 4 cards"), "{stdout}");
+    assert!(stdout.contains("action.pieceA: frees 1 cards on its own, lacked by 2 cards"), "{stdout}");
+    let c = stdout.lines().find(|l| l.contains("pieceC")).expect("pieceC");
+    assert!(c.contains("frees 0 cards") && c.contains("12 cards work"), "the last piece completes every card: {c}");
+    let b = stdout.lines().find(|l| l.contains("pieceB")).expect("pieceB");
+    assert!(b.contains("7 cards work"), "pieceD and pieceB free 4 + 3 cards: {b}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cli_pieces_puts_the_pieces_of_my_decks_first() {
+    let root = pieces_root("pieces-mine");
+    fs::create_dir_all(root.join("decks/mine")).unwrap();
+    fs::write(root.join("decks/mine/mine.txt"), "1xT1-005\n").unwrap();
+    let out = optcg(&["--root", path_str(&root), "--set", "1.45b", "pieces"]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", text(&out.stderr));
+    let order = piece_order(&stdout);
+    assert_eq!(order[..2], ["pieceA", "pieceC"], "{stdout}");
+    assert!(stdout.lines().find(|l| l.contains("pieceC")).unwrap().contains("1 in your decks"), "{stdout}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cli_pieces_counts_only_cards_legal_in_the_format() {
+    let root = pieces_root("pieces-format");
+    for name in ["Standard", "standard", "Western"] {
+        let out = optcg(&["--root", path_str(&root), "--set", "1.45b", "pieces", "--format", name]);
+        let stdout = text(&out.stdout);
+        assert!(out.status.success(), "{name}: {stdout}{}", text(&out.stderr));
+        assert_eq!(piece_order(&stdout), ["pieceB", "pieceA", "pieceC"], "set T2, block 9 and a banned card are out: {stdout}");
+        assert!(stdout.contains("5 blocked cards legal in"), "{stdout}");
+    }
+    let nope = optcg(&["--root", path_str(&root), "--set", "1.45b", "pieces", "--format", "Modern"]);
+    assert_eq!(nope.status.code(), Some(2));
+    assert!(text(&nope.stderr).contains("Western"), "{}", text(&nope.stderr));
+    let _ = fs::remove_dir_all(&root);
+}
+
+// optcg playlist
+
+fn playlist(args: &[&str], dir: &Path) -> (Output, serde_json::Value) {
+    let out_file = dir.join("playlist.json");
+    let mut all = vec!["playlist", "--set", "1.44a", "--out", path_str(&out_file)];
+    all.extend_from_slice(args);
+    let out = optcg(&all);
+    let json = fs::read_to_string(&out_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::Value::Null);
+    (out, json)
+}
+
+fn deck_texts(playlist: &serde_json::Value) -> Vec<String> {
+    playlist["pairs"].as_array().expect("pairs").iter().flat_map(|p| p.as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_owned())).collect()
+}
+
+const OLD_LIST: &str = "@engine/cards/tested-1.44a.txt";
+
+#[test]
+fn every_playlist_deck_is_50_legal_cards() {
+    let dir = scratch("playlist-legal");
+    let (out, list) = playlist(&["--cards", OLD_LIST, "--games", "40", "--seed", "3"], &dir);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(list["set"], "1.44a");
+    let decks = deck_texts(&list);
+    assert_eq!(decks.len(), 80);
+    let db = real_db();
+    for text in &decks {
+        let deck = optcg_cards::parse_deck(text, &db).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert_eq!(deck.cards.len(), 50, "{text}");
+        let leader = db.def(deck.leader);
+        let mut copies = std::collections::BTreeMap::new();
+        for &card in &deck.cards {
+            *copies.entry(card).or_insert(0) += 1;
+            let def = db.def(card);
+            assert_ne!(def.kind, optcg_cards::CardKind::Leader, "{text}");
+            assert!(def.colors.iter().any(|c| leader.colors.contains(c)), "{} is not a color of {}", def.id, leader.id);
+            for action in &def.actions {
+                let p = &action.proc;
+                assert!(p.leader_name_required.is_empty() || p.leader_name_required.iter().any(|n| *n == leader.name || leader.extra_names.contains(n)), "{}", def.id);
+                assert!(p.leader_category_required.is_empty() || p.leader_category_required.iter().any(|c| leader.categories.contains(c)), "{}", def.id);
+            }
+        }
+        assert!(copies.values().all(|&n| n <= 4), "{text}");
+        optcg_cards::check_pieces(&deck, &db).unwrap_or_else(|u| panic!("a deck of cards the engine can replay: {u}\n{text}"));
+        for (&card, &n) in &copies {
+            let def = db.def(card);
+            let untested = !def.actions.is_empty() && !def.tested;
+            assert!(!untested || n == 4, "a card that is not tested yet is there for an effect that takes it, with 4 copies: {} x{n}\n{text}", def.id);
+        }
+    }
+}
+
+#[test]
+fn each_asked_card_is_in_enough_games() {
+    let dir = scratch("playlist-enough");
+    let (out, list) = playlist(&["--cards", OLD_LIST, "--games", "60", "--seed", "5"], &dir);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    let pairs = list["pairs"].as_array().unwrap();
+    assert_eq!(pairs.len(), 60);
+    let listed = fs::read_to_string(repo_path("engine/cards/tested-1.44a.txt")).unwrap();
+    for id in optcg_cards::tested_ids(&listed) {
+        let games = pairs.iter().filter(|p| p.as_array().unwrap().iter().any(|t| t.as_str().unwrap().contains(&format!("x{id}\n")))).count();
+        assert!(games >= 20, "{id} is in {games} of 60 games");
+    }
+}
+
+#[test]
+fn the_same_seed_gives_the_same_playlist() {
+    let dir = scratch("playlist-seed");
+    let a = playlist(&["--cards", OLD_LIST, "--games", "12", "--seed", "9"], &dir).1;
+    let b = playlist(&["--cards", OLD_LIST, "--games", "12", "--seed", "9"], &dir).1;
+    let c = playlist(&["--cards", OLD_LIST, "--games", "12", "--seed", "10"], &dir).1;
+    assert_eq!(a, b);
+    assert_ne!(a["pairs"], c["pairs"]);
+}
+
+#[test]
+fn a_playlist_names_a_card_it_leaves_out_and_still_writes_the_rest() {
+    let dir = scratch("playlist-left-out");
+    let blocked = {
+        let db = real_db();
+        (0..db.len() as u16)
+            .map(|i| db.def(optcg_cards::CardIdx(i)))
+            .find(|d| !d.id.is_empty() && !d.unsupported.is_empty())
+            .expect("a card with a missing piece")
+            .id
+            .clone()
+    };
+    let ids = format!("OP08-051,{blocked}");
+    let (out, list) = playlist(&["--cards", &ids, "--games", "4"], &dir);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(text(&out.stderr).contains(&format!("{blocked} is left out")), "{}", text(&out.stderr));
+    assert!(deck_texts(&list).iter().all(|t| !t.contains(&blocked)));
+    let (none, _) = playlist(&["--cards", "NOPE-001", "--games", "2"], &dir);
+    assert_eq!(none.status.code(), Some(2));
+    assert!(text(&none.stderr).contains("NOPE-001"), "{}", text(&none.stderr));
+}
+
+#[test]
+fn a_playlist_of_two_decks_repeats_them_and_refuses_a_deck_the_engine_cannot_play() {
+    let dir = scratch("playlist-decks");
+    let (rocks, buggy) = (repo_path("decks/rocks.txt"), repo_path("decks/buggy_user.txt"));
+    let (out, list) = playlist(&["--deck", path_str(&rocks), "--deck", path_str(&buggy), "--games", "3"], &dir);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    let pairs = list["pairs"].as_array().unwrap();
+    assert_eq!(pairs.len(), 3);
+    assert_eq!(pairs[0][0].as_str().unwrap(), fs::read_to_string(&rocks).unwrap());
+    let luffy = repo_path("decks/luffy_rg.txt");
+    let (refused, _) = playlist(&["--deck", path_str(&rocks), "--deck", path_str(&luffy), "--games", "3"], &dir);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(text(&refused.stderr).contains("can't play"), "{}", text(&refused.stderr));
+}
+
+#[test]
+fn a_playlist_for_buckin_brings_the_edward_weevil_cards_its_effect_takes() {
+    let dir = scratch("playlist-buckin");
+    let (out, list) = playlist(&["--cards", "OP08-051", "--games", "16", "--seed", "4"], &dir);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    let db = real_db();
+    let decks = deck_texts(&list);
+    assert_eq!(decks.len(), 32);
+    for text in &decks {
+        let deck = optcg_cards::parse_deck(text, &db).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert!(deck.cards.iter().any(|&c| db.def(c).id == "OP08-051"), "{text}");
+        let weevils = deck.cards.iter().filter(|&&c| db.def(c).name == "Edward Weevil").count();
+        assert!(weevils >= 8, "Buckin gives power to an [Edward Weevil], so the deck holds some: {weevils} in\n{text}");
+    }
+}
+
+/// Leaders of set `1.45b` as the made-up root sees them: only the old list's cards are tested.
+fn leaders_of(db: &optcg_cards::CardDb) -> Vec<&optcg_cards::CardDef> {
+    (0..db.len() as u16)
+        .map(|i| db.def(optcg_cards::CardIdx(i)))
+        .filter(|d| d.kind == optcg_cards::CardKind::Leader && !d.id.is_empty() && d.unsupported.is_empty())
+        .collect()
+}
+
+#[test]
+fn a_playlist_takes_a_leader_with_every_piece_even_when_it_is_not_tested_yet() {
+    let root = newer_root("playlist-leaders");
+    let db = optcg_cards::testing::set_db("1.45b");
+    let leaders = leaders_of(&db);
+    let tested_colors: Vec<_> = leaders.iter().filter(|l| l.tested).flat_map(|l| l.colors.clone()).collect();
+    let card = (0..db.len() as u16)
+        .map(|i| db.def(optcg_cards::CardIdx(i)))
+        .find(|d| {
+            d.kind == optcg_cards::CardKind::Character
+                && !d.id.is_empty()
+                && d.unsupported.is_empty()
+                && d.actions.is_empty()
+                && d.colors.iter().all(|c| !tested_colors.contains(c))
+                && leaders.iter().any(|l| l.colors.iter().any(|c| d.colors.contains(c)))
+        })
+        .expect("a card of a color that has no tested Leader but has a Leader with every piece");
+    let out_file = scratch("playlist-leaders-out").join("p.json");
+    let out = optcg(&["--root", path_str(&root), "--set", "1.45b", "playlist", "--cards", &card.id, "--games", "4", "--out", path_str(&out_file)]);
+    assert!(out.status.success(), "no Leader is tested in its color, and one with every piece takes the deck: {}{}", text(&out.stdout), text(&out.stderr));
+    let list: serde_json::Value = serde_json::from_str(&fs::read_to_string(&out_file).unwrap()).unwrap();
+    for text in deck_texts(&list) {
+        let deck = optcg_cards::parse_deck(&text, &db).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let leader = db.def(deck.leader);
+        assert!(leader.unsupported.is_empty() && !leader.tested, "{} is a Leader with every piece, not yet tested", leader.id);
+        assert!(leader.colors.iter().any(|c| card.colors.contains(c)));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_playlist_takes_a_tested_leader_before_one_that_is_not_tested_yet() {
+    let root = newer_root("playlist-tested-leaders");
+    let db = optcg_cards::testing::set_db("1.45b");
+    let leaders = leaders_of(&db);
+    let (tested, untested): (Vec<&optcg_cards::CardDef>, Vec<&optcg_cards::CardDef>) =
+        leaders.iter().copied().partition(|l| l.tested);
+    let shared = tested
+        .iter()
+        .flat_map(|t| t.colors.iter().map(move |&c| (t, c)))
+        .find(|(_, c)| untested.iter().any(|u| u.colors.contains(c)))
+        .expect("a color with a tested Leader and a Leader with every piece that is not tested");
+    let card = (0..db.len() as u16)
+        .map(|i| db.def(optcg_cards::CardIdx(i)))
+        .find(|d| d.kind == optcg_cards::CardKind::Character && !d.id.is_empty() && d.unsupported.is_empty() && d.actions.is_empty() && d.colors == [shared.1])
+        .expect("a plain Character of that color");
+    let out_file = scratch("playlist-tested-leaders-out").join("p.json");
+    let out = optcg(&["--root", path_str(&root), "--set", "1.45b", "playlist", "--cards", &card.id, "--games", "12", "--out", path_str(&out_file)]);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    let list: serde_json::Value = serde_json::from_str(&fs::read_to_string(&out_file).unwrap()).unwrap();
+    for text in deck_texts(&list) {
+        let deck = optcg_cards::parse_deck(&text, &db).unwrap();
+        let leader = db.def(deck.leader);
+        assert!(leader.tested, "{} is not tested although {} is, in the same color", leader.id, shared.0.id);
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A copy of the repo's folders where a newer set, `1.45b`, has a tested list too, so it is the
+/// current set. The cards and cases are links to the real ones.
+fn newer_root(name: &str) -> PathBuf {
+    let root = scratch(name);
+    let real = |p: &str| repo_path(p);
+    for dir in ["data", "engine/cards"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let link = |from: PathBuf, to: PathBuf| std::os::unix::fs::symlink(from, to).unwrap();
+    link(real("data/cards_dump.jsonl"), root.join("data/cards_dump.jsonl"));
+    link(real("data/card_text.jsonl"), root.join("data/card_text.jsonl"));
+    link(real("data/1.45b"), root.join("data/1.45b"));
+    link(real("decks"), root.join("decks"));
+    link(real("engine/playtests"), root.join("engine/playtests"));
+    let list = fs::read_to_string(real("engine/cards/tested-1.44a.txt")).unwrap();
+    fs::write(root.join("engine/cards/tested-1.44a.txt"), &list).unwrap();
+    fs::write(root.join("engine/cards/tested-1.45b.txt"), list).unwrap();
+    root
+}
+
+#[test]
+fn a_newer_current_set_is_current_in_the_made_up_root() {
+    let root = newer_root("newer-root");
+    let listed = text(&optcg(&["--root", path_str(&root), "sets"]).stdout);
+    let current = listed.lines().find(|l| l.contains("(current)")).unwrap_or_else(|| panic!("{listed}"));
+    assert!(current.starts_with("1.45b"), "{listed}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cli_check_cases_gives_each_case_the_set_its_file_was_saved_with() {
+    let root = newer_root("cases-own-set");
+    let dir = scratch("cases-own-set-dir");
+    let s = played(2);
+    let label = labels_at(&s, 2)[0].clone();
+    write_case(&dir, "old-set.json", &s, 2, vec![Expect::Offered(label)]);
+    let out = optcg(&["--root", path_str(&root), "playtest", "--check-cases", path_str(&dir)]);
+    let stdout = text(&out.stdout);
+    assert!(out.status.success(), "a case saved on 1.44a while 1.45b is current: {stdout}{}", text(&out.stderr));
+    assert!(stdout.lines().any(|l| l == "1 case, 0 failed"), "{stdout}");
+
+    let saved = optcg(&["--root", path_str(&root), "playtest", "--check-cases"]);
+    assert!(saved.status.success(), "{}{}", text(&saved.stdout), text(&saved.stderr));
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&dir);
 }

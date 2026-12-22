@@ -463,7 +463,7 @@ fn simple_log_keeps_mulligans_searches_and_battles() {
 
     let mulligans = texts
         .iter()
-        .filter(|t| t.ends_with("their opening hand."))
+        .filter(|t| t.ends_with(" opening hand."))
         .count();
     assert_eq!(mulligans, 2, "both mulligan lines: {texts:#?}");
     let revealed: Vec<&str> = full
@@ -557,6 +557,7 @@ fn simple_log_collapses_repeats() {
         text: text.to_owned(),
         kind: LogKind::Event,
         key: true,
+        opens: false,
     };
     let log = [line("A."), line("B."), line("B."), line("B."), line("A.")];
     let shown: Vec<String> = collapse_repeats(log.iter().collect())
@@ -578,4 +579,24 @@ fn simple_log_collapses_repeats() {
         "every line is counted"
     );
     assert!(collapsed.windows(2).all(|w| w[0].0.text != w[1].0.text));
+}
+
+/// The saved playtest files, where this checkout has them (they aren't tracked), still resume to
+/// their saved move count.
+#[test]
+fn every_saved_playtest_resumes_to_its_move_count() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playtests");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.filter_map(|e| e.ok().map(|e| e.path())) {
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let file = optcg_play::playtest::Playtest::load(&path).expect("the file loads");
+        let moves = file.saved.choices.len() as u64;
+        let s = Session::resume(common::db(), file)
+            .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        assert_eq!(s.serial(), moves, "{}", path.display());
+    }
 }

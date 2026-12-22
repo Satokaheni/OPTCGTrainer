@@ -1,38 +1,44 @@
-//! The prompt (ruling R52), in the middle of the left column between the bot's hand and mine,
-//! only as tall as its content (ruling R29), with each of its lines centered (ruling R33): the
-//! effect step being answered, or the status line, with the buttons that name no card under it;
-//! the bot's turn to decide; the battle line; and the game-over banner. Under the lines, the cards
-//! of the moment (`choices`): the card resolving, either seat's, and while I decide the cards I
-//! choose from or put back. Then show-everything's hidden lists, and End turn last, right over my
-//! hand. When the prompt needs more room than the column has, its cards scroll.
+//! The banner (rulings R55 and R61), a strip between the two mats, `BANNER` points tall at 1280×800
+//! and only as wide as the mats. At its left are the cards of the moment, small: the card
+//! resolving, either seat's, and then, while I decide and no window holds them, the cards an effect
+//! only shows me, a reveal or a [Trigger] resolving. A click reads one. The rest holds the words:
+//! the effect step being answered, or the status line when there is no step, with the battle line
+//! joined to it by " · "; or, when the game is over, the result. Under them is one row of the
+//! buttons that name no card, **Next bot move** while the bot waits for it and the game-over
+//! buttons among them, and **Confirm the reveal**. While the pop-up window is up the banner keeps
+//! its words, under the window, and has none of the moment's buttons. The words wrap to two lines
+//! at most; anything longer scrolls inside the banner beside a scrollbar. Nothing of it spills onto
+//! a mat. End turn is at the foot of the right margin, and Show everything's lists of hidden cards
+//! in the panel (`panel::hidden_cards`).
 
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, ScrollArea, observe};
-use optcg_play::board::{CardBox, Hidden};
+use optcg_play::board::CardBox;
 use optcg_play::session::Waiting;
 
 use crate::UiCommand;
 use crate::board_ui::Draw;
-use crate::buttons::{end_turn_button, option_button, send_picks_button};
+use crate::buttons::{option_button, send_picks_button};
+use crate::card::{BANNER_CARD, Click, Size, card};
 use crate::driver::BotSpeed;
-use crate::style::{self, Look, tall};
+use crate::panel::scrollbar;
+use crate::style::{self, Look};
 
-/// The buttons right under the status line: the options that name no card, End turn aside, any
-/// option whose card isn't drawn, and the button that sends the cards selected for a step that
-/// picks several.
+/// The buttons in the banner: the options that name no card, End turn aside, any option whose
+/// card isn't drawn, the button that sends the cards selected for a step that picks several, the
+/// bot's **Next bot move** and the game-over buttons.
 #[derive(Component)]
 pub struct PromptButtons;
 
-/// The most and the least show-everything's lists take, in points at the 800-point minimum. They
-/// scroll, and give way to the cards when the column is short.
-const LIST_HEIGHT: f32 = 110.0;
-const LEAST_LIST: f32 = 40.0;
-
-/// The prompt's panel, in the middle of the left column.
+/// The banner, between the two mats.
 #[derive(Component)]
-pub struct CenterPrompt;
+pub struct Banner;
 
-/// The prompt's lines, each centered in it.
+/// A small card in the banner: the card resolving, or one of a reveal's or a [Trigger]'s cards.
+#[derive(Component)]
+pub struct BannerCard;
+
+/// The banner's words, with their scrollbar: each line is centered in the banner.
 #[derive(Component)]
 pub struct PromptLines;
 
@@ -40,243 +46,271 @@ pub struct PromptLines;
 #[derive(Component)]
 pub struct StepText;
 
-pub(crate) fn center(l: &mut ChildSpawnerCommands, d: &mut Draw) {
-    // The room between the hands. The prompt sits in its middle, and gives way when it is short.
-    l.spawn(Node {
-        flex_grow: 1.0,
-        flex_basis: px(0),
-        min_height: px(0),
-        flex_direction: FlexDirection::Column,
-        justify_content: JustifyContent::Center,
-        ..default()
-    })
-    .with_children(|room| {
-        // Its parts span its width, so their wrapped lines are measured at the width they take.
-        room.spawn((
-            CenterPrompt,
-            Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: px(6),
-                flex_shrink: 1.0,
-                min_height: px(0),
-                // A word too long for the column is cut at its edge.
-                overflow: Overflow {
-                    x: OverflowAxis::Clip,
-                    y: OverflowAxis::Visible,
-                },
-                padding: UiRect::axes(px(5), px(6)),
-                border_radius: BorderRadius::all(px(6)),
+/// The room the words have: two lines of `style::SMALL`, in points. Their text doesn't grow with
+/// the window, so neither does this.
+const WORDS_HEIGHT: f32 = 32.0;
+/// The room beside the words that the scrollbar takes, kept on both sides so they stay centered.
+const BAR: f32 = 6.0;
+/// The room between the banner's cards, in points at 1280×800.
+const CARD_GAP: f32 = 4.0;
+/// The most of the banner's width its cards take, kept on both sides so the words stay centered.
+const CARDS_SHARE: f32 = 0.4;
+
+/// The banner, `height` points tall, between the mats in `mats`.
+pub(crate) fn banner(mats: &mut ChildSpawnerCommands, height: f32, d: &mut Draw) {
+    mats.spawn((
+        Banner,
+        Node {
+            height: px(height),
+            flex_shrink: 0.0,
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            row_gap: px(2),
+            padding: UiRect::axes(px(8), px(2)),
+            // What reaches past it is cut, so the banner never spills onto a mat.
+            overflow: Overflow::clip(),
+            border_radius: BorderRadius::all(px(6)),
+            ..default()
+        },
+        BackgroundColor(style::CENTER),
+        Outline::new(px(1), px(0), style::BUTTON),
+        // Over the attack arrow, under the pop-up window (4), which covers it.
+        GlobalZIndex(3),
+    ))
+    .with_children(|b| {
+        // Everything in the banner scrolls together when it is taller than the strip: the buttons
+        // wrap, and in the narrowest banner they take more than one row.
+        b.spawn(Node {
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        })
+        .with_children(|row| {
+            let shown = shown_cards(d);
+            let room = banner_cards_width(shown.len(), d);
+            row.spawn(Node {
+                width: px(room),
+                flex_shrink: 0.0,
+                align_items: AlignItems::Center,
+                column_gap: d.row(CARD_GAP),
+                // What doesn't fit its share is cut, and still read from the log and the table.
+                overflow: Overflow::clip(),
                 ..default()
-            },
-            BackgroundColor(style::CENTER),
-            Outline::new(px(1), px(0), style::BUTTON),
-            // Under the card menus.
-            GlobalZIndex(3),
-        ))
-        .with_children(|p| {
-            lines(p, d);
-            crate::choices::choices(p, d);
-            if let Some(hidden) = &d.board.hidden {
-                hidden_cards(p, hidden);
-            }
-            if let Some(o) = d.buttons.end_turn.take() {
-                p.spawn(Node {
-                    justify_content: JustifyContent::Center,
-                    ..default()
+            })
+            .with_children(|cards| {
+                for b in &shown {
+                    let e = card(cards, b, Size::Banner, d, Click::Read);
+                    cards.commands().entity(e).insert(BannerCard);
+                }
+            });
+            row.spawn(Node {
+                width: px(BAR),
+                flex_shrink: 0.0,
+                ..default()
+            });
+            let scroll = row
+                .spawn((
+                    BannerScroll,
+                    ScrollArea,
+                    Node {
+                        flex_grow: 1.0,
+                        min_width: px(0),
+                        min_height: px(0),
+                        flex_direction: FlexDirection::Column,
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                ))
+                .with_children(|s| {
+                    // Free room goes above and below the content, so it sits in the middle of the
+                    // strip, and none when it overflows, so the top can be scrolled to.
+                    s.spawn(Node {
+                        width: percent(100),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: px(2),
+                        margin: UiRect::vertical(auto()),
+                        ..default()
+                    })
+                    .with_children(|inner| lines(inner, d));
                 })
-                .with_children(|b| end_turn_button(b, d.buttons.serial, &o));
-            }
+                .id();
+            row.spawn(scrollbar(scroll));
+            // As wide as the cards at the left, so the words stay centered in the banner.
+            row.spawn(Node {
+                width: px(room),
+                flex_shrink: 0.0,
+                ..default()
+            });
         });
     });
 }
 
-/// A centered line of the prompt.
-fn line(p: &mut ChildSpawnerCommands, text: impl Into<String>, color: Color) {
-    p.spawn(style::centered(text, style::SMALL, color));
+/// The boxes the banner shows (ruling R61): the card resolving until the game is over, then, while
+/// I decide and no window holds them, the tray's cards. While the bot decides, only its card.
+fn shown_cards(d: &Draw) -> Vec<CardBox> {
+    let board = d.board;
+    if matches!(d.play.session.waiting(), Waiting::Over(_)) {
+        return Vec::new();
+    }
+    let tray = board
+        .tray
+        .iter()
+        .filter(|_| board.my_decision && crate::popup::shown(board).is_none())
+        .flat_map(|t| t.cards.iter());
+    board.resolving.iter().chain(tray).cloned().collect()
 }
 
-/// The game-over banner; or the effect step I'm answering, with the card's text when the step
-/// can't be put in words, or else the status line; then the buttons that name no card with the
-/// hint, or the bot's turn; then the battle.
-fn lines(c: &mut ChildSpawnerCommands, d: &mut Draw) {
+/// How wide the banner's cards are, in points: `n` small cards side by side, at most
+/// `CARDS_SHARE` of the banner's width. None draws nothing.
+fn banner_cards_width(n: usize, d: &Draw) -> f32 {
+    if n == 0 {
+        return 0.0;
+    }
+    let (card_w, gap) = (
+        (BANNER_CARD.0 * d.row_scale).round(),
+        (CARD_GAP * d.row_scale).round(),
+    );
+    let whole = n as f32 * card_w + (n - 1) as f32 * gap;
+    whole.min((crate::mat::width(d.mat_scale) * CARDS_SHARE).floor())
+}
+
+/// The scroll area that holds the banner's words and buttons.
+#[derive(Component)]
+pub struct BannerScroll;
+
+/// The words, then the row of buttons.
+fn lines(b: &mut ChildSpawnerCommands, d: &mut Draw) {
     let board = d.board;
     let play = d.play;
     let waiting = play.session.waiting();
-    let mut column = c.spawn((
-        PromptLines,
-        Node {
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(4),
-            flex_shrink: 0.0,
-            ..default()
-        },
-    ));
-    if let Waiting::Over(result) = &waiting {
-        column.with_children(|p| game_over(p, result));
-        return;
-    }
+    let serial = d.buttons.serial;
+    let over = match &waiting {
+        Waiting::Over(result) => Some(result.clone()),
+        _ => None,
+    };
+    // While the pop-up window is up it has the moment's buttons, and the banner only its words.
+    let windowed = crate::popup::shown(board).is_some();
     let buttons = match waiting {
         Waiting::Me => std::mem::take(&mut d.buttons.prompt),
         _ => Vec::new(),
     };
-    let picks = d.picks.as_ref().filter(|_| waiting == Waiting::Me);
-    let hint = match picks {
-        Some(p) if p.selected.len() >= p.many.most => Some(format!(
-            "{} selected, the most this effect takes. Click a selected card to unselect it.",
-            p.selected.len()
-        )),
-        Some(_) => Some("Click a card with a green outline to select it.".to_owned()),
-        None if waiting == Waiting::Me && !d.buttons.menu.is_empty() => {
-            Some("Click a card with a green outline for its moves.".to_owned())
-        }
-        None => None,
-    };
-    let serial = d.buttons.serial;
-    column.with_children(|p| {
-        match &board.step {
-            Some(step) => {
-                p.spawn((
-                    StepText,
-                    style::centered(step.text.clone(), style::SMALL, style::TEXT),
-                ));
-                if let Some(text) = &step.effect_text {
-                    line(p, text.clone(), style::MUTED);
+    let picks = d
+        .picks
+        .as_ref()
+        .filter(|_| waiting == Waiting::Me && !windowed);
+    let next_move = !play.replaying() && waiting == Waiting::Bot && play.speed == BotSpeed::Step;
+    let effect_text = board.step.as_ref().and_then(|s| s.effect_text.clone());
+
+    b.spawn((
+        PromptLines,
+        Node {
+            align_self: AlignSelf::Stretch,
+            flex_shrink: 1.0,
+            min_height: px(0),
+            max_height: px(WORDS_HEIGHT),
+            ..default()
+        },
+    ))
+    .with_children(|row| {
+        row.spawn(Node {
+            width: px(BAR),
+            flex_shrink: 0.0,
+            ..default()
+        });
+        let words = row
+            .spawn((
+                ScrollArea,
+                Node {
+                    flex_grow: 1.0,
+                    min_width: px(0),
+                    min_height: px(0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+            ))
+            .with_children(|w| {
+                if let Some(result) = &over {
+                    w.spawn(style::centered(result.clone(), style::BODY, style::TEXT));
+                    return;
                 }
-            }
-            None => line(p, board.status.clone(), style::TEXT),
-        }
-        let bots = matches!(waiting, Waiting::Bot);
-        if !buttons.is_empty() || picks.is_some() || hint.is_some() || bots {
-            // One over the other in the narrow column, each as wide as the column.
-            let stacked = || Node {
-                align_self: AlignSelf::Stretch,
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: px(4),
-                ..default()
-            };
-            p.spawn(stacked()).with_children(|row| {
-                if !buttons.is_empty() || picks.is_some() {
-                    row.spawn((PromptButtons, stacked())).with_children(|b| {
-                        if let Some(picks) = picks {
-                            send_picks_button(b, serial, picks);
-                        }
-                        for o in &buttons {
-                            option_button(b, serial, o);
-                        }
-                    });
-                }
-                if let Some(hint) = hint {
-                    line(row, hint, style::MUTED);
-                }
-                if bots {
-                    line(row, "The bot is deciding…", style::TEXT);
-                    if play.speed == BotSpeed::Step {
-                        row.spawn((
-                            style::small_button("Next bot move", Look::Chosen),
-                            observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-                                out.write(UiCommand::NextBotMove);
-                            }),
+                let battle = board.battle.as_ref().map(|b| b.text.as_str());
+                let join = |first: &str| match battle {
+                    Some(battle) => format!("{first} · {battle}"),
+                    None => first.to_owned(),
+                };
+                match &board.step {
+                    Some(step) => {
+                        w.spawn((
+                            StepText,
+                            style::centered(join(&step.text), style::SMALL, style::TEXT),
+                        ));
+                    }
+                    None => {
+                        w.spawn(style::centered(
+                            join(&board.status),
+                            style::SMALL,
+                            style::TEXT,
                         ));
                     }
                 }
-            });
-        }
-        if let Some(battle) = &board.battle {
-            line(p, battle.text.clone(), style::TEXT);
-        }
+                if let Some(text) = effect_text {
+                    w.spawn(style::centered(text, style::SMALL, style::MUTED));
+                }
+            })
+            .id();
+        row.spawn(scrollbar(words));
     });
-}
 
-pub(crate) fn names(cards: &[CardBox]) -> String {
-    if cards.is_empty() {
-        return "none".to_owned();
+    if buttons.is_empty() && picks.is_none() && !next_move && over.is_none() {
+        return;
     }
-    cards
-        .iter()
-        .map(|b| b.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Show-everything's lists, as names, top first. They scroll on their own.
-fn hidden_cards(c: &mut ChildSpawnerCommands, hidden: &Hidden) {
-    c.spawn((
+    b.spawn((
+        PromptButtons,
         Node {
-            flex_direction: FlexDirection::Column,
-            align_self: AlignSelf::Stretch,
-            row_gap: px(2),
-            flex_shrink: 1.0,
-            min_height: tall(LEAST_LIST),
-            max_height: tall(LIST_HEIGHT),
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-        ScrollArea,
-    ))
-    .with_children(|h| {
-        h.spawn(style::text("Hidden cards", style::BODY, style::TEXT));
-        for (title, cards) in [
-            ("Your deck", &hidden.my_deck),
-            ("Your Life", &hidden.my_life),
-            ("The bot's deck", &hidden.opp_deck),
-            ("The bot's Life", &hidden.opp_life),
-        ] {
-            h.spawn(Node::default()).with_children(|l| {
-                l.spawn(style::text(
-                    format!("{title} ({}, top first): {}", cards.len(), names(cards)),
-                    style::TINY,
-                    style::MUTED,
-                ));
-            });
-        }
-    });
-}
-
-/// The result and the two ways on, one over the other in the narrow column.
-fn game_over(c: &mut ChildSpawnerCommands, result: &str) {
-    c.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(6),
-            align_self: AlignSelf::Stretch,
-            padding: UiRect::axes(px(8), px(8)),
-            border: UiRect::all(px(2)),
-            border_radius: BorderRadius::all(px(6)),
-            flex_shrink: 0.0,
-            ..default()
-        },
-        BorderColor::all(style::SELECTED),
-        BackgroundColor(style::PANEL),
-    ))
-    .with_children(|b| {
-        b.spawn(style::centered(
-            result.to_owned(),
-            style::HEADING,
-            style::TEXT,
-        ));
-        b.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Stretch,
-            row_gap: px(6),
             max_width: percent(100),
+            flex_shrink: 0.0,
+            flex_wrap: FlexWrap::Wrap,
+            justify_content: JustifyContent::Center,
+            column_gap: px(6),
+            row_gap: px(2),
             ..default()
-        })
-        .with_children(|r| {
-            r.spawn((
-                style::button("Play again (same decks, new seed)", Look::Chosen),
+        },
+    ))
+    .with_children(|row| {
+        if let Some(picks) = picks {
+            send_picks_button(row, serial, picks);
+        }
+        for o in &buttons {
+            option_button(row, serial, o);
+        }
+        if next_move {
+            row.spawn((
+                style::small_button("Next bot move", Look::Chosen),
                 observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-                    out.write(UiCommand::Rematch);
+                    out.write(UiCommand::NextBotMove);
                 }),
             ));
-            r.spawn((
-                style::button("Back to start", Look::Plain),
+        }
+        if over.is_some() {
+            // A replay has no rematch.
+            if !play.replaying() {
+                row.spawn((
+                    style::small_button("Play again (same decks, new seed)", Look::Chosen),
+                    observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+                        out.write(UiCommand::Rematch);
+                    }),
+                ));
+            }
+            row.spawn((
+                style::small_button("Back to start", Look::Plain),
                 observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
                     out.write(UiCommand::BackToStart);
                 }),
             ));
-        });
+        }
     });
 }

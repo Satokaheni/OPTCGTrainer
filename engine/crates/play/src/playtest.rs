@@ -19,6 +19,16 @@ pub struct Flag {
     pub note: String,
 }
 
+/// The marks of a file as far as they are marks: a list of places. Anything else (null, a word, a
+/// list with something else in it) is no marks, and the file is read by the words of its lines.
+fn marks<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<usize>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value
+        .as_array()
+        .and_then(|list| list.iter().map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok())).collect())
+        .unwrap_or_default())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Playtest {
     pub format: u32,
@@ -30,8 +40,34 @@ pub struct Playtest {
     pub started_unix: u64,
     pub flags: Vec<Flag>,
     pub log: Vec<String>,
+    /// The places in `log` of the lines that open a move, which a replay finds the moves by. A
+    /// file written before this has none, and its moves are found by the words of their lines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "marks")]
+    pub opens: Vec<usize>,
     /// The result line once the game is over, else `None`.
     pub result: Option<String>,
+    /// Set on a game that began as a copy of an older file's game at some move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_from: Option<CopiedFrom>,
+}
+
+impl Playtest {
+    /// Whether the file's marks fit its moves: one for each, in order, on lines of the log that
+    /// aren't a flag's. A file whose marks don't fit is read as one without.
+    pub fn marks_fit(&self) -> bool {
+        self.opens.len() == self.saved.choices.len()
+            && self.opens.windows(2).all(|w| w[0] < w[1])
+            && self.opens.iter().all(|&i| self.log.get(i).is_some_and(|l| !l.starts_with("Flag ")))
+    }
+}
+
+/// Where a copy came from: the old file's name, the move it was cut at, and whether the copy was
+/// made to keep a flag's moment (`true`) or to play on from (`false`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopiedFrom {
+    pub file: String,
+    pub at: usize,
+    pub flag: bool,
 }
 
 #[derive(Debug)]
@@ -77,7 +113,7 @@ impl Playtest {
 }
 
 /// The newest file in `dir` (by when its game started) whose game isn't over. Files that don't
-/// load are skipped.
+/// load are skipped, and so are flag copies: they keep a moment, not a game to continue.
 pub fn latest_unfinished(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir)
         .ok()?
@@ -85,7 +121,9 @@ pub fn latest_unfinished(dir: &Path) -> Option<PathBuf> {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|e| e == "json"))
         .filter_map(|path| Some((Playtest::load(&path).ok()?, path)))
-        .filter(|(playtest, _)| playtest.result.is_none())
+        .filter(|(playtest, _)| {
+            playtest.result.is_none() && !playtest.copied_from.as_ref().is_some_and(|c| c.flag)
+        })
         .max_by(|(a, pa), (b, pb)| (a.started_unix, pa).cmp(&(b.started_unix, pb)))
         .map(|(_, path)| path)
 }

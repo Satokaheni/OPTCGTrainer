@@ -191,7 +191,7 @@ def install_fake_sim(monkeypatch, on_game):
 
     class FakePool:
         def __init__(self, app, port, log_dir, n, extra_args=None):
-            self.port, self.n, self.extra_args, self.procs = port, n, extra_args, {}
+            self.app, self.port, self.n, self.extra_args, self.procs = app, port, n, extra_args, {}
             pools.append(self)
 
         def _launch(self, i):
@@ -307,3 +307,338 @@ def test_second_run_uses_new_seeds(monkeypatch, tmp_path):
 
     assert first == [1, 2, 3]
     assert second == [4, 5, 6]
+
+
+def test_the_default_copy_is_todays():
+    copy = rec.sim_copy(None)
+    assert copy.app == rec.REPO / "sim" / "OPTCGSim.app"
+    assert copy.data_dir == rec.SIM_DATA_DIR
+    assert copy.source == "sim-1.45b-recorder"
+
+
+def test_a_named_version_has_its_own_copy_data_folder_and_source():
+    copy = rec.sim_copy("1.46a")
+    assert copy.app == rec.REPO / "sim" / "1.46a" / "OPTCGSim.app"
+    assert copy.data_dir == rec.SIM_DATA_DIR.with_name("com.Batsu.OPTCGSim.ai-1.46a")
+    assert copy.source == "sim-1.46a-recorder-own-copy"
+
+
+def test_sim_option_names_the_version():
+    assert rec.parse_args([]).sim is None
+    assert rec.parse_args(["--sim", "1.46a"]).sim == "1.46a"
+
+
+def test_the_policy_writes_the_source_it_is_given(tmp_path):
+    policy = rec.RecordingPolicy(StubInner(), tmp_path, cap_bytes=10**9, source="sim-1.46a-recorder-own-copy")
+    asyncio.run(play(policy))
+    assert read(tmp_path / "7.json.gz")["source"] == "sim-1.46a-recorder-own-copy"
+
+
+def test_record_starts_the_copy_it_is_given(monkeypatch, tmp_path):
+    from optcg_ai.protocol import encode
+
+    async def on_game(cfg, writer, reader):
+        writer.write(encode(end(cfg.game)))
+
+    _, pools = install_fake_sim(monkeypatch, on_game)
+    policy = rec.RecordingPolicy(StubInner(), tmp_path, cap_bytes=10**9)
+    app = tmp_path / "OPTCGSim.app"
+
+    assert asyncio.run(rec.record(policy, rec.make_matchups(1, 1.0), workers=1, log_dir=tmp_path, app=app)) == 0
+    assert pools[0].app == app
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_single_don_cards_are_recorded_only_when_asked(monkeypatch, tmp_path, asked):
+    """A reader that doesn't know the state's "don_cards" takes it for a difference, so it is off by default."""
+    assert rec.parse_args([]).don_cards is False
+    assert rec.parse_args(["--don-cards"]).don_cards is True
+    from optcg_ai.protocol import encode
+
+    async def on_game(cfg, writer, reader):
+        writer.write(encode(end(cfg.game)))
+
+    install_fake_sim(monkeypatch, on_game)
+    given: list = []
+    fake = rec.WorkerPool
+    monkeypatch.setattr(rec, "WorkerPool", lambda *a, **k: given.append(k["extra_args"]) or fake(*a, **k))
+    policy = rec.RecordingPolicy(StubInner(), tmp_path, cap_bytes=10**9)
+    extra = {"don_cards": True} if asked else {}
+
+    assert asyncio.run(rec.record(policy, rec.make_matchups(1, 1.0), workers=1, log_dir=tmp_path, **extra)) == 0
+    assert given == [rec.WORKER_ARGS + (["-optcgDonCards"] if asked else [])]
+
+
+def test_main_hands_the_don_cards_switch_on(monkeypatch, tmp_path):
+    path = write_playlist(tmp_path / "p.json")
+    for flags, expected in (([], False), (["--don-cards"], True)):
+        where = tmp_path / f"run-{expected}"
+        code, _, _, started = playlist_main(monkeypatch, where, ["--playlist", str(path), "--out", str(where / "out"), *flags])
+        assert code == 0 and started["don_cards"] is expected
+
+
+def test_main_uses_the_named_copy_for_decks_and_workers(monkeypatch, tmp_path):
+    app = tmp_path / "sim" / "OPTCGSim.app"
+    app.mkdir(parents=True)
+    copy = rec.SimCopy(app=app, data_dir=tmp_path / "data", source="sim-9.9z-recorder")
+    asked: list = []
+    monkeypatch.setattr(rec, "sim_running", lambda: False)
+    monkeypatch.setattr(rec, "sim_copy", lambda version: asked.append(version) or copy)
+    installed: dict = {}
+    monkeypatch.setattr(rec, "install_decks", lambda decks, data_dir: installed.update(names=sorted(decks), dir=data_dir))
+    started: dict = {}
+
+    async def fake_record(policy, matchups, workers, log_dir, app):
+        started.update(app=app, source=policy.source)
+        return 0
+
+    monkeypatch.setattr(rec, "record", fake_record)
+
+    code = rec.main(["--games", "1", "--random-share", "1", "--sim", "9.9z", "--out", str(tmp_path / "out")])
+
+    assert code == 0
+    assert asked == ["9.9z"]
+    assert installed == {"names": ["buggy_user", "rocks"], "dir": tmp_path / "data"}
+    assert started == {"app": app, "source": "sim-9.9z-recorder"}
+
+
+def test_main_names_the_script_when_the_copy_is_missing(monkeypatch, tmp_path, caplog):
+    missing = rec.SimCopy(app=tmp_path / "nope" / "OPTCGSim.app", data_dir=tmp_path, source="sim-9.9z-recorder")
+    monkeypatch.setattr(rec, "sim_running", lambda: False)
+    monkeypatch.setattr(rec, "sim_copy", lambda version: missing)
+    monkeypatch.setattr(rec, "record", lambda *a, **k: pytest.fail("started recording"))
+
+    with caplog.at_level(logging.ERROR, logger="optcg.record"):
+        code = rec.main(["--games", "1", "--sim", "9.9z", "--out", str(tmp_path)])
+
+    assert code == 1
+    assert "scripts/update_cards.sh 9.9z" in caplog.text
+
+
+@pytest.mark.parametrize("version", ["", ".", "./", "..", "../sim", "/", "1.46A", "1.46ab", "1.46a/x", "1.", ".46", "x", "1.46a\n", "1.45b-x"])
+def test_a_sim_version_that_is_not_a_version_is_an_error_and_starts_nothing(monkeypatch, tmp_path, caplog, version):
+    monkeypatch.setattr(rec, "sim_running", lambda: False)
+    monkeypatch.setattr(rec, "install_decks", lambda *a, **k: pytest.fail("installed decks"))
+    monkeypatch.setattr(rec, "record", lambda *a, **k: pytest.fail("started recording"))
+
+    with caplog.at_level(logging.ERROR, logger="optcg.record"):
+        code = rec.main(["--games", "1", "--sim", version, "--out", str(tmp_path)])
+
+    assert code == 2
+    assert "--sim needs a version like 1.46a" in caplog.text
+
+
+@pytest.mark.parametrize("version", ["1.46a", "1.45b", "1.46", "10.2z"])
+def test_a_sim_version_like_the_downloads_is_accepted(monkeypatch, tmp_path, version):
+    app = tmp_path / "sim" / "OPTCGSim.app"
+    app.mkdir(parents=True)
+    monkeypatch.setattr(rec, "sim_running", lambda: False)
+    monkeypatch.setattr(rec, "sim_copy", lambda v: rec.SimCopy(app=app, data_dir=tmp_path / "data", source="s"))
+    monkeypatch.setattr(rec, "install_decks", lambda *a, **k: None)
+    monkeypatch.setattr(rec, "record", lambda *a, **k: asyncio.sleep(0, 0))
+
+    assert rec.main(["--games", "1", "--random-share", "1", "--sim", version, "--out", str(tmp_path / "out")]) == 0
+
+
+# Playlists: decks from `optcg playlist`, random bots, deck lists and set stored in each game
+
+DECK_A = "1xOP09-042\n4xOP08-051\n"
+DECK_B = "1xOP17-039\n4xOP17-050\n"
+
+
+def write_playlist(path, pairs=((DECK_A, DECK_B), (DECK_B, DECK_A), (DECK_A, DECK_A)), set_name="1.45b"):
+    path.write_text(json.dumps({"set": set_name, "seed": 1, "games": len(pairs), "pairs": [list(p) for p in pairs]}))
+    return path
+
+
+def test_a_playlist_is_read(tmp_path):
+    plan = rec.read_playlist(write_playlist(tmp_path / "p.json"))
+    assert plan.set == "1.45b" and plan.pairs[0] == (DECK_A, DECK_B) and len(plan.pairs) == 3
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{}", '{"set": "1.45b"}', '{"set": "../x", "pairs": [["a", "b"]]}',
+                                  '{"set": "1.45b", "pairs": []}', '{"set": "1.45b", "pairs": [["a"]]}',
+                                  '{"set": "1.45b", "pairs": [["a", 3]]}', '{"set": "1.45b", "pairs": [["a", " "]]}',
+                                  "not json"])
+def test_a_playlist_of_another_shape_is_refused(tmp_path, text):
+    path = tmp_path / "p.json"
+    path.write_text(text)
+    with pytest.raises(ValueError, match="not a playlist"):
+        rec.read_playlist(path)
+
+
+def test_playlist_matchups_name_decks_by_their_list_and_alternate_the_first_player():
+    ms, texts = rec.playlist_matchups([(DECK_A, DECK_B), (DECK_B, DECK_A), (DECK_A, DECK_A)], start=10)
+
+    assert [m.game for m in ms] == [10, 11, 12]
+    assert [m.first for m in ms] == [0, 1, 0]
+    assert {m.agents for m in ms} == {("random", "random")} and {m.mode for m in ms} == {"eval"}
+    a, b = rec.deck_name(DECK_A), rec.deck_name(DECK_B)
+    assert a != b and a.startswith("pl_")
+    assert [(m.deck_a, m.deck_b) for m in ms] == [(a, b), (b, a), (a, a)]
+    assert texts == {a: DECK_A, b: DECK_B}
+
+
+def test_a_game_carries_its_deck_lists_and_set(tmp_path):
+    names = [rec.deck_name(DECK_A), rec.deck_name(DECK_B)]
+    policy = rec.RecordingPolicy(StubInner(), tmp_path, cap_bytes=10**9, deck_texts=dict(zip(names, (DECK_A, DECK_B))),
+                                 set_name="1.45b")
+
+    async def go():
+        m = Matchup(game=3, deck_a=names[1], deck_b=names[0], agents=("random", "random"), mode="eval", first=0)
+        policy.begin_game(0, m)
+        await policy.act(0, decision(3, 0, 0, 2, False))
+        policy.end_game(0, end(3))
+
+    asyncio.run(go())
+    saved = read(tmp_path / "3.json.gz")
+    assert saved["deck_texts"] == {"0": DECK_B, "1": DECK_A}
+    assert saved["set"] == "1.45b"
+    assert saved["decks"] == {"0": names[1], "1": names[0]}
+
+
+def test_a_game_without_a_playlist_has_neither(tmp_path):
+    policy = rec.RecordingPolicy(StubInner(), tmp_path, cap_bytes=10**9)
+    asyncio.run(play(policy))
+    assert "deck_texts" not in read(tmp_path / "7.json.gz") and "set" not in read(tmp_path / "7.json.gz")
+
+
+def test_the_cards_file_of_a_set():
+    assert rec.cards_file("1.44a") == rec.REPO / "data" / "cards_dump.jsonl"
+    assert rec.cards_file("1.45b") == rec.REPO / "data" / "1.45b" / "cards.jsonl"
+    assert rec.sim_version_of("1.46a.2") == "1.46a" and rec.sim_version_of("1.46a") == "1.46a"
+
+
+def playlist_main(monkeypatch, tmp_path, argv, copy_app=True, during=lambda log_dir: None):
+    app = tmp_path / "sim" / "OPTCGSim.app"
+    if copy_app:
+        app.mkdir(parents=True)
+    copy = rec.SimCopy(app=app, data_dir=tmp_path / "data", source="sim-1.45b-recorder-own-copy")
+    asked: list = []
+    monkeypatch.setattr(rec, "sim_running", lambda: False)
+    monkeypatch.setattr(rec, "sim_copy", lambda version: asked.append(version) or copy)
+    installed: dict = {}
+
+    def fake_install(decks, data_dir):
+        installed.update(dir=data_dir, files={name: path.read_text() for name, path in decks.items()})
+
+    monkeypatch.setattr(rec, "install_decks", fake_install)
+    started: dict = {}
+
+    async def fake_record(policy, matchups, workers, log_dir, app, don_cards=False):
+        started.update(policy=policy, matchups=matchups, app=app, don_cards=don_cards)
+        during(log_dir)
+        return 0
+
+    monkeypatch.setattr(rec, "record", fake_record)
+    return rec.main(argv), asked, installed, started
+
+
+def test_main_plays_a_playlist_with_random_bots_and_stores_what_the_replay_needs(monkeypatch, tmp_path):
+    path = write_playlist(tmp_path / "p.json")
+    code, asked, installed, started = playlist_main(monkeypatch, tmp_path, ["--playlist", str(path), "--out",
+                                                                             str(tmp_path / "out")])
+
+    assert code == 0
+    assert asked == ["1.45b"], "the sim copy is the playlist's set's"
+    assert installed["dir"] == tmp_path / "data"
+    assert installed["files"] == {rec.deck_name(DECK_A): DECK_A, rec.deck_name(DECK_B): DECK_B}
+    assert [m.agents for m in started["matchups"]] == [("random", "random")] * 3
+    policy = started["policy"]
+    assert policy.set_name == "1.45b" and policy.deck_texts == installed["files"]
+    assert policy.source == "sim-1.45b-recorder-own-copy" and policy.out_dir == tmp_path / "out"
+
+
+def test_a_playlist_writes_to_a_folder_named_for_its_set_and_games_caps_it(monkeypatch, tmp_path):
+    path = write_playlist(tmp_path / "p.json")
+    code, asked, _, started = playlist_main(monkeypatch, tmp_path, ["--playlist", str(path), "--games", "2"])
+    assert code == 0 and asked == ["1.45b"]
+    assert started["policy"].out_dir == rec.REPO / "engine" / "recordings-1.45b"
+    assert [m.game for m in started["matchups"]] == [m.game for m in started["matchups"][:2]] and len(started["matchups"]) == 2
+
+
+def test_a_playlist_is_refused_for_a_sim_other_than_the_one_asked(monkeypatch, tmp_path, caplog):
+    path = write_playlist(tmp_path / "p.json", set_name="1.45b")
+    with caplog.at_level(logging.ERROR, logger="optcg.record"):
+        code, asked, installed, started = playlist_main(monkeypatch, tmp_path, ["--playlist", str(path), "--sim", "1.46a"])
+    assert code == 2 and not asked and not installed and not started, "nothing is recorded"
+    assert "1.45b" in caplog.text and "1.46a" in caplog.text
+
+    code, asked, _, _ = playlist_main(monkeypatch, tmp_path / "again", ["--playlist", str(path), "--sim", "1.45b"])
+    assert code == 0 and asked == ["1.45b"], "the sim the set came from is accepted"
+
+
+def test_a_playlist_for_a_set_with_no_cards_is_an_error(monkeypatch, tmp_path, caplog):
+    path = write_playlist(tmp_path / "p.json", set_name="1.99z")
+    with caplog.at_level(logging.ERROR, logger="optcg.record"):
+        code, _, installed, started = playlist_main(monkeypatch, tmp_path, ["--playlist", str(path)])
+    assert code == 1 and not installed and not started
+    assert "1.99z" in caplog.text
+
+
+def test_a_broken_playlist_starts_nothing(monkeypatch, tmp_path, caplog):
+    path = tmp_path / "p.json"
+    path.write_text("{}")
+    with caplog.at_level(logging.ERROR, logger="optcg.record"):
+        code, _, installed, started = playlist_main(monkeypatch, tmp_path, ["--playlist", str(path)])
+    assert code == 2 and not installed and not started
+    assert "not a playlist" in caplog.text
+
+
+def sim_log(data_dir, name):
+    path = data_dir / "CombatLogs" / "AutoSaved" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a combat log")
+    return path
+
+
+def test_a_run_deletes_the_sim_logs_it_made_and_no_other(monkeypatch, tmp_path):
+    data = tmp_path / "data"
+    older, kept = sim_log(data, "older.log"), data / "CombatLogs" / "saved by hand.log"
+    kept.write_text("mine")
+    made: list = []
+    path = write_playlist(tmp_path / "p.json")
+
+    code, *_ = playlist_main(monkeypatch, tmp_path, ["--playlist", str(path), "--out", str(tmp_path / "out")],
+                             during=lambda log_dir: made.append(sim_log(data, "this run.log")))
+
+    assert code == 0
+    assert made and not made[0].exists(), "the run's own log is gone"
+    assert older.exists() and kept.exists(), "what was there before stays"
+
+
+def test_the_sim_logs_stay_when_a_sim_crashed(monkeypatch, tmp_path):
+    made: list = []
+
+    def crash(log_dir):
+        made.append(sim_log(tmp_path / "data", "this run.log"))
+        (log_dir / "worker-0.crash.log").write_text("boom")
+
+    path = write_playlist(tmp_path / "p.json")
+    playlist_main(monkeypatch, tmp_path, ["--playlist", str(path), "--out", str(tmp_path / "out")], during=crash)
+
+    assert made[0].exists(), "it may say why"
+
+
+def test_the_training_copys_logs_are_never_touched(monkeypatch, tmp_path):
+    monkeypatch.setattr(rec, "SIM_DATA_DIR", tmp_path / "training")
+    copy = rec.SimCopy(app=tmp_path, data_dir=tmp_path / "training", source="s")
+    before = rec.sim_logs(copy)
+    new = sim_log(copy.data_dir, "new.log")
+
+    rec.delete_new_sim_logs(copy, before)
+
+    assert new.exists()
+
+
+def test_a_log_folder_that_is_a_link_is_left_alone(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    copy = rec.SimCopy(app=tmp_path, data_dir=tmp_path / "data", source="s")
+    (copy.data_dir / "CombatLogs").mkdir(parents=True)
+    (copy.data_dir / "CombatLogs" / "AutoSaved").symlink_to(elsewhere)
+    (elsewhere / "new.log").write_text("not ours")
+
+    rec.delete_new_sim_logs(copy, set())
+
+    assert (elsewhere / "new.log").exists()

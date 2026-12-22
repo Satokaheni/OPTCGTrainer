@@ -1,0 +1,2133 @@
+{
+  "cards": {
+    "OP01-016": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 5
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "NotNames": [
+                    "Nami"
+                  ],
+                  "OnlyCategories": [
+                    0
+                  ],
+                  "TargetCount": 1,
+                  "TopDeckCard": true
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Nami",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB02-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "9c78dc66d3f6f118"
+    },
+    "OP01-055": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "DonTap": 1,
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "Rest": true
+              },
+              "target": [
+                {
+                  "ActiveOnly": true,
+                  "DeployedCharacter": true,
+                  "FriendlyOnly": true,
+                  "NotSelf": true,
+                  "TargetCount": 2
+                }
+              ]
+            },
+            {
+              "details": {},
+              "effect": {
+                "DrawCards": 2
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "You Can Be My Samurai!!!",
+      "twins": [],
+      "no_twin": [
+        0
+      ],
+      "data": "8c50dff52d8d132d"
+    },
+    "OP02-005": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 5
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 1,
+                  "FriendlyOnly": true,
+                  "OnlyColors": [
+                    0
+                  ],
+                  "OnlyTypes": [
+                    1
+                  ],
+                  "TargetCount": 1,
+                  "TopDeckCard": true
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Curly Dadan",
+      "twins": [],
+      "no_twin": [
+        0
+      ],
+      "data": "1dd34e659395dbf1"
+    },
+    "OP03-044": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "DrawCards": 2
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "NoCancel": true,
+                "Required": true
+              },
+              "effect": {
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 2
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Kaya",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB05-042#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "72fbaf2020c3e2b2"
+    },
+    "OP03-072": {
+      "actions": [
+        {
+          "proc": {
+            "Counter": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 1
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffCombatPower": 3000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "FriendlyOnly": true,
+                  "Leader": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "proc": {
+            "Trigger": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "Choices": [
+                  {
+                    "ButtonText": "Choice.0ActiveDon",
+                    "JumpToStep": 3
+                  },
+                  {
+                    "ButtonText": "Choice.1ActiveDon",
+                    "JumpToStep": 2
+                  }
+                ]
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {
+                "GainActiveDon": 1
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {},
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Gum-Gum Jet Gatling",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP02-068#0",
+          "differs": []
+        },
+        {
+          "ability": 1,
+          "twin": "EB01-039#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "12fa2c17810ad107"
+    },
+    "OP03-097": {
+      "actions": [
+        {
+          "proc": {
+            "Counter": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 1
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffCombatPower": 3000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "FriendlyOnly": true,
+                  "Leader": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "proc": {
+            "Trigger": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {
+                "DrawCards": 1
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "KOCard": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 1,
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Six King Pistol",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP02-068#0",
+          "differs": []
+        },
+        {
+          "ability": 1,
+          "twin": "OP18-110#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "7079917ae1617448"
+    },
+    "OP04-016": {
+      "actions": [
+        {
+          "proc": {
+            "Counter": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 1
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffCombatPower": 3000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "FriendlyOnly": true,
+                  "Leader": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "proc": {
+            "Trigger": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffPower": -3000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "Leader": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Bad Manners Kick Course",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP02-068#0",
+          "differs": []
+        },
+        {
+          "ability": 1,
+          "twin": "OP08-018#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "a8c0ef3150323320"
+    },
+    "OP04-077": {
+      "actions": [
+        {
+          "proc": {
+            "Passive": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "Blocker": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Ideo",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB01-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "8de78f55bae01842"
+    },
+    "OP05-006": {
+      "actions": [
+        {
+          "proc": {
+            "LeaderCategoryRequired": [
+              24
+            ],
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffPower": -3000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Koala",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP10-009#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "17db1492fad71f62"
+    },
+    "OP05-010": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "KOCard": true
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "PowerXOrLess": 1000,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Nico Robin",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP06-007#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "2459cac8f17a4575"
+    },
+    "OP05-013": {
+      "actions": [
+        {
+          "proc": {
+            "Passive": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "Blocker": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Bunny Joe",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB01-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "8de78f55bae01842"
+    },
+    "OP05-014": {
+      "actions": [
+        {
+          "proc": {
+            "DonX": 1,
+            "OnAttack": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffPower": -2000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Pell",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB01-006#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "7dfea0c2c74e37f3"
+    },
+    "OP05-015": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 5
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "NotNames": [
+                    "Belo Betty"
+                  ],
+                  "OnlyCategories": [
+                    24
+                  ],
+                  "TargetCount": 1,
+                  "TopDeckCard": true
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Belo Betty",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB02-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "4469f84763f400fb"
+    },
+    "OP05-021": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true,
+            "Active": true
+          },
+          "steps": [
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "RestSelf": true,
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 1
+                }
+              ]
+            },
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 3
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "OnlyCategories": [
+                    24
+                  ],
+                  "TargetCount": 1,
+                  "TopDeckCard": true
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Revolutionary Army General Headquarters",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP06-079#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "dd646ef0984afa34"
+    },
+    "OP05-023": {
+      "actions": [
+        {
+          "proc": {
+            "DonX": 1,
+            "OnAttack": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "KOCard": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 3,
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "RestedOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Vergo",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP15-036#1",
+          "differs": [
+            "/proc/DonX=\"N\""
+          ]
+        }
+      ],
+      "no_twin": [],
+      "data": "9a285b643248e8de"
+    },
+    "OP05-024": {
+      "actions": [
+        {
+          "proc": {
+            "Passive": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "Blocker": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Kyuin",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB01-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "8de78f55bae01842"
+    },
+    "OP05-025": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true,
+            "Active": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "RestSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "Rest": true
+              },
+              "target": [
+                {
+                  "ActiveOnly": true,
+                  "CostOrLess": 3,
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Gladius",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "P-008#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "17949e041c045417"
+    },
+    "OP05-027": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "Rest": true
+              },
+              "target": [
+                {
+                  "ActiveOnly": true,
+                  "CostOrLess": 3,
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Trafalgar Law",
+      "twins": [],
+      "no_twin": [
+        0
+      ],
+      "data": "ac517333a9d02876"
+    },
+    "OP05-028": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "KOCard": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 2,
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "RestedOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Donquixote Doflamingo",
+      "twins": [],
+      "no_twin": [
+        0
+      ],
+      "data": "2000addac6f2469e"
+    },
+    "OP05-033": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true,
+            "Active": true,
+            "AvailableDon": 1
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "DonTap": 1,
+                "RestSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "DeployCharacter": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 2,
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "OnlyCategories": [
+                    23
+                  ],
+                  "OnlyTypes": [
+                    1
+                  ],
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Baby 5",
+      "twins": [],
+      "no_twin": [
+        0
+      ],
+      "data": "2888c45967a59112"
+    },
+    "OP05-034": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true,
+            "Active": true,
+            "AvailableDon": 1
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "DonTap": 1,
+                "RestSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 5
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "OnlyCategories": [
+                    23
+                  ],
+                  "TargetCount": 1,
+                  "TopDeckCard": true
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Baby 5",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "ST02-007#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "97fbcd5fc985c8c5"
+    },
+    "OP05-037": {
+      "actions": [
+        {
+          "proc": {
+            "Counter": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 1
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffCombatPower": 3000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "FriendlyOnly": true,
+                  "Leader": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "proc": {
+            "Trigger": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "Rest": true
+              },
+              "target": [
+                {
+                  "ActiveOnly": true,
+                  "CostOrLess": 4,
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Whoever Wins This War Becomes Justice!!",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP02-068#0",
+          "differs": []
+        },
+        {
+          "ability": 1,
+          "twin": "EB02-018#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "50a500795b8f22f0"
+    },
+    "OP05-041": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true,
+            "OncePerTurn": true
+          },
+          "steps": [
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 1
+                }
+              ]
+            },
+            {
+              "details": {},
+              "effect": {
+                "DrawCards": 1
+              },
+              "target": []
+            }
+          ]
+        },
+        {
+          "proc": {
+            "OnAttack": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "ChangeCost": -1
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Sakazuki",
+      "twins": [
+        {
+          "ability": 1,
+          "twin": "OP02-096#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [
+        0
+      ],
+      "data": "7c8f5e101ca1e2d7"
+    },
+    "OP05-042": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "CantAttack": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 7,
+                  "DeployedCharacter": true,
+                  "EnemyOnly": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Issho",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP14-111#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "e5391d373b86086d"
+    },
+    "OP05-048": {
+      "actions": [
+        {
+          "proc": {
+            "DonX": 1,
+            "OnAttack": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToDeckBottom": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 2,
+                  "DeployedCharacter": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Bastille",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "PRB02-007#1",
+          "differs": [
+            "/proc/DonX=\"N\""
+          ]
+        }
+      ],
+      "no_twin": [],
+      "data": "72394dc20d72cced"
+    },
+    "OP05-049": {
+      "actions": [
+        {
+          "proc": {
+            "DonX": 1,
+            "OnAttack": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 3,
+                  "DeployedCharacter": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Hatcha",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP08-042#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "22fb3961ead62acd"
+    },
+    "OP05-050": {
+      "actions": [
+        {
+          "proc": {
+            "HandXOrLess": 5,
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "DrawCards": 1
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Hina",
+      "twins": [],
+      "no_twin": [
+        0
+      ],
+      "data": "5c272bf035a183e5"
+    },
+    "OP05-051": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToDeckBottom": true
+              },
+              "target": [
+                {
+                  "CostOrLess": 4,
+                  "DeployedCharacter": true,
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Borsalino",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB03-022#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "31dacca8282a593b"
+    },
+    "OP05-052": {
+      "actions": [
+        {
+          "proc": {
+            "Passive": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "Blocker": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Maynard",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB01-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "8de78f55bae01842"
+    },
+    "OP05-055": {
+      "actions": [
+        {
+          "proc": {
+            "Passive": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "Blocker": true
+              },
+              "target": []
+            }
+          ]
+        },
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 5
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "Choices": [
+                  {
+                    "ButtonText": "ButtonChoiceType.TopDeckToBottom",
+                    "JumpToStep": 2
+                  },
+                  {
+                    "ButtonText": "ButtonChoiceType.TopDeckToTop",
+                    "JumpToStep": 3
+                  }
+                ]
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "EndAfterStep": true,
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckTop": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "X. Drake",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB01-017#0",
+          "differs": []
+        },
+        {
+          "ability": 1,
+          "twin": "EB03-023#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "d712ca782a909e4f"
+    },
+    "OP05-064": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 5
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "NotNames": [
+                    "Killer"
+                  ],
+                  "OnlyCategories": [
+                    9
+                  ],
+                  "TargetCount": 1,
+                  "TopDeckCard": true
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Killer",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB02-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "ab5e0c6dd9d9b881"
+    },
+    "OP05-067": {
+      "actions": [
+        {
+          "proc": {
+            "LifeXOrLess": 3,
+            "OnAttack": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "Choices": [
+                  {
+                    "ButtonText": "Choice.0ActiveDon",
+                    "JumpToStep": 2
+                  },
+                  {
+                    "ButtonText": "Choice.1ActiveDon",
+                    "JumpToStep": 1
+                  }
+                ]
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {
+                "GainActiveDon": 1
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {},
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Zorojuro",
+      "twins": [],
+      "no_twin": [
+        0
+      ],
+      "data": "a67028284674df6f"
+    },
+    "OP05-073": {
+      "actions": [
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 1
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "Choices": [
+                  {
+                    "ButtonText": "Choice.0RestedDon",
+                    "JumpToStep": 3
+                  },
+                  {
+                    "ButtonText": "Choice.1RestedDon",
+                    "JumpToStep": 2
+                  }
+                ]
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {
+                "GainRestedDon": 1
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {},
+              "target": []
+            }
+          ]
+        },
+        {
+          "proc": {
+            "Trigger": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "DonMinus": 1
+              },
+              "target": [
+                {
+                  "AttachedDon": true,
+                  "DonAreaCard": true,
+                  "FriendlyOnly": true
+                }
+              ]
+            },
+            {
+              "details": {},
+              "effect": {
+                "DeploySelf": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Miss Doublefinger",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP16-071#0",
+          "differs": []
+        },
+        {
+          "ability": 1,
+          "twin": "OP08-068#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "93095cb30a76b613"
+    },
+    "OP05-076": {
+      "actions": [
+        {
+          "proc": {
+            "ActivateMain": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "DonTap": 1,
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 3
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "OnlyCategories": [
+                    0,
+                    9,
+                    15
+                  ],
+                  "TargetCount": 1,
+                  "TopDeckCard": true
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            }
+          ]
+        },
+        {
+          "proc": {
+            "Trigger": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {},
+              "effect": {
+                "StartTopDeck": 3
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "SendToHand": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "OnlyCategories": [
+                    0,
+                    9,
+                    15
+                  ],
+                  "TargetCount": 1,
+                  "TopDeckCard": true
+                }
+              ]
+            },
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "TopDeckToDeckBottom": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "When You're At Sea, You Fight Pirates!!!",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP17-019#0",
+          "differs": []
+        },
+        {
+          "ability": 1,
+          "twin": "EB05-025#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "c98926c93fa1743b"
+    },
+    "OP05-086": {
+      "actions": [
+        {
+          "proc": {
+            "Passive": true,
+            "TrashXOrMore": 10
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "Blocker": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Nefertari Vivi",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "OP15-087#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "251c43dec1f4c6c2"
+    },
+    "OP05-090": {
+      "actions": [
+        {
+          "proc": {
+            "Passive": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "Blocker": true
+              },
+              "target": []
+            }
+          ]
+        },
+        {
+          "proc": {
+            "OnPlay": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffPower": 2000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "FriendlyOnly": true,
+                  "OnlyCategories": [
+                    46
+                  ],
+                  "OnlyTypes": [
+                    1
+                  ],
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "proc": {
+            "OnKO": true
+          },
+          "steps": [
+            {
+              "details": {
+                "NoCancel": true
+              },
+              "effect": {
+                "BuffPower": 2000
+              },
+              "target": [
+                {
+                  "DeployedCharacter": true,
+                  "FriendlyOnly": true,
+                  "OnlyCategories": [
+                    46
+                  ],
+                  "OnlyTypes": [
+                    1
+                  ],
+                  "TargetCount": 1
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "Riku Doldo the Third",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB01-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [
+        1,
+        2
+      ],
+      "data": "c9739c7d3f467fcc"
+    },
+    "OP05-105": {
+      "actions": [
+        {
+          "proc": {
+            "Trigger": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "TrashSelf": true
+              },
+              "target": []
+            },
+            {
+              "details": {
+                "FullTargetsRequired": [
+                  0
+                ],
+                "Required": true
+              },
+              "effect": {
+                "TrashCard": true
+              },
+              "target": [
+                {
+                  "FriendlyOnly": true,
+                  "HandCard": true,
+                  "TargetCount": 1
+                }
+              ]
+            },
+            {
+              "details": {},
+              "effect": {
+                "DeploySelf": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Satori",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB03-054#1",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "49a83038265216de"
+    },
+    "OP05-113": {
+      "actions": [
+        {
+          "proc": {
+            "Passive": true
+          },
+          "steps": [
+            {
+              "details": {},
+              "effect": {
+                "Blocker": true
+              },
+              "target": []
+            }
+          ]
+        }
+      ],
+      "name": "Yama",
+      "twins": [
+        {
+          "ability": 0,
+          "twin": "EB01-017#0",
+          "differs": []
+        }
+      ],
+      "no_twin": [],
+      "data": "8de78f55bae01842"
+    }
+  },
+  "sim": "1.46b"
+}

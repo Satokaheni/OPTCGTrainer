@@ -1,23 +1,30 @@
-//! The board: the top bar, the table and the side panel, drawn from `Play` whenever it is dirty.
-//! The table has two columns (ruling R47). The left one holds the bot's hand at the top, the
-//! prompt with the cards I choose from in the middle, and my hand at the bottom; the other one the
-//! bot's mat over mine. Every box comes from `optcg_play::Board`, so the tree holds only cards Zach
-//! may see. The bot's hand is backs, but for the cards Zach knows, unless show-everything is on.
+//! The board: the tools menu, the table and the side panel side by side, drawn from `Play` whenever
+//! it is dirty. The two panels start closed and push the table aside, never over it (ruling R57):
+//! with both closed the table is the whole window.
+//!
+//! The table is a frame (ruling R55): the bot's mat over mine in the middle of its width with the
+//! banner between them, and a margin on each side. The left margin holds the player labels and my
+//! hand, level with the bottom of my mat; the right margin the bot's hand, level with the top of
+//! its mat, and beside my mat the moves spot (ruling R72) over End turn. The cards of the moment that no window holds are small in
+//! the banner (ruling R61). The tools button is at the top of the left margin and the Log button at
+//! the top of the right one. Every box comes from
+//! `optcg_play::Board`, so the tree holds only cards Zach may see. The bot's hand is backs, but
+//! for the cards Zach knows, unless show-everything is on.
 //!
 //! Every option has one button, beside what it acts on (ruling R21): `Buttons` says where.
 //!
-//! The tree is spawned once per game. A redraw follows a move, a selection or a switch, never a
-//! hover, and fills only the top bar and the table again. The Card section and the log change in
-//! place, and their scroll areas keep their positions.
+//! The tree is spawned once per game. A redraw follows a move, a selection or a switch, and fills
+//! only the table, the tools menu and Show everything's hidden lists again. The side panel and the
+//! Log are spawned when they open and despawned when they close; the Log changes in place, and its
+//! scroll area keeps its position. The reader that shows a card large is its own root (`reader`).
 
 use std::collections::{HashMap, HashSet};
 
 use bevy::asset::AssetLoadFailedEvent;
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::MouseScrollPixelsPerLine;
-use bevy::picking::PickingSystems;
+use bevy::picking::{Pickable, PickingSystems};
 use bevy::picking::events::PointerClick;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{ComputedUiRenderTargetInfo, UiSystems};
 use optcg_cards::CardIdx;
@@ -27,13 +34,11 @@ use optcg_play::board::{Board, SideBoard};
 use crate::arrow::ArrowHead;
 use crate::art::CardArt;
 use crate::buttons::{Buttons, Picks};
-use crate::card::{CardNode, Click, HAND, Status, fan_slot, fanned};
-use crate::choices::ChoiceList;
-use crate::menu::Opens;
-use crate::panel::{self, CardSection, Kept};
+use crate::card::{Click, HAND, fan_slot, fanned};
+use crate::panel::{self, HiddenLists, Kept, LogSection, SidePanel};
+use crate::popup::{LookCards, MomentCards};
 use crate::style;
-use crate::topbar::ConcedeArm;
-use crate::trash::TrashList;
+use crate::tools::{ConcedeArm, ToolsPanel};
 use crate::{Play, SaveProblem, Screen, StartPlugin, Whose};
 
 #[derive(Component)]
@@ -43,42 +48,63 @@ pub struct BoardRoot;
 #[derive(Component)]
 pub struct CardBack;
 
-/// My hand, at the bottom of the left column (ruling R49).
+/// My hand, at the bottom of the left margin (ruling R49).
 #[derive(Component)]
 pub struct MyHand;
 
-/// The table's left column: the bot's hand, the prompt and my hand (ruling R47).
+/// The table's left margin, beside the mats: the player labels and my hand (ruling R55).
 #[derive(Component)]
-pub struct LeftColumn;
+pub struct LeftMargin;
 
-/// The bot's hand, at the top of the left column (ruling R48).
+/// The table's right margin, beside the mats: the bot's hand and End turn (rulings R55 and R61).
+#[derive(Component)]
+pub struct RightMargin;
+
+/// The bot's hand, at the top of the right margin (rulings R48 and R55).
 #[derive(Component)]
 pub struct BotHand;
 
-/// The part of the board a redraw fills again. Everything else lasts from the first draw to
-/// the end of the game, so it keeps its scroll position and its state.
+/// The part of the board a redraw fills again: the tools menu, the table (the pop-up window
+/// included) and Show everything's hidden lists. The side panel's Log lasts from the time it opens
+/// to the time it closes, so it keeps its scroll position and its state.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
-    TopBar,
+    Tools,
     Table,
+    Hidden,
 }
 
-/// The board's own systems: the redraw, the log, the Card section, the flag dialog and closing
-/// a card's menu. They need no window, so the headless tests run them as they are.
+/// Where a panel opens: the left edge or the right. A dock is empty, and takes no room, while its
+/// panel is closed.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Dock {
+    Left,
+    Right,
+}
+
+/// The board's own systems: the redraw, the log, the reader, the flag dialog and emptying the
+/// moves spot. They need no window, so the headless tests run them as they are.
 pub struct BoardPlugin;
 
 impl Plugin for BoardPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        // The replay bar's slider. The window's own app has it from `DefaultPlugins`.
+        if !app.is_plugin_added::<bevy::ui_widgets::SliderPlugin>() {
+            app.add_plugins(bevy::ui_widgets::SliderPlugin);
+        }
+        app.add_plugins(crate::primary_button::PrimaryButtonPlugin)
+            .add_systems(
             Update,
             (
                 follow_table_scale,
-                panel::remember_scroll::<TrashList>,
-                panel::remember_scroll::<ChoiceList>,
+                panel::remember_scroll::<MomentCards>,
+                panel::remember_scroll::<LookCards>,
+                // Before the redraw, which clears `Play.dirty`.
+                crate::reader::sync_reader,
                 rebuild_board,
                 panel::sync_log,
-                panel::sync_card,
                 crate::flag::sync_dialog,
+                crate::replay::sync_bar,
             )
                 .chain()
                 .after(crate::driver::drive)
@@ -86,26 +112,51 @@ impl Plugin for BoardPlugin {
         )
         .add_systems(
             PostUpdate,
-            crate::arrow::place_arrows.after(UiSystems::Layout),
+            (
+                crate::arrow::place_arrows,
+                crate::popup::place_window,
+                crate::replay::place_bar,
+                crate::moves::fit_names,
+                crate::card_grid::fit_labels,
+            )
+                .after(UiSystems::Layout),
         )
         .add_message::<PointerClick>()
         .add_systems(
             PreUpdate,
-            (crate::menu::close_on_click_elsewhere, send_hover)
+            (
+                crate::moves::close_on_click_elsewhere,
+                crate::reader::close_on_click,
+            )
                 .after(PickingSystems::Last)
                 .before(crate::commands::apply_commands)
                 .run_if(resource_exists::<Play>),
         )
         .init_resource::<MouseScrollPixelsPerLine>()
         .init_resource::<ConcedeArm>()
-        .init_resource::<Kept<TrashList>>()
-        .init_resource::<Kept<ChoiceList>>()
+        .init_resource::<Kept<MomentCards>>()
+        .init_resource::<Kept<LookCards>>()
+        .init_resource::<crate::popup::WindowTop>()
+        .init_resource::<crate::popup::WindowRight>()
         .init_resource::<TableScale>()
-        .add_systems(Update, crate::topbar::disarm_concede.before(rebuild_board));
+        .init_resource::<crate::replay::BarHeight>()
+        .init_resource::<crate::don::LastDonClick>()
+        .add_systems(Update, crate::tools::disarm_concede.before(rebuild_board))
+        // The highlight needs no window: the headless tests see it as the window does.
+        .add_systems(
+            Update,
+            (
+                crate::buttons::paint_highlights,
+                crate::don::paint_lit,
+                crate::don::say_held,
+            )
+                .run_if(resource_exists::<Play>),
+        )
+        .add_systems(OnExit(Screen::Playing), close);
     }
 }
 
-/// Draws the start screen and the board. Needs a window.
+/// Draws the start pages and the board. Needs a window.
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
@@ -116,7 +167,6 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     crate::flag::keys,
-                    crate::buttons::paint_highlights,
                     crate::arrange::grab_cursor,
                     redraw_failed_pictures,
                 )
@@ -125,17 +175,18 @@ impl Plugin for UiPlugin {
             .add_systems(
                 PostUpdate,
                 (panel::follow_log, panel::hide_idle_scrollbars).after(UiSystems::Layout),
-            )
-            .add_systems(OnExit(Screen::Playing), close);
+            );
     }
 }
 
+/// Takes the board, the reader and the flag dialog away on leaving the game.
 fn close(
     mut commands: Commands,
     roots: Query<Entity, With<BoardRoot>>,
     dialogs: Query<Entity, With<crate::flag::FlagDialog>>,
+    readers: Query<Entity, With<crate::reader::CardReader>>,
 ) {
-    for root in roots.iter().chain(&dialogs) {
+    for root in roots.iter().chain(&dialogs).chain(&readers) {
         commands.entity(root).despawn();
     }
 }
@@ -150,30 +201,33 @@ fn redraw_failed_pictures(
     }
 }
 
-/// The table's share of the window's width, in percent, and its inner edge, in points.
-const TABLE_SHARE: f32 = 76.0;
+/// The table's inner edge, in points.
 const TABLE_EDGE: f32 = 3.0;
-/// The room between the left column and the mats, and between the two mats, in points.
-const COLUMN_GAP: f32 = 4.0;
+/// The room between a mat and the banner, in points.
 const MATS_GAP: f32 = 4.0;
-/// The top bar's height when its status line takes two lines, in points. The mats leave it room.
-const TOP_BAR: f32 = 50.0;
-/// The left column's width, its inner edge and the room between its parts, in points at 1280×800
-/// (ruling R47): two hand cards side by side with room around them, and five a row in my hand
+/// The tools menu's width and the side panel's, in points at 1280×800, grown by the row scale
+/// (ruling R57).
+pub const TOOLS_PANEL: f32 = 220.0;
+pub const SIDE_PANEL: f32 = 280.0;
+/// The banner strip's height between the mats, in points at 1280×800, grown by the row scale
+/// (ruling R55): the step's words in two lines and one row of buttons.
+pub(crate) const BANNER: f32 = 64.0;
+/// A margin's least width, its inner edge and the room between its parts, in points at 1280×800
+/// (ruling R55): two hand cards side by side with room around them, and five a row in my hand
 /// each showing `LEAST_SHOWN` of its width.
-const LEFT: f32 = 176.0;
-const LEFT_EDGE: f32 = 3.0;
-const LEFT_GAP: f32 = 6.0;
+pub(crate) const MARGIN_MIN: f32 = 180.0;
+pub(crate) const MARGIN_EDGE: f32 = 3.0;
+const MARGIN_GAP: f32 = 6.0;
 /// The least of its width a card of my hand shows in one row, in points at 1280×800. Less, and my
 /// hand takes two rows (ruling R49).
 const LEAST_SHOWN: f32 = 24.0;
 /// The room between the cards of a hand, in points at 1280×800.
 const HAND_GAP: f32 = 5.0;
 
-/// How much bigger the left column and the mats are drawn than at 1280×800. The left column grows
-/// with the window's height, but no faster than its width, so it keeps its share of the table.
-/// The mats grow as far as the room beside the left column and under the top bar allows
-/// (`mat::fits`).
+/// How much bigger the margins and the banner and the mats are drawn than at 1280×800. The margins
+/// and the banner grow with the window's height, but no faster than its width, so they keep their
+/// share of the table. The mats grow as far as the room between the least margins, in the table
+/// that the open panels leave, allows (`mat::fits`).
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
 pub struct TableScale {
     pub row: f32,
@@ -186,7 +240,18 @@ impl Default for TableScale {
     }
 }
 
-/// Follows the window's size, and redraws the board when the table's scale changes.
+/// A panel's width in whole points at row scale `row`.
+fn panel_width(base: f32, row: f32) -> f32 {
+    (base * row).round()
+}
+
+/// Whether the side panel is open: with the Log, or with Show everything's lists.
+fn side_open(play: &Play) -> bool {
+    play.log_open || play.show_all
+}
+
+/// Follows the window's size and the open panels, and redraws the board when the table's scale
+/// changes. The table is the window less the panels that are open.
 fn follow_table_scale(
     roots: Query<&ComputedUiRenderTargetInfo, With<BoardRoot>>,
     mut scale: ResMut<TableScale>,
@@ -200,10 +265,20 @@ fn follow_table_scale(
         return;
     };
     let row = (size.y / 800.0).min(size.x / 1280.0);
-    let table = size.x * TABLE_SHARE / 100.0 - 2.0 * TABLE_EDGE;
+    let tools = if play.tools_open {
+        panel_width(TOOLS_PANEL, row)
+    } else {
+        0.0
+    };
+    let side = if side_open(&play) {
+        panel_width(SIDE_PANEL, row)
+    } else {
+        0.0
+    };
+    let table = size.x - tools - side - 2.0 * TABLE_EDGE;
     let room = Vec2::new(
-        table - LEFT * row - COLUMN_GAP,
-        size.y - TOP_BAR - 2.0 * TABLE_EDGE - MATS_GAP,
+        table - 2.0 * MARGIN_MIN * row,
+        size.y - 2.0 * TABLE_EDGE - 2.0 * MATS_GAP - banner_height(row),
     );
     let now = TableScale {
         row,
@@ -215,35 +290,54 @@ fn follow_table_scale(
     }
 }
 
-/// What a redraw reads: the game, the pictures, each card's id and stripe color, the card whose
-/// menu is open with its why-not lines, where each option's button goes, the cards selected for
-/// a step that picks several, how far the prompt's cards and the trash viewer are scrolled, and
-/// the scales of the left column and the mats. It notes where it draws each card of the mats, for
+/// The banner's height in whole points at row scale `row`.
+fn banner_height(row: f32) -> f32 {
+    (BANNER * row).round()
+}
+
+/// What a redraw reads: the game, the pictures, each card's id and stripe color, the selected
+/// card with its why-not lines, where each option's button goes, the cards selected for
+/// a step that picks several, how far the window's cards are scrolled, and
+/// the scales of the margins and the mats. It notes where it draws each card of the mats, for
 /// the attack arrow.
 pub(crate) struct Draw<'a> {
     pub play: &'a Play,
     pub board: &'a Board,
-    pub choice_scroll: f32,
-    pub trash_scroll: f32,
+    pub popup_scroll: f32,
+    /// Where the window's top was last laid, if it was.
+    pub window_top: Option<f32>,
+    /// Where the window's right edge was last laid in a replay, if it was.
+    pub window_right: Option<f32>,
     pub row_scale: f32,
     pub mat_scale: f32,
     pub picks: Option<Picks>,
+    /// The kinds of DON!! chosen for this step that the table doesn't show yet, one for each
+    /// (the step says which, also in a replay).
+    pub don_chosen: Vec<optcg_core::DonSpot>,
+    /// In a replay, the cards the drawn window offered, which look as they did in play (outlined,
+    /// the rest of the window faded) and are only read. Empty in play.
+    pub offered: HashSet<Uid>,
     pub on_mats: HashMap<Uid, Entity>,
     arrow_head: Option<Handle<Image>>,
     art: Option<&'a mut CardArt>,
     faces: HashMap<CardIdx, (String, Color)>,
-    /// The card whose menu is open, if the board draws it.
+    /// The selected card, if the board draws it.
     pub selected: Option<Uid>,
-    /// The open menu is drawn already: a card drawn twice opens it once.
-    pub menu_drawn: bool,
+    /// The card whose moves the spot shows: the selected card, once its box is drawn. A card drawn
+    /// twice fills the spot once.
+    pub spot: Option<Uid>,
     pub why: Option<&'a [String]>,
     pub buttons: Buttons,
     pub concede_armed: bool,
+    /// The replay bar's height when it was last laid out, for the margin's spacer.
+    pub bar_height: f32,
+    /// Why the last save failed, while it did.
+    pub save_problem: Option<&'a str>,
 }
 
 impl Draw<'_> {
-    /// A length in the left column or the trash viewer: `n` points at 1280×800, grown by the left
-    /// column's scale, to whole points.
+    /// A length in a margin, the banner or the window: `n` points at 1280×800, grown by the
+    /// row scale, to whole points.
     pub(crate) fn row(&self, n: f32) -> Val {
         px((n * self.row_scale).round())
     }
@@ -290,40 +384,57 @@ pub struct WhyCache {
     lines: Vec<String>,
 }
 
-/// The board as it stands: its root, its slots and the Card section.
+/// The board as it stands: its root, its slots, its docks and the parts of the panels.
 #[derive(SystemParam)]
 pub struct Tree<'w, 's> {
     roots: Query<'w, 's, Entity, With<BoardRoot>>,
     slots: Query<'w, 's, (Entity, &'static Slot)>,
-    sections: Query<'w, 's, &'static mut CardSection>,
+    docks: Query<'w, 's, (Entity, &'static Dock)>,
+    sides: Query<'w, 's, Entity, With<SidePanel>>,
+    lists: Query<'w, 's, Entity, With<HiddenLists>>,
+    logs: Query<'w, 's, Entity, With<LogSection>>,
+    tools: Query<'w, 's, Entity, With<ToolsPanel>>,
 }
 
-/// What the top bar shows besides `Play`, and the arrow head's picture.
+/// What the board shows besides `Play`: why a save failed, whether Concede waits for its second
+/// click, and the arrow head's picture.
 #[derive(SystemParam)]
-pub struct BarState<'w> {
+pub struct Extras<'w> {
     save_problem: Res<'w, SaveProblem>,
     concede: Option<Res<'w, ConcedeArm>>,
     arrow_head: Option<Res<'w, ArrowHead>>,
 }
 
-/// When `Play.dirty`, draws the top bar and the table again from `Play`. The first time, it
-/// spawns the whole board around them.
+/// Where the lists that keep their scroll were, and the table's scale.
+#[derive(SystemParam)]
+pub struct KeptScrolls<'w> {
+    moment: Res<'w, Kept<MomentCards>>,
+    look: Res<'w, Kept<LookCards>>,
+    scale: Res<'w, TableScale>,
+    window_top: Res<'w, crate::popup::WindowTop>,
+    window_right: Res<'w, crate::popup::WindowRight>,
+    bar: Res<'w, crate::replay::BarHeight>,
+}
+
+
+/// When `Play.dirty`, opens or closes the panels as `Play` says, and draws the tools menu and the
+/// table again from `Play`. The first time, it spawns the whole board around them.
 pub fn rebuild_board(
     mut commands: Commands,
     mut play: ResMut<Play>,
-    mut tree: Tree,
+    tree: Tree,
     mut art: Option<ResMut<CardArt>>,
-    bar: BarState,
-    kept: (Res<Kept<ChoiceList>>, Res<Kept<TrashList>>, Res<TableScale>),
+    extras: Extras,
+    kept: KeptScrolls,
     mut why: Local<WhyCache>,
 ) {
-    let (choice_scroll, trash_scroll, scale) = kept;
+    let scale = &kept.scale;
     if !play.dirty && !tree.roots.is_empty() {
         return;
     }
     let board = play.session.board(play.show_all);
-    // Only a card this board draws may be read about: a stale selection or hover of a card
-    // that is hidden now shows nothing.
+    // Only a card this board draws may be read about: a stale selection of a card that is hidden
+    // now shows nothing.
     let selected = play.selected.filter(|&uid| board.find(uid).is_some());
     let why_lines = match selected {
         Some(uid) => {
@@ -336,60 +447,92 @@ pub fn rebuild_board(
         }
         None => None,
     };
-    let selected_box = selected.and_then(|uid| Some((board.find(uid)?.card, uid)));
-    let visible: HashSet<CardIdx> = board.boxes().map(|b| b.card).collect();
-    let statuses: HashMap<Uid, Vec<Status>> = board
-        .boxes()
-        .filter_map(|b| Some((b.uid?, Status::of(b))))
-        .filter(|(_, s)| !s.is_empty())
-        .collect();
-    for mut section in &mut tree.sections {
-        section.selected = selected_box;
-        section.visible.clone_from(&visible);
-        section.statuses.clone_from(&statuses);
-    }
-    let slots: Vec<(Entity, Slot)> = if tree.roots.is_empty() {
-        spawn_board(&mut commands, selected_box, visible)
+    let (docks, mut slots) = if tree.roots.is_empty() {
+        spawn_board(&mut commands)
     } else {
-        tree.slots.iter().map(|(e, s)| (e, *s)).collect()
+        let dock = |which| {
+            tree.docks
+                .iter()
+                .find(|(_, d)| **d == which)
+                .map(|(e, _)| e)
+                .expect("the board keeps its docks")
+        };
+        (
+            Docks {
+                left: dock(Dock::Left),
+                right: dock(Dock::Right),
+            },
+            tree.slots.iter().map(|(e, s)| (e, *s)).collect(),
+        )
     };
+    sync_panels(&mut commands, &play, &tree, docks, scale.row, &mut slots);
     let mut d = Draw {
         play: &play,
         board: &board,
-        choice_scroll: choice_scroll.at(&play),
-        trash_scroll: trash_scroll.at(&play),
+        popup_scroll: if play.trash.is_some() {
+            kept.look.at(&play)
+        } else {
+            kept.moment.at(&play)
+        },
+        window_top: Some(kept.window_top.0).filter(|&t| t > 0.0),
+        window_right: Some(kept.window_right.0).filter(|&r| r > 0.0),
         row_scale: scale.row,
         mat_scale: scale.mat,
-        picks: picks(&play, &board),
+        picks: picks(&play, &board).filter(|_| !play.replaying()),
+        don_chosen: board.don_chosen.clone(),
+        offered: if play.replaying() {
+            offered(&board)
+        } else {
+            HashSet::new()
+        },
         on_mats: HashMap::new(),
-        arrow_head: bar.arrow_head.as_deref().map(|h| h.0.clone()),
+        arrow_head: extras.arrow_head.as_deref().map(|h| h.0.clone()),
         art: art.as_deref_mut(),
         faces: HashMap::new(),
         selected,
-        menu_drawn: false,
+        spot: None,
         why: why_lines,
         buttons: Buttons::new(&board, play.session.options(), play.session.serial()),
-        concede_armed: bar.concede.is_some_and(|c| c.armed()),
+        concede_armed: extras.concede.is_some_and(|c| c.armed()),
+        bar_height: kept.bar.0,
+        save_problem: extras.save_problem.0.as_deref(),
     };
     for (entity, slot) in slots {
         let mut e = commands.entity(entity);
         e.despawn_related::<Children>();
         match slot {
-            Slot::TopBar => {
-                e.with_children(|b| crate::topbar::fill(b, &d, bar.save_problem.0.as_deref()))
-            }
+            Slot::Tools => e.with_children(|menu| crate::tools::fill(menu, &d)),
             Slot::Table => e.with_children(|col| table(col, &mut d)),
+            Slot::Hidden => e.with_children(|h| {
+                if let Some(hidden) = &d.board.hidden {
+                    panel::hidden_cards(h, hidden);
+                }
+            }),
         };
     }
     play.dirty = false;
 }
 
-/// The lasting tree: the top bar, the table column and the panel. Returns the slots to fill.
-fn spawn_board(
-    commands: &mut Commands,
-    selected: Option<(CardIdx, Uid)>,
-    visible: HashSet<CardIdx>,
-) -> Vec<(Entity, Slot)> {
+/// The two docks, where the panels open.
+struct Docks {
+    left: Entity,
+    right: Entity,
+}
+
+/// The lasting tree: a dock for the tools menu, the table, and a dock for the side panel, side by
+/// side. Returns the docks and the slots to fill.
+fn spawn_board(commands: &mut Commands) -> (Docks, Vec<(Entity, Slot)>) {
+    let dock = |which| {
+        (
+            which,
+            Node {
+                flex_shrink: 0.0,
+                min_height: px(0),
+                ..default()
+            },
+        )
+    };
+    let (mut left, mut right) = (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
     let mut slots = Vec::new();
     commands
         .spawn((
@@ -402,67 +545,151 @@ fn spawn_board(
                 min_width: px(0),
                 min_height: px(0),
                 overflow: Overflow::clip(),
-                flex_direction: FlexDirection::Column,
                 ..default()
             },
             BackgroundColor(style::BACKGROUND),
         ))
         .with_children(|root| {
-            slots.push((
-                root.spawn((Slot::TopBar, crate::topbar::bar())).id(),
-                Slot::TopBar,
-            ));
-            root.spawn(Node {
-                flex_grow: 1.0,
-                min_height: px(0),
-                ..default()
-            })
-            .with_children(|body| {
-                // No scrolling: at 1280×800 the whole table fits, and the cards grow with the
-                // window.
-                let table = body
-                    .spawn((
-                        Slot::Table,
-                        Node {
-                            width: percent(TABLE_SHARE),
-                            min_width: px(0),
-                            min_height: px(0),
-                            column_gap: px(COLUMN_GAP),
-                            padding: UiRect::all(px(TABLE_EDGE)),
-                            ..default()
-                        },
-                    ))
-                    .id();
-                slots.push((table, Slot::Table));
-                body.spawn((
+            left = root.spawn(dock(Dock::Left)).id();
+            // No scrolling: at 1280×800 the whole table fits, and the cards grow with the
+            // window. The table takes what the open panels leave.
+            let table = root
+                .spawn((
+                    Slot::Table,
                     Node {
-                        width: percent(100.0 - TABLE_SHARE),
+                        flex_grow: 1.0,
+                        flex_basis: px(0),
+                        min_width: px(0),
                         min_height: px(0),
-                        overflow: Overflow::clip(),
-                        flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(px(8)),
-                        row_gap: px(6),
+                        padding: UiRect::all(px(TABLE_EDGE)),
                         ..default()
                     },
-                    BackgroundColor(style::PANEL),
                 ))
-                .with_children(|p| panel::spawn_panel(p, selected, visible));
-            });
+                .id();
+            slots.push((table, Slot::Table));
+            right = root.spawn(dock(Dock::Right)).id();
         });
-    slots
+    (Docks { left, right }, slots)
 }
 
-/// The selection of my step that picks several cards, while I decide it (ruling R39): the cards
-/// selected this decision, and those that can join them.
+/// Opens or closes the panels as `Play` says, and sizes the open ones for the window. The tools
+/// menu is spawned empty and filled with the other slots; the side panel holds the lists of hidden
+/// cards, when Show everything is on, over the Log, when it is open, each spawned or despawned on
+/// its own, so the Log keeps its scroll while the lists come and go.
+fn sync_panels(
+    commands: &mut Commands,
+    play: &Play,
+    tree: &Tree,
+    docks: Docks,
+    row: f32,
+    slots: &mut Vec<(Entity, Slot)>,
+) {
+    let (tools_width, side_width) = (
+        panel_width(TOOLS_PANEL, row),
+        panel_width(SIDE_PANEL, row),
+    );
+    let width = |commands: &mut Commands, panel: Entity, width: f32| {
+        commands
+            .entity(panel)
+            .entry::<Node>()
+            .and_modify(move |mut node| node.width = px(width));
+    };
+    let gone = |slots: &mut Vec<(Entity, Slot)>, which: Slot| slots.retain(|&(_, s)| s != which);
+    match (play.tools_open, tree.tools.single().ok()) {
+        (true, None) => {
+            let menu = commands
+                .spawn((Slot::Tools, crate::tools::panel(tools_width)))
+                .id();
+            commands.entity(docks.left).add_child(menu);
+            slots.push((menu, Slot::Tools));
+        }
+        (true, Some(menu)) => width(commands, menu, tools_width),
+        (false, Some(menu)) => {
+            commands.entity(menu).despawn();
+            gone(slots, Slot::Tools);
+        }
+        (false, None) => {}
+    }
+    let panel = match (side_open(play), tree.sides.single().ok()) {
+        (true, None) => {
+            let panel = commands.spawn(panel::side_panel(side_width)).id();
+            commands.entity(docks.right).add_child(panel);
+            Some(panel)
+        }
+        (true, Some(panel)) => {
+            width(commands, panel, side_width);
+            Some(panel)
+        }
+        (false, Some(panel)) => {
+            commands.entity(panel).despawn();
+            gone(slots, Slot::Hidden);
+            None
+        }
+        (false, None) => None,
+    };
+    let Some(panel) = panel else { return };
+    match (play.show_all, tree.lists.single().ok()) {
+        (true, None) => {
+            let lists = commands
+                .spawn((Slot::Hidden, panel::hidden_lists()))
+                .id();
+            commands.entity(panel).insert_children(0, &[lists]);
+            slots.push((lists, Slot::Hidden));
+        }
+        (false, Some(lists)) => {
+            commands.entity(lists).despawn();
+            gone(slots, Slot::Hidden);
+        }
+        _ => {}
+    }
+    match (play.log_open, tree.logs.single().ok()) {
+        (true, None) => {
+            commands.entity(panel).with_children(panel::spawn_log_section);
+        }
+        (false, Some(log)) => commands.entity(log).despawn(),
+        _ => {}
+    }
+}
+
+/// The cards the window a replay draws offers (rulings R64, R65 and R67): those of a step that
+/// picks several when I decide it, else those of the window's step, mine or the bot's.
+fn offered(board: &Board) -> HashSet<Uid> {
+    match (&board.many, crate::popup::shown(board)) {
+        (Some(many), _) if board.my_decision => many.cards.iter().copied().collect(),
+        (_, Some(window)) => window
+            .take
+            .iter()
+            .flat_map(|take| take.offered.iter().copied())
+            .collect(),
+        _ => HashSet::new(),
+    }
+}
+
+/// The selection of my step that picks cards, while I decide it (ruling R39): the cards selected
+/// this decision, and those that can join them. A step that picks several is the board's `many`;
+/// a step of the pop-up window that takes one card is the window's `take`.
 fn picks(play: &Play, board: &Board) -> Option<Picks> {
-    let many = board.many.clone().filter(|_| board.my_decision)?;
+    if !board.my_decision {
+        return None;
+    }
+    let (cards, most, exact, many) = match (&board.many, crate::popup::shown(board)) {
+        (Some(many), _) => (many.cards.clone(), many.most, many.exact, Some(many.clone())),
+        (None, Some(window)) => {
+            let take = window.take.as_ref()?;
+            (take.offered.clone(), take.most, take.exact, None)
+        }
+        (None, None) => return None,
+    };
     let selected: Vec<Uid> = play
         .picked()
         .into_iter()
-        .filter(|u| many.cards.contains(u))
+        .filter(|u| cards.contains(u))
         .collect();
-    let selectable = if selected.len() < many.most {
-        many.cards
+    let selectable = if many.is_none() && most == 1 {
+        // A second card replaces the one selected.
+        cards.iter().copied().filter(|u| !selected.contains(u)).collect()
+    } else if selected.len() < most {
+        cards
             .iter()
             .copied()
             .filter(|u| !selected.contains(u))
@@ -476,37 +703,45 @@ fn picks(play: &Play, board: &Board) -> Option<Picks> {
         HashSet::new()
     };
     Some(Picks {
+        cards,
+        most,
+        exact,
         many,
         selected,
         selectable,
     })
 }
 
-/// The table: the left column with the bot's hand, the prompt and my hand, and beside it the bot's
-/// mat over mine, with the trash viewer over them when it is open. The attack arrow lies over the
-/// table.
+/// The table: the bot's mat over mine in the middle of its width, with the banner between them, a
+/// margin on each side, and over them all the attack arrow and the pop-up window, when one is up.
+/// The margins share what the mats leave equally, each at least `MARGIN_MIN` (ruling R55).
 fn table(t: &mut ChildSpawnerCommands, d: &mut Draw) {
     let board = d.board;
-    t.spawn((
-        LeftColumn,
-        Node {
-            width: d.row(LEFT),
+    t.spawn((LeftMargin, margin(d))).with_children(|l| {
+        // The regions share the height as the mats do, so a label stands beside its mat and my
+        // hand at the foot of mine.
+        l.spawn(region()).with_children(|r| {
+            // The tools button, the turn and, after a failed save, "Not saved".
+            crate::tools::header(r, d);
+            label(r, Whose::Bots, d);
+        });
+        l.spawn(Node {
+            height: px(banner_height(d.row_scale) + 2.0 * MATS_GAP),
             flex_shrink: 0.0,
-            min_height: px(0),
-            flex_direction: FlexDirection::Column,
-            row_gap: d.row(LEFT_GAP),
-            padding: UiRect::horizontal(d.row(LEFT_EDGE)),
             ..default()
-        },
-    ))
-    .with_children(|l| {
-        bot_hand(l, &board.opp, d);
-        crate::center::center(l, d);
-        my_hand(l, &board.me, d);
+        });
+        l.spawn(region()).with_children(|r| {
+            label(r, Whose::Mine, d);
+            r.spawn(Node {
+                flex_grow: 1.0,
+                ..default()
+            });
+            my_hand(r, &board.me, d);
+        });
     });
     t.spawn(Node {
-        flex_grow: 1.0,
-        min_width: px(0),
+        width: px(crate::mat::width(d.mat_scale)),
+        flex_shrink: 0.0,
         min_height: px(0),
         flex_direction: FlexDirection::Column,
         row_gap: px(MATS_GAP),
@@ -514,11 +749,48 @@ fn table(t: &mut ChildSpawnerCommands, d: &mut Draw) {
     })
     .with_children(|mats| {
         crate::mat::mat(mats, &board.opp, Whose::Bots, d);
+        crate::center::banner(mats, banner_height(d.row_scale), d);
         crate::mat::mat(mats, &board.me, Whose::Mine, d);
-        if let Some(whose) = d.play.trash {
-            crate::trash::viewer(mats, whose, d);
+    });
+    // Like the left margin, in the mats' own shares: the bot's hand beside its mat, and the spot
+    // and End turn beside mine, so the spot's top is level with the top of my mat. No gaps of its
+    // own, for the mats' gaps are the banner's.
+    t.spawn((
+        RightMargin,
+        Node {
+            row_gap: px(0),
+            ..margin(d)
+        },
+    ))
+    .with_children(|r| {
+        r.spawn(region()).with_children(|r| bot_hand(r, &board.opp, d));
+        r.spawn(Node {
+            height: px(banner_height(d.row_scale) + 2.0 * MATS_GAP),
+            flex_shrink: 0.0,
+            ..default()
+        });
+        r.spawn(Node {
+            row_gap: d.row(MARGIN_GAP),
+            ..region()
+        })
+        .with_children(|r| {
+            crate::moves::area(r, d);
+            end_turn_place(r, d);
+        });
+        // In a replay, the replay bar lies over the foot of the margin, and this room is its own.
+        if d.play.replaying() {
+            r.spawn((
+                crate::replay::BarSpacer,
+                Node {
+                    height: px(d.bar_height),
+                    margin: UiRect::top(d.row(MARGIN_GAP)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
         }
     });
+    crate::popup::window(t, d);
     let attack = board
         .battle
         .as_ref()
@@ -533,7 +805,106 @@ fn table(t: &mut ChildSpawnerCommands, d: &mut Draw) {
     }
 }
 
-/// A row of hand-size cards across the left column: side by side while they fit, then each
+/// End turn's place, at the foot of the right margin: End turn while it is offered, else a hidden
+/// button of its size, so the spot above it never moves. A hidden window's bar takes the place
+/// instead, and a replay has neither.
+fn end_turn_place(r: &mut ChildSpawnerCommands, d: &mut Draw) {
+    if let Some(o) = d.buttons.end_turn.take() {
+        r.spawn(Node {
+            justify_content: JustifyContent::Center,
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|b| crate::buttons::end_turn_button(b, d.buttons.serial, &o));
+    } else if !crate::popup::bar(r, d) && !d.play.replaying() {
+        r.spawn(Node {
+            justify_content: JustifyContent::Center,
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|b| {
+            b.spawn((
+                style::button("\u{a0}", style::Look::Plain),
+                Visibility::Hidden,
+                Pickable::IGNORE,
+            ));
+        });
+    }
+}
+
+/// A margin: it takes half of what the mats leave, never less than `MARGIN_MIN`, and holds its
+/// parts top to bottom.
+fn margin(d: &Draw) -> Node {
+    Node {
+        flex_grow: 1.0,
+        flex_basis: px(0),
+        min_width: d.row(MARGIN_MIN),
+        min_height: px(0),
+        flex_direction: FlexDirection::Column,
+        row_gap: d.row(MARGIN_GAP),
+        padding: UiRect::horizontal(d.row(MARGIN_EDGE)),
+        ..default()
+    }
+}
+
+/// The part of the left margin beside one mat: the two share its height as the mats do.
+fn region() -> Node {
+    Node {
+        flex_grow: 1.0,
+        flex_basis: px(0),
+        min_height: px(0),
+        flex_direction: FlexDirection::Column,
+        ..default()
+    }
+}
+
+/// A player's label in the left margin: "You · Blackbeard" or "Bot · Buggy", the name cut with
+/// "…" when it is wider than the margin, and under it "(picked at random)" for a deck Random picked
+/// in the game started now.
+#[derive(Component)]
+pub struct PlayerLabel(pub Whose);
+
+/// A player's label, in the player's color.
+fn label(p: &mut ChildSpawnerCommands, whose: Whose, d: &Draw) {
+    let (who, color, deck) = match whose {
+        Whose::Mine => ("You", style::MINE, &d.play.setup.mine.name),
+        Whose::Bots => ("Bot", style::BOTS, &d.play.setup.bots.name),
+    };
+    let line = format!("{who} \u{b7} {deck}");
+    // A window lies over the margin's right part, and would cut the label to a stub at its edge.
+    let visibility = if crate::popup::open(d.play, d.board).is_some() {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    let note = d.play.at_random.of(whose);
+    p.spawn((
+        PlayerLabel(whose),
+        Node {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            ..default()
+        },
+        visibility,
+    ))
+    .with_children(|label| {
+        label.spawn((
+            style::text(line.clone(), style::HEADING, color),
+            TextLayout::no_wrap(),
+            crate::card_grid::Fitted::new(&line),
+            Node {
+                align_self: AlignSelf::FlexStart,
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ));
+        if note {
+            label.spawn(style::text("(picked at random)", style::SMALL, style::MUTED));
+        }
+    });
+}
+
+/// A row of hand-size cards across a margin: side by side while they fit, then each
 /// covering the right of the one before it, the last whole.
 fn fan_row(d: &Draw) -> Node {
     Node {
@@ -564,7 +935,7 @@ fn count_words(n: usize, known: usize) -> String {
     }
 }
 
-/// The bot's hand (ruling R48): how many cards it holds in big words, over one card per card at
+/// The bot's hand (rulings R48 and R55): how many cards it holds in big words, over one card per card at
 /// hand size, so its counters can be weighed. With show-everything on they are its cards face up;
 /// otherwise a back for each card I don't know, then the cards I know face up, tagged "Known".
 fn bot_hand(l: &mut ChildSpawnerCommands, side: &SideBoard, d: &mut Draw) {
@@ -580,15 +951,33 @@ fn bot_hand(l: &mut ChildSpawnerCommands, side: &SideBoard, d: &mut Draw) {
         },
     ))
     .with_children(|h| {
-        h.spawn(style::centered(
-            count_words(n, known),
-            style::TITLE,
-            style::TEXT,
-        ));
+        // The Log button is at the top right of the margin, beside the count.
+        h.spawn(Node {
+            align_items: AlignItems::FlexStart,
+            column_gap: d.row(MARGIN_GAP),
+            ..default()
+        })
+        .with_children(|top| {
+            top.spawn(Node {
+                flex_grow: 1.0,
+                flex_basis: px(0),
+                min_width: px(0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            })
+            .with_children(|count| {
+                count.spawn(style::centered(
+                    count_words(n, known),
+                    style::TITLE,
+                    style::TEXT,
+                ));
+            });
+            top.spawn(panel::log_button(d.play.log_open));
+        });
         h.spawn(fan_row(d)).with_children(|r| {
             if d.play.show_all {
                 for (i, b) in side.hand.iter().enumerate() {
-                    fanned(r, b, d, Click::Menu(Opens::Down), None, i + 1 == n);
+                    fanned(r, b, d, Click::Moves, None, i + 1 == n);
                 }
                 return;
             }
@@ -615,7 +1004,7 @@ fn bot_hand(l: &mut ChildSpawnerCommands, side: &SideBoard, d: &mut Draw) {
             }
             for (i, b) in side.hand.iter().enumerate() {
                 let last = unknown + i + 1 == n;
-                let e = fanned(r, b, d, Click::Menu(Opens::Down), Some("Known"), last);
+                let e = fanned(r, b, d, Click::Moves, Some("Known"), last);
                 r.commands().entity(e).insert(KnownCard);
             }
         });
@@ -625,7 +1014,7 @@ fn bot_hand(l: &mut ChildSpawnerCommands, side: &SideBoard, d: &mut Draw) {
 /// How many cards of my hand of `n` share a row: all of them while each shows at least
 /// `LEAST_SHOWN` of its width, else half, in two rows.
 fn per_row(n: usize) -> usize {
-    let inner = LEFT - 2.0 * LEFT_EDGE;
+    let inner = MARGIN_MIN - 2.0 * MARGIN_EDGE;
     let shown = (inner - HAND.0) / (n.max(2) - 1) as f32;
     if shown >= LEAST_SHOWN {
         n
@@ -634,7 +1023,7 @@ fn per_row(n: usize) -> usize {
     }
 }
 
-/// My hand at the bottom of the left column (ruling R49), at hand size, in one row or two, the
+/// My hand at the bottom of the left margin (ruling R49), at hand size, in one row or two, the
 /// first row holding the first cards.
 fn my_hand(l: &mut ChildSpawnerCommands, side: &SideBoard, d: &mut Draw) {
     l.spawn((
@@ -660,31 +1049,9 @@ fn my_hand(l: &mut ChildSpawnerCommands, side: &SideBoard, d: &mut Draw) {
         for row in side.hand.chunks(per_row(side.hand.len())) {
             h.spawn(fan_row(d)).with_children(|r| {
                 for (i, b) in row.iter().enumerate() {
-                    fanned(r, b, d, Click::Menu(Opens::Up), None, i + 1 == row.len());
+                    fanned(r, b, d, Click::Moves, None, i + 1 == row.len());
                 }
             });
         }
     });
-}
-
-/// Sends the card under the mouse when it changes to another card. Leaving a card sends
-/// nothing, so the Card section keeps it while Zach reads.
-fn send_hover(
-    cards: Query<(&CardNode, &Hovered)>,
-    mut last: Local<Option<crate::Pointed>>,
-    mut out: MessageWriter<crate::UiCommand>,
-) {
-    let now = cards
-        .iter()
-        .find(|(_, h)| h.get())
-        .map(|(c, _)| crate::Pointed {
-            card: c.card,
-            uid: c.uid,
-        });
-    if now != *last {
-        *last = now;
-        if now.is_some() {
-            out.write(crate::UiCommand::Hover(now));
-        }
-    }
 }

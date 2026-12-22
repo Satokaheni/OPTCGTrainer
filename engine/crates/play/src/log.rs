@@ -1,6 +1,6 @@
 //! The play log: what happened, in the engine's words, and who chose what.
 
-use optcg_core::{Event, Game, Seat, ZoneKind};
+use optcg_core::{DonSpot, Event, Game, Seat, ZoneKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogKind {
@@ -20,6 +20,9 @@ pub struct LogLine {
     /// Whether the simple log keeps this line: turns, mulligans, plays, reveals, cards moved by
     /// effects, battles, effects beginning, flags and the result.
     pub key: bool,
+    /// The line opens a move: it is the choice's own line, or, for a DON!! of a price, the line of
+    /// its result. A replay finds the moves of a file by it.
+    pub opens: bool,
 }
 
 /// The lines the screen may show: the bot's choices only with show-everything on.
@@ -57,7 +60,7 @@ pub fn counted(line: &LogLine, n: usize) -> String {
 
 /// `event`'s line for `me`: the engine's words (`Event::describe`), reworded where they read
 /// roughly (ruling R41). `batch` is every event of its move.
-pub(crate) fn event_text(event: &Event, batch: &[Event], game: &Game, me: Seat) -> String {
+pub fn event_text(event: &Event, batch: &[Event], game: &Game, me: Seat) -> String {
     match *event {
         Event::Moved {
             uid,
@@ -65,6 +68,20 @@ pub(crate) fn event_text(event: &Event, batch: &[Event], game: &Game, me: Seat) 
             to: ZoneKind::Deck,
             visible_to,
         } => put_back_text(game, me, uid, visible_to[me.index()], batch),
+        Event::LifeTaken { uid, top, .. } => {
+            // The simple log drops the move of the same card, so the line names it when the reader
+            // knows it (face up, or Law's); the opponent's face-down card stays "the top card".
+            let named = batch.iter().any(|e| matches!(*e, Event::Moved { uid: u, visible_to, .. } if u == uid && visible_to[me.index()]));
+            let owner = game.card(uid).owner;
+            let end = if top { "top" } else { "bottom" };
+            let (who, whose) = if owner == me { ("You", "your") } else { ("Your opponent", "their") };
+            if named {
+                let name = &game.db().def(game.card(uid).card).name;
+                format!("{who} added {name}, the {end} card of {whose} Life cards, to {whose} hand.")
+            } else {
+                format!("{who} added the {end} card of {whose} Life cards to {whose} hand.")
+            }
+        }
         Event::DonReturned { seat, n } => {
             let whose = if seat == me {
                 "your"
@@ -73,8 +90,34 @@ pub(crate) fn event_text(event: &Event, batch: &[Event], game: &Game, me: Seat) 
             };
             format!("{n} DON!! on {whose} cards went back to the cost area, rested.")
         }
+        Event::DonToDeck { spot } => {
+            let seat = match spot {
+                DonSpot::Active { seat, .. } | DonSpot::Rested { seat, .. } => seat,
+                DonSpot::Given(uid) => game.card(uid).owner,
+            };
+            let kind = crate::step::don_kind(game, spot);
+            if seat == me {
+                format!("You returned 1 {kind} to your DON!! deck.")
+            } else {
+                format!("Your opponent returned 1 {kind} to their DON!! deck.")
+            }
+        }
+        Event::Frozen { uid } => {
+            let name = &game.db().def(game.card(uid).card).name;
+            format!("{name} will not become active in {} next Refresh Phase.", refresh_of(game.card(uid).owner, me))
+        }
+        Event::DonFrozen { seat } => format!(
+            "One of {} rested DON!! will not become active in {} next Refresh Phase.",
+            if seat == me { "your" } else { "your opponent's" },
+            refresh_of(seat, me)
+        ),
         _ => event.describe(game, me),
     }
+}
+
+/// "your" or "your opponent's", for the owner of what a hold lasts for.
+fn refresh_of(owner: Seat, me: Seat) -> &'static str {
+    if owner == me { "your" } else { "your opponent's" }
 }
 
 /// "You put Mohji at the bottom of your deck." The end is read from where the card lies now:
