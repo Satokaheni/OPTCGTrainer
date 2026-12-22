@@ -1,0 +1,138 @@
+# Your decks on the board: what works, what needs you
+
+Written 2026-12-20, sixth update on 2026-12-22, early morning. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update6.tgz`, the older ones in `.engine-before-update5.tgz` and before.
+
+## What's new
+
+**In the sixth update (2026-12-22, early morning):**
+- **1,107 cards with effects,** 210 more: 173 proven by the 1,200 new sim games (the Life cards, wave 6 and older leftovers, Going Merry and Shanks among them) and 37 of the 38 cards the sim keeps in an older format, proven by 200 sim games of their own.
+- **Each of the 210 was compared with its printed text and the official answers.** Four do a little less than their card in rare moments (EB04-060, OP16-068, OP12-024, OP07-112); they get corrected later.
+- **Repairs the new games showed:** among them a real engine fault, where a Leader's power from the start of the game lasted into the first turn (EB04-001).
+- **An older-format Event whose price can't be paid can still be used,** as the official answers say: it goes to the trash and nothing happens.
+- **Still locked:** Usopp OP10-081 (the sim trashes 1 card from the deck where his card says 2) and Trouble Archipelago OP03-072 (its [Trigger] needs one more sim game). 44 more cards reached the bar only when all games were counted together; they come after their comparison with the print.
+- **Checked before it went in:** every test (the Python ones too), all 5,026 recorded sim games and 2,050 of older sim versions with nothing unexplained, 3,000 games that look for a hidden card being shown, and 1,200 random games with all 210 new cards.
+
+**In the fifth update (2026-12-21, evening):**
+- **897 cards with effects,** 34 more: among them the Leaders Doflamingo (OP14-060) and Teach (OP16-080), Scotch, Octoballoon and This Kingdom is Doomed, which waited for your rules decision.
+- **Reiju (OP07-062) and Shiryu (OP14-048) play as printed,** the first of the cards that follow your rule "the printed card wins".
+- **The card window shows the official texts and corrections,** for example Special Muggy Ball's corrected words and the text of 20 promo cards that had none.
+- **Your rules decision is in:** where the sim breaks a rule, ours keeps it. A Character named by a card counts even at negative power.
+- **Checked before it went in:** every test, all 3,626 recorded sim games and those of two older sim versions with nothing unexplained, 3,000 games that look for a hidden card being shown, and 1,200 random games with the new cards.
+
+**Before, in the fourth update:**
+- **The start:** a splash page (the island at dusk, its library tree lighting up while the card pictures load), then a page with three buttons: **Deck Builder**, **Play** (later) and **Play vs AI**.
+- **Play vs AI:** your deck and the AI's deck side by side with their Leaders. The AI's list has Rocks, Buggy and Random. On the board you still play against the simple bot.
+- **Past games** has its own page, one row per game.
+- **Your deck list** got copies of the AI's four decks at your first start: "Buggy copy", Luffy, Robin and "Rocks copy". They are yours: change or delete them. A deleted copy doesn't come back.
+- **863 cards with effects,** each proven in recorded sim games: 158 more tonight, 435 more than yesterday afternoon. With the 309 cards without an effect that's 1,172 of 3,087.
+- **37 Leaders,** at least one in every color. New tonight: Nico Robin (OP09-062), Silvers Rayleigh (OP12-001), Sabo (OP13-004), Jinbe (OP14-040), Eustass Kid (ST10-003), Monkey.D.Luffy (ST14-001), Ace & Newgate (ST22-001).
+- **An orange "R"** on the board marks a card that can't be rested.
+- **Blackbeard (17 of 17 cards) and Buggy (15 of 15)** are complete. Luffy (10 cards missing) and Robin (15) can't be played yet, and Luffy's deck holds Jewelry Bonney (EB05-001), which its Leader doesn't allow.
+
+Good to know in the deck builder:
+
+| You want to | Do this |
+|---|---|
+| Add a card, add up to 4 | Click, Shift+click |
+| Take one out, take all out | In the deck: click, Shift+click |
+| Read a card | Right click |
+| Undo | Cmd+Z or **Undo** |
+| Bring in a list from the sim or a website | **Paste list** or Cmd+V |
+
+Your decks are in `decks/mine/`. Nothing is thrown away: replaced and deleted decks go to `decks/mine/deleted/`.
+
+## Decided: the rules win
+
+On 2026-12-21 you decided: where the sim breaks a rule of the game, our engine follows the rule. That settles every line of this table.
+
+| | In the sim | In our engine |
+|---|---|---|
+| D024 | When you choose from a trash of more than 10 cards, the ones past the tenth lie face down | The whole trash is face up |
+| D025, wider | A price can be paid in part: "trash 2 cards from the top of your deck" with 1 card left, "DON!! −2" with 1 DON!!, "rest this Stage" when it's rested already (Isle of Women) | Not offered, because the price can't be paid |
+| D026 | Teach (OP13-053) trashes himself while attacking, and the battle goes on without an attacker | The battle ends |
+| D027 | "Trash 2 cards from your hand" with 1 card in hand trashes nothing (Caribou, Zephyr) | That 1 card is trashed |
+| D010, wider | A [Trigger] card already lies in the trash while its effect runs, so it counts itself | It is in no area until it is done |
+| D028 | After the first DON!! of "DON!! −2" you can stop, with half the price paid and no effect | You pay all of it |
+| D029 | For a few cards, you can click the opponent's DON!! when you should choose your own, and nothing happens to it | Only your own can be chosen |
+| D030 | Which DON!! you pay with first depends on their order on the table | One that will stay rested next turn is used last, which is always better for you |
+| D031 | An [End of Your Turn] effect still runs when its Character has left the field before | It doesn't |
+| D033 | A battle ends at once when the attacked card trashes itself, though another effect still waits | The waiting effect runs first, then the battle ends |
+| D036 | "Until the end of your opponent's next turn" given during your opponent's turn ends with that same turn (17 cards) | **Changed:** two official answers (ST21-015, OP01-085) say the sim is right, so ours will end it with that turn too |
+| D037 | Franky (OP09-072): "DON!! −2" with fewer than 4 DON!! on the field takes DON!! but does nothing | The price is paid and the effect happens |
+| D038, D041 | Judge (OP06-062) and four like it: "DON!! −1, you may trash 1 card": after the DON!! you can stop, or start with too few cards in hand | One price: once begun it is paid in full, and with too few cards it isn't offered |
+| D039 | P-111 Nico Robin: asked which effect goes first, though its DON!! can't be paid | Not asked |
+| D040 | When a Counter Event K.O.'s your Character, its [On K.O.] effect starts one step later | It starts as soon as the Event is done (rule 8-6-3) |
+| D042 | Doflamingo (OP14-060), Teach (OP16-080) and a few others: after paying to move an attack, you can still leave it where it is | Once paid, you choose a card |
+| D043 | Counters used before Okama Way (EB01-038) move to the new target | They stay with the card that got them |
+| D044 | A card that can't be rested can still use an ability that rests it as the price, for nothing | It can't be used |
+| D045 | "+cost until the end of your opponent's next turn" ends early when another cost change ends that turn | It lasts as long as it says |
+| D046 | A hit with [Banish] doesn't count for "when you deal damage" | Damage is damage, so it will count once such a card is in |
+| D047 | Gum Gum Giant (OP09-078): choosing nothing ends the whole effect | You still draw 2 cards |
+| D048 | A few effects start a moment after an [On Your Opponent's Attack] effect ended | They start right away |
+| D025, wider again | "Place N cards from your trash at the bottom of your deck" as a price is offered with too few cards in the trash (Perona OP10-092, ST19-004, ST19-005 and four more) | Not offered |
+
+**Text and sim disagree: decided on 2026-12-21.** You chose the printed text for all sixteen locked cards where the sim's data allows more. They stay locked until each has its correction and has been compared with sim games:
+- **Leader the text asks for:** Milky (OP08-032) {Minks}, Insolent Fool!! Stand Down!! (EB03-029) [Boa Hancock], I Will Make Whitebeard the King of the Pirates (OP12-058) a {Whitebeard Pirates} Leader, Lim (EB03-037) boosts only an {ODYSSEY} Leader.
+- **Only your opponent's Characters:** Shiryu (OP14-048), Mont D'Or (ST07-009), Baron Tamago & Pekoms (ST34-005), and for "a Character with a cost of 0" Brook (EB01-045), Baskerville (OP07-087), Ginrummy (OP08-086) and Chopper (P-065).
+- **Only your own cards:** Glorp Web!! (OP11-019).
+- **Exact choice:** Reiju (OP07-062) returns only cost 1, Stussy (EB05-006) takes only the top Life card, Limejuice (OP09-014) chooses only a [Blocker], Kawamatsu (OP06-103) takes only exactly 0 power (the official answer says so).
+
+**The printed card wins, for every card (decided on 2026-12-21).** An official ruling comes first, then the printed card, then the sim. So these get corrected too, once the official answers for their sets are checked:
+- **Thunder Bagua (ST09-015)** lays the Character face up.
+- **Basil Hawkins (OP05-047), Let Us Begin the World of Violence!!! (OP05-059), Luffy (OP05-060), OP05-031, OP05-096, P-060, OP08-054, OP10-058 and Fisher Tiger (OP11-035)** play as printed once their pieces are built.
+- **Orochi (OP17-066)** counts only your own Characters, because his card says "if you have". ST14-014 and EB04-045 count both players', because theirs say "if there is" and "if there are".
+- **Types and attributes** as printed: OP09-068, OP09-039, OP09-040, ST08-009 and EB03-056.
+
+All 819 playable cards nobody had compared with their text yet are compared now. What plays differently is in the list below. Two of these cards are in your own decks: Burgess (OP09-086) in Blackbeard and Buggy (ST25-004) in Buggy. None is in the AI's four decks.
+
+**Playable now, and different from the printed card (to be corrected):**
+- **Special Muggy Ball (OP09-058)** plays right: your opponent chooses, as the official correction says. Only the text we show is still the old one.
+- **Usopp (P-136)** can give his DON!! only to {Straw Hat Crew} Characters. The card says your {Straw Hat Crew} Leader or any one of your Characters.
+- **I'd Never Shoot You!!!! (OP08-017)** can't choose a Leader for its −1000 power, though the card says it can.
+- **Gecko Moria (OP07-042)** saves himself under any Leader, and even from your own effects. The card asks for a {The Seven Warlords of the Sea} Leader and an effect of your opponent's.
+- **Stelly (OP07-006)** lets you keep both cards after the draw. The card says you trash one.
+- **Hack (OP10-051)** also finds {Revolutionary Army} Events and Stages. The card says Characters.
+- **Mr.0 (ST38-001), Leader,** looks at the current cost of the Character he K.O.s. The card says base cost.
+- **Uta (ST11-001), Leader,** always takes the revealed {FILM} card. The card lets you leave it.
+- **Tashigi (ST06-006)** can be used only once per turn. The card has no such limit, which matters if she's set active again.
+- **Same name, spelled differently in the sim:** Mr.2 (OP14-091) can play Mr.2 OP18-049, and Ms. All Sunday (ST38-003) can play OP12-075 and P-144, though their cards say "other than" that name. Kid (P-067) doesn't protect Kid OP05-074.
+- **In rare moments only:** Momonosuke (OP10-028), Garp (OP06-055), Luffy (OP06-013), Domino (EB05-025), Burgess (OP09-086), Tashigi (EB03-018), OP07-076 and Doflamingo (OP10-071).
+- **Salome (OP14-106)** is {Kuja Pirates} in the sim. The official card says {Amazon Lily}.
+- **Buggy (ST25-004), in your Buggy deck,** lacks the type {The Four Emperors}. No card in the game asks for that type yet, so nothing plays wrong.
+- **Six more cards lack a type or have a wrong one:** OP06-078, OP10-078, OP13-039, OP17-037, OP17-069 and EB04-042. The official pictures show our text is right.
+
+Fourteen other promo cards were compared with the publisher's text on 2026-12-21, and they match. For EB06-007, P-122, P-130 and P-151, neither official list has a text to compare. Not playable yet, for other reasons: P-038, EB05-054, OP10-081, OP10-048, OP12-069, OP10-026, OP10-027, P-115 and OP12-073.
+
+X Calibur (OP11-020) plays exactly as printed. Only our text file held the words of another card.
+
+**Where the rules aren't clear, so your decision doesn't settle it:**
+- **Events you can't pay for: settled by the official answers** (OP01-055, OP01-089, OP18-117, OP12-016 to -019). You may always use the Event: you pay its cost and it goes to the trash. Its effect only happens if you can pay the effect's own price; otherwise nothing happens. Our engine still refuses some of these Events and will be changed to allow them.
+- **Carrot (OP08-021)** with no {Minks} Character: the sim lets you press her ability for nothing. Ours doesn't show the button. The rules say nothing about it.
+
+**One change your decision brings:** if a card asks "if you have a [name]", a Character with that name counts even at negative power. The sim doesn't count it, and until now ours followed the sim (nine cards, among them Gaimon EB02-012).
+
+**Coming with the next update: 32 cards** that were proven in the sim games and that play as printed, among them the Leaders Doflamingo (OP14-060) and Teach (OP16-080), and Scotch, Octoballoon and This Kingdom is Doomed. Two of them do a little less than their card in rare moments: This Kingdom is Doomed (OP18-058) can't put your own Character at the bottom of the deck, and Sentomaru's [Trigger] (OP12-104) must K.O. when it can. Both get corrected later, like the others. Going Merry (EB02-041) and Shanks (OP17-022) were proven too, but in games that now stop earlier because of a corrected card, so they wait for the next sim games.
+
+**Locked by name** (`engine/cards/held-back.txt`, 35 cards), because a hidden card could show or a price could be wrong. Among them OP08-054, OP10-058 and Saint Shamrock (OP18-119).
+
+## Choices I made that you can change
+
+- Sanji (P-095) keeps 4000 power and a +2000 counter, as on the official card picture and in the sim. The publisher's card list says 7000 and +1000; I took the picture to be the printed card.
+
+- Play vs AI opens with the two decks of your last game. If a chosen deck is gone, nothing takes its place, and **Start game** says why.
+- Cmd+Z takes back the last change to the deck, even while you type in the search box.
+- Your cards stay when you change the Leader. The ones that don't fit are marked, and one click takes them out.
+- One click pays a DON!!, without a second click to confirm, because "DON!! −10" would take 20 clicks. A double click pays only one. If you'd rather confirm each one, that's a small change.
+- There is no filter for rarity, and sets go by their code. The sim's card list has neither rarity nor set names.
+
+## What nobody could check for you
+
+- A game with a real mouse. Everything was tested by programs and looked at in pictures.
+- Quitting with Cmd+Q while a deck has unsaved changes. A crash was tested, and a closed window should behave the same.
+- On the board, a Character that gained [Banish] or [Double Attack] has no sign for it. Only Blocker has one. Do you want signs for those too?
+
+## What comes next
+
+- **The new playing page** waits for your look, whenever you have time: ten pictures with real cards in `docs/superpowers/specs/2026-12-20-playing-page-pictures/`. It isn't finished or approved before that.
+- **More cards, built and waiting for sim games:** the Life cards (91 cards), wave 6 with Double Attack and saving Characters in battle (103 cards), and the first 38 cards the sim keeps in an older format. **1,200 more games (about 35 minutes) should prove about 180 cards,** likely between 165 and 195; tested on last night's games, this estimate was off by 7. Another 20 games try out the older-format cards, and up to 180 more would prove them. New recordings need your word.
+- **Your alternate card pictures,** one per card, Leaders included, come after the cards.
