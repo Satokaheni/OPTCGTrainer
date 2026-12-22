@@ -6,7 +6,7 @@ use std::io::Write;
 use common::*;
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use optcg_conform::load::{load_games, parse_game};
+use optcg_conform::load::{load_games, parse_game, stamp_games};
 use optcg_conform::run::expand_globs;
 use optcg_core::Seat;
 use optcg_simfmt::RecordVersion;
@@ -43,6 +43,23 @@ fn reads_gz() {
     // The same game as plain JSON and as gz is one game.
     let both = load_games(&[copy, original]);
     assert_eq!(both.games.len(), 1);
+}
+
+/// A run first looks at each file for its game and card set and lets the parsed game go; a file whose content lies
+/// twice counts once (the first), an unreadable one is named apart, and the stamps are ordered by game.
+#[test]
+fn a_first_look_names_each_game_once_and_the_files_it_cannot_read() {
+    let dir = temp_dir("stamps");
+    let original = repo_path_of("runs/rocks_v3/human_games/1000006.json");
+    let copy = dir.join("1000006.json.gz");
+    fs::write(&copy, gz(&fs::read(&original).expect("saved game"))).expect("write gz");
+    let broken = dir.join("broken.json");
+    fs::write(&broken, "not a game").expect("a broken file");
+    let (stamps, unreadable) = stamp_games(&[copy.clone(), original, broken.clone()]);
+    assert_eq!(stamps.len(), 1, "the same game as gz and as plain JSON is one");
+    assert_eq!((stamps[0].game, &stamps[0].path), (1000006, &copy));
+    assert_eq!(unreadable.len(), 1);
+    assert_eq!(unreadable[0].0, broken);
 }
 
 fn repo_path_of(rel: &str) -> std::path::PathBuf {
@@ -125,4 +142,29 @@ fn globs_expand_stars_in_any_part_of_the_path() {
         .expect("glob expands");
     assert_eq!(one.len(), 1);
     assert!(expand_globs(&["/no/such/dir/*.json".to_owned()]).expect("no match is fine").is_empty());
+}
+
+#[test]
+fn deck_texts_and_the_set_are_read_and_written_when_the_file_has_them() {
+    let plain = parse_game("a", recorder_game().to_string().as_bytes()).expect("reads");
+    assert_eq!((plain.deck_texts.clone(), plain.set.clone()), (None, None));
+    assert!(plain.to_value().get("deck_texts").is_none() && plain.to_value().get("set").is_none());
+
+    let mut v = recorder_game();
+    v["deck_texts"] = json!({"0": "1xOP01-001\n50xOP01-016", "1": "1xOP02-001\n50xOP02-013"});
+    v["set"] = json!("1.45b");
+    let g = parse_game("a", v.to_string().as_bytes()).expect("reads");
+    assert_eq!(g.deck_texts.as_ref().map(|t| t[1].as_str()), Some("1xOP02-001\n50xOP02-013"));
+    assert_eq!(g.set.as_deref(), Some("1.45b"));
+    let again = parse_game("a", g.to_value().to_string().as_bytes()).expect("round trip");
+    assert_eq!((again.deck_texts, again.set), (g.deck_texts, g.set));
+
+    for bad in [json!({"0": "x"}), json!("x"), json!({"0": 1, "1": 2})] {
+        let mut v = recorder_game();
+        v["deck_texts"] = bad;
+        assert!(parse_game("a", v.to_string().as_bytes()).is_err());
+    }
+    let mut v = recorder_game();
+    v["set"] = json!(7);
+    assert!(parse_game("a", v.to_string().as_bytes()).is_err());
 }

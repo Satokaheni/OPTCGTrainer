@@ -12,7 +12,8 @@ use std::path::Path;
 
 use optcg_cards::CardDb;
 use optcg_core::effects::ORDER_BASE;
-use optcg_core::{Action, EndReason, Outcome, Seat, Uid};
+use optcg_core::events::Event;
+use optcg_core::{Action, EndReason, Outcome, Seat, Uid, ZoneKind};
 use optcg_simfmt::normalize;
 use serde::Deserialize;
 use serde_json::Value;
@@ -36,6 +37,10 @@ pub struct Entry {
 pub struct EngineEffect {
     pub card: Uid,
     pub card_id: String,
+    /// The ability and step it is at, and the cards picked so far (`Game::effect`).
+    pub action: u8,
+    pub step: u8,
+    pub targets: Vec<Uid>,
 }
 
 /// The step that just put cards at the bottom of a deck, which D003 reads the order of.
@@ -46,10 +51,64 @@ pub struct Ordering {
     pub placed: Vec<(Uid, Seat)>,
 }
 
+/// A [Trigger] card the sim puts in the trash at its effect's first step and the engine only when
+/// the effect ends (D010), and the cards the effect trashed meanwhile: the sim has the card just
+/// before them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TriggerTrash {
+    pub card: Uid,
+    /// The cards that went to a trash while its effect ran, in order.
+    pub with: Vec<Uid>,
+    /// The engine has trashed the card.
+    pub done: bool,
+    /// The card has left the trash since: D010 says nothing of it from then on.
+    pub left: bool,
+}
+
+/// D010's record of the [Trigger] cards used: `used` is the card whose effect the move that gave
+/// `events` started. Every card that goes to a trash until it is trashed itself came after it in
+/// the sim.
+pub fn note_trigger_trash(list: &mut Vec<TriggerTrash>, used: Option<Uid>, events: &[Event]) {
+    if let Some(card) = used {
+        list.push(TriggerTrash { card, with: Vec::new(), done: false, left: false });
+    }
+    if let Some(open) = list.iter_mut().rev().find(|t| !t.done) {
+        for e in events {
+            match e {
+                // The card plays itself, or goes to the hand or the deck: in the sim it was in the
+                // trash for that moment, and it has left. The engine never trashes it, so the
+                // entry would stay open.
+                Event::Played { uid, .. } | Event::Moved { uid, to: ZoneKind::Hand | ZoneKind::Deck, .. }
+                    if *uid == open.card =>
+                {
+                    open.done = true;
+                    open.left = true;
+                    break;
+                }
+                Event::Moved { uid, to: ZoneKind::Trash, .. } => {
+                    if *uid == open.card {
+                        open.done = true;
+                        break;
+                    }
+                    open.with.push(*uid);
+                }
+                _ => {}
+            }
+        }
+    }
+    for t in list.iter_mut().filter(|t| t.done && !t.left) {
+        t.left = events
+            .iter()
+            .any(|e| matches!(e, Event::Moved { uid, from: ZoneKind::Trash, .. } if *uid == t.card));
+    }
+}
+
 /// What a matcher is asked about.
 pub enum Site<'a> {
     /// The recording lists `action` and the engine doesn't offer it.
     RecordedExtra { action: &'a Value },
+    /// The engine offers `action` (in the recording's form) and the recording doesn't list it.
+    EngineExtra { action: &'a Value },
     /// The engine offers a move whose recorded form is `action`. An entry that says the engine must
     /// never offer a move in some situation fails the replay here.
     Forbidden { action: &'a Value },
@@ -80,16 +139,23 @@ pub enum LeftOut {
     OffFieldSick,
     /// D019: power the engine's cards have until the end of the battle.
     BattleBoosts,
+    /// D024: the face-up mark of the trash cards past the tenth of a choice list.
+    TrashOverflow,
+    /// D010: where the sim has a used [Trigger] card in the trash, among the cards its effect trashed.
+    TriggerTrashOrder,
 }
 
 impl LeftOut {
-    pub const ALL: [LeftOut; 2] = [LeftOut::OffFieldSick, LeftOut::BattleBoosts];
+    pub const ALL: [LeftOut; 4] =
+        [LeftOut::OffFieldSick, LeftOut::BattleBoosts, LeftOut::TrashOverflow, LeftOut::TriggerTrashOrder];
 
     /// The engine's table without it, as the recording has it.
     pub fn adjust(self, ctx: &MatchCtx) -> Value {
         match self {
             LeftOut::OffFieldSick => with_recorded_off_field_sick(ctx.recorded_table, ctx.engine_table),
             LeftOut::BattleBoosts => without_battle_boosts(ctx.engine_table, ctx.battle_boosts),
+            LeftOut::TrashOverflow => with_overflow_face_down(ctx.recorded_table, ctx.engine_table),
+            LeftOut::TriggerTrashOrder => with_trigger_cards_placed(ctx.engine_table, ctx.trigger_trash),
         }
     }
 }
@@ -112,6 +178,15 @@ pub struct MatchCtx<'a> {
     pub ordering: Option<&'a Ordering>,
     /// The engine's cards with power until the end of the battle, and how much.
     pub battle_boosts: &'a [(Uid, i32)],
+    /// Every [Trigger] card the engine has used since the follow began, oldest first.
+    pub trigger_trash: &'a [TriggerTrash],
+    /// The same game played on the sim's own cards (`CardDb::as_the_sim`), from before the last
+    /// pick with that pick, gives this recorded decision (D069). False unless asked at a
+    /// `WholeDecision` of a game with such a card.
+    pub sim_line: bool,
+    /// D053: the same game with the sim's reading of "if you have a [name]", played from before the last
+    /// pick, gives the recorded decision. Asked only after the gap search has failed.
+    pub names_line: bool,
     pub site: Site<'a>,
 }
 
@@ -138,6 +213,47 @@ pub const MATCHERS: &[(&str, Matcher)] = &[
     ("D020", d020),
     ("D021", d021),
     ("D022", d022),
+    ("D024", d024),
+    ("D025", d025),
+    ("D026", d026),
+    ("D027", d027),
+    ("D028", d028),
+    ("D029", d029),
+    ("D032", d032),
+    ("D033", d033),
+    ("D034", d034),
+    ("D035", d035),
+    ("D036", d036),
+    ("D037", d037),
+    ("D038", d038),
+    ("D039", d039),
+    ("D040", d040),
+    ("D041", d041),
+    ("D042", d042),
+    ("D043", d043),
+    ("D044", d044),
+    ("D045", d045),
+    ("D046", d046),
+    ("D047", d047),
+    ("D048", d048),
+    ("D049", d049),
+    ("D050", d050),
+    ("D051", d051),
+    ("D052", d052),
+    ("D070", d070),
+    ("D071", d071),
+    ("D060", d060),
+    ("D061", d061),
+    ("D062", d062),
+    ("D063", d063),
+    ("D064", d064),
+    ("D065", d065),
+    ("D066", d066),
+    ("D067", d067),
+    ("D072", d072),
+    ("D068", crate::by_text::d068),
+    ("D069", crate::by_text::d069),
+    ("D053", crate::by_text::d053),
 ];
 
 #[derive(Debug)]
@@ -184,6 +300,7 @@ impl fmt::Debug for Differences {
     }
 }
 
+#[derive(Clone)]
 pub struct Differences {
     entries: Vec<Entry>,
     matchers: Vec<(&'static str, Matcher)>,
@@ -261,16 +378,25 @@ impl Differences {
         self.matchers.iter().find(|(_, m)| m(ctx)).map(|(id, _)| *id)
     }
 
-    /// An entry that ends the replay of a game where it applies: `left_rules`, and D012, whose
-    /// text says the replay stops there.
+    /// An entry that ends the replay of a game where it applies: `left_rules`, D012 and D010 (at the
+    /// [Trigger] effect that counts its own card in the trash), whose text says the replay stops there.
     pub fn stops_game(&self, id: &str) -> bool {
-        id == "D012" || self.entry(id).is_some_and(|e| e.kind == "left_rules")
+        id == "D012" || id == "D010" || id == "D053" || self.entry(id).is_some_and(|e| e.kind == "left_rules")
     }
 
     /// The entry that skips recorded decisions the engine never reaches, and how many. An order
     /// question listing only replacements goes with the prompt its pick starts, if that prompt is
     /// skipped.
     pub fn skip_recorded(&self, ctx: &MatchCtx) -> Option<(&'static str, usize)> {
+        if d039(ctx) {
+            return Some(("D039", 1));
+        }
+        if d041(ctx) {
+            return Some(("D041", 1));
+        }
+        if d071(ctx) {
+            return Some(("D071", 1));
+        }
         if let Some((clicked, listed)) = order_click(&ctx.rec.moves[ctx.index]) {
             if !listed.iter().all(|id| is_replacement_card(ctx.db, id)) {
                 return None;
@@ -294,13 +420,59 @@ impl Differences {
         if id == "D021" {
             return Some((id, ctx.rec.moves.len() - ctx.index));
         }
+        if id == "D032" || id == "D035" {
+            return Some((id, 1));
+        }
         let saver = ctx.recorded_table["effect"]["card"].as_i64()?;
         Some((id, prompt_span(ctx, saver)))
     }
 
+    /// How many decisions the recording must hold before `skip_recorded`'s answer for
+    /// `ctx.index` can't change, unless the game has ended. `None`: it skips nothing there,
+    /// whatever comes. It reads the decision after an order click, a prompt to the first decision
+    /// of another effect card, and (D021) whether the decision is the game's last.
+    pub fn skip_recorded_needs(&self, ctx: &MatchCtx) -> Option<usize> {
+        if d041(ctx) || d071(ctx) {
+            return Some(ctx.index + 1);
+        }
+        if dead_button(ctx.rec, ctx.index) || attackers_counter_window(ctx.rec, ctx.index) || block_window_leftover(ctx.rec, ctx.index) {
+            return Some(ctx.index + 2);
+        }
+        let m = mv(ctx);
+        let order = order_question(m);
+        let only_replacements = order && listed_ids(m).iter().all(|id| is_replacement_card(ctx.db, id));
+        if !only_replacements && replacement_prompt(ctx).is_none() && ctx.outcome.is_none() {
+            return None;
+        }
+        let prompt = ctx.index + usize::from(order);
+        let last_known = if ctx.outcome.is_some() { prompt + 2 } else { 0 };
+        let moves = &ctx.rec.moves;
+        let prompt_known = match moves.get(prompt).map(|p| p.state["effect"]["card"].as_i64()) {
+            None | Some(None) => prompt + 1,
+            Some(Some(saver)) => moves[prompt..]
+                .iter()
+                .position(|m| m.state["effect"]["card"].as_i64() != Some(saver))
+                .map_or(moves.len() + 1, |k| prompt + k + 1),
+        };
+        Some(last_known.max(prompt_known))
+    }
+
     /// The entry that skips the recorded pick, and how many recorded decisions it covers.
     pub fn skip_pick(&self, ctx: &MatchCtx) -> Option<(&'static str, usize)> {
-        self.excuse(ctx).map(|id| (id, if id == "D007" { 2 } else { 1 }))
+        self.excuse(ctx).map(|id| (id, if id == "D007" || id == "D025" { 2 } else { 1 }))
+    }
+
+    /// Whether `skip_pick` could still skip this pick once the decision after next comes: D007's
+    /// attack, whose target the next decision asks.
+    pub fn skip_pick_may_wait(&self, ctx: &MatchCtx) -> bool {
+        ctx.rec.moves.len() < ctx.index + 3 && d007_attack_asking_target(ctx)
+    }
+
+    /// Whether the pick must wait for the decision after next: D025's opening, which the engine
+    /// refuses and so can't play and take back as D007's attack is. Skipped only if the table after
+    /// its Cancel is the table before it.
+    pub fn skip_pick_waits(&self, ctx: &MatchCtx) -> bool {
+        ctx.rec.moves.len() < ctx.index + 3 && d025_opening_cancelled(ctx)
     }
 }
 
@@ -309,13 +481,27 @@ impl Differences {
 /// (`CreateActionChoices` 32507).
 pub fn order_click(m: &crate::load::RecordedMove) -> Option<(&str, Vec<&str>)> {
     let choices = m.state["action_choices"].as_array()?;
-    let handle = |a: &Value| a["card"].as_i64().filter(|&h| kind_of(a) == "click" && h >= i64::from(ORDER_BASE));
-    if !m.state["effect"].is_null() || m.actions.is_empty() || !m.actions.iter().all(|a| handle(a).is_some()) {
+    if !order_question(m) {
         return None;
     }
-    let k = handle(&m.actions[m.chosen])? - i64::from(ORDER_BASE);
+    let k = order_handle(&m.actions[m.chosen])? - i64::from(ORDER_BASE);
     let id = choices.get(usize::try_from(k).ok()?)?["id"].as_str()?;
-    Some((id, choices.iter().filter_map(|c| c["id"].as_str()).collect()))
+    Some((id, listed_ids(m)))
+}
+
+/// A recorded order question, whichever effect its pick starts: no effect is asking, and every
+/// action clicks a waiting effect.
+pub fn order_question(m: &crate::load::RecordedMove) -> bool {
+    m.state["effect"].is_null() && !m.actions.is_empty() && m.actions.iter().all(|a| order_handle(a).is_some())
+}
+
+fn order_handle(a: &Value) -> Option<i64> {
+    a["card"].as_i64().filter(|&h| kind_of(a) == "click" && h >= i64::from(ORDER_BASE))
+}
+
+/// The ids of the waiting effects a recorded decision lists.
+fn listed_ids(m: &crate::load::RecordedMove) -> Vec<&str> {
+    m.state["action_choices"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str()).collect()
 }
 
 /// The run of one player's replacement prompts and order clicks just before the prompt at
@@ -368,7 +554,7 @@ fn headings(md: &str) -> BTreeSet<String> {
 // ---------------------------------------------------------------------------------------------
 // Reading a recorded table.
 
-fn actor_of(table: &Value) -> usize {
+pub(crate) fn actor_of(table: &Value) -> usize {
     table["actor"].as_u64().unwrap_or(0) as usize
 }
 
@@ -376,11 +562,31 @@ fn phase_of(table: &Value) -> &str {
     table["phase"].as_str().unwrap_or_default()
 }
 
-fn kind_of(action: &Value) -> &str {
+pub(crate) fn kind_of(action: &Value) -> &str {
     action["kind"].as_str().unwrap_or_default()
 }
 
-fn is_button(action: &Value, name: &str) -> bool {
+/// The engine's table as the replay compares it: with each thing an entry leaves out of the
+/// comparison taken as the recording has it.
+fn engine_as_compared(ctx: &MatchCtx) -> Value {
+    let mut table = ctx.engine_table.clone();
+    for what in LeftOut::ALL {
+        let now = MatchCtx { engine_table: &table, site: Site::LeftOut(what), ..*ctx };
+        if MATCHERS.iter().any(|(_, m)| m(&now)) {
+            table = what.adjust(&now);
+        }
+    }
+    table
+}
+
+/// Whether the two tables show the same players and the same turn. What else differs is the effect
+/// or the battle an entry is about.
+fn same_players(ctx: &MatchCtx) -> bool {
+    let engine = engine_as_compared(ctx);
+    ["players", "turn", "turn_player"].iter().all(|k| ctx.recorded_table[*k] == engine[*k])
+}
+
+pub(crate) fn is_button(action: &Value, name: &str) -> bool {
     kind_of(action) == "button" && action["button"] == name
 }
 
@@ -388,11 +594,11 @@ fn list<'a>(table: &'a Value, seat: usize, zone: &str) -> &'a [Value] {
     table["players"][seat][zone].as_array().map_or(&[], Vec::as_slice)
 }
 
-const FIELD: [&str; 3] = ["leader", "characters", "stage"];
+pub(crate) const FIELD: [&str; 3] = ["leader", "characters", "stage"];
 const AREAS: [&str; 7] = ["leader", "characters", "stage", "hand", "life", "trash", "deck"];
 
 /// Every card of one area of a seat, the Leader as a list of one.
-fn cards<'a>(table: &'a Value, seat: usize, zone: &str) -> Vec<&'a Value> {
+pub(crate) fn cards<'a>(table: &'a Value, seat: usize, zone: &str) -> Vec<&'a Value> {
     let v = &table["players"][seat][zone];
     match v {
         Value::Array(a) => a.iter().collect(),
@@ -401,12 +607,12 @@ fn cards<'a>(table: &'a Value, seat: usize, zone: &str) -> Vec<&'a Value> {
     }
 }
 
-fn card_uid(c: &Value) -> Option<i64> {
+pub(crate) fn card_uid(c: &Value) -> Option<i64> {
     c["uid"].as_i64()
 }
 
 /// The card with this uid anywhere on the table: its seat, area and the card.
-fn find_card<'a>(table: &'a Value, uid: i64, areas: &[&'static str]) -> Option<(usize, &'static str, &'a Value)> {
+pub(crate) fn find_card<'a>(table: &'a Value, uid: i64, areas: &[&'static str]) -> Option<(usize, &'static str, &'a Value)> {
     (0..2).find_map(|seat| {
         areas.iter().find_map(|&zone| {
             cards(table, seat, zone)
@@ -417,12 +623,27 @@ fn find_card<'a>(table: &'a Value, uid: i64, areas: &[&'static str]) -> Option<(
     })
 }
 
-fn text_of<'a>(db: &'a CardDb, id: &str) -> Option<&'a optcg_cards::CardText> {
-    db.idx(id).and_then(|i| db.def(i).text.as_ref())
+/// What the card's effect data says: a set has no card text, so nothing here may read it.
+fn actions_of<'a>(db: &'a CardDb, id: &str) -> &'a [optcg_cards::v3::Action] {
+    db.idx(id).map_or(&[], |i| &db.def(i).actions)
+}
+
+/// A question of the [Trigger] phase: `Life_ActivateTrigger`, or `Life_DoubleTriggering` for the first
+/// damage of a [Double Attack].
+fn in_trigger_phase(table: &Value) -> bool {
+    matches!(phase_of(table), "Life_ActivateTrigger" | "Life_DoubleTriggering")
 }
 
 fn has_trigger(db: &CardDb, id: &str) -> bool {
-    text_of(db, id).is_some_and(|t| !t.trigger.is_empty())
+    actions_of(db, id).iter().any(|a| a.proc.trigger)
+}
+
+/// A passive action gives [Rush: Character]. A card with the full [Rush] has a setting the engine
+/// doesn't run, so a replay never reaches one.
+fn has_rush_character(db: &CardDb, id: &str) -> bool {
+    actions_of(db, id)
+        .iter()
+        .any(|a| a.proc.passive && a.steps.first().is_some_and(|s| s.effect.rush_characters))
 }
 
 fn mv<'a>(ctx: &'a MatchCtx) -> &'a crate::load::RecordedMove {
@@ -500,14 +721,30 @@ fn d002_situation(ctx: &MatchCtx, action: &Value) -> bool {
     let Some(attacker) = list(t, me, "characters").iter().find(|c| card_uid(c) == Some(uid)) else {
         return false;
     };
-    let rush_character_only = attacker["id"]
-        .as_str()
-        .and_then(|id| text_of(ctx.db, id))
-        .is_some_and(|text| text.effect.contains("[Rush: Character]") && !text.effect.contains("[Rush]"));
-    attacker["sick"] == true
+    let rush_character_only = attacker["id"].as_str().is_some_and(|id| has_rush_character(ctx.db, id));
+    // "Can also attack active Characters" lets it reach one (sim `CardCanAttackActive` 10352): with a card of
+    // its owner's in play or in the trash that gives it, the missing attack is the engine's fault, not D002.
+    !marks_attackers(ctx, me)
+        && attacker["sick"] == true
         && attacker["silenced"] == false
         && rush_character_only
         && list(t, 1 - me, "characters").iter().all(|c| c["rested"] == false)
+}
+
+/// An effect of `seat`'s own card that gives "can also attack active Characters" ran earlier in this turn, up to the
+/// decision now: the attacker may have been marked (a Character's [On Play] or [When Attacking], an Event's
+/// [Main]). A marker that only lies in a trash or a hand marks nothing.
+fn marks_attackers(ctx: &MatchCtx, seat: usize) -> bool {
+    let turn = &ctx.recorded_table["turn"];
+    ctx.rec.moves[..=ctx.index].iter().rev().take_while(|m| m.state["turn"] == *turn).any(|m| {
+        let Some(uid) = m.state["effect"]["card"].as_i64() else { return false };
+        find_card(&m.state, uid, &AREAS).is_some_and(|(owner, _, c)| {
+            owner == seat
+                && c["id"].as_str().is_some_and(|id| {
+                    actions_of(ctx.db, id).iter().flat_map(|a| &a.steps).any(|s| s.effect.gain_can_attack_active)
+                })
+        })
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -606,7 +843,8 @@ fn d004(ctx: &MatchCtx) -> bool {
     let mut adjusted = et.clone();
     adjusted["players"][first]["life"] = rt["players"][first]["life"].clone();
     adjusted["players"][first]["deck"] = rt["players"][first]["deck"].clone();
-    adjusted == *rt
+    // The Leader and Characters whose passive counts Life show what the 5 placed Life give.
+    with_life_gifts(ctx, &mut adjusted, first, 0, placed) && adjusted == *rt
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -640,16 +878,22 @@ fn d007_situation(ctx: &MatchCtx, action: &Value) -> bool {
 
 /// The attack pick, then Cancel at the target, then the table as it was before the attack.
 fn d007_attack_then_cancel(ctx: &MatchCtx) -> bool {
-    let m = mv(ctx);
-    let Some(chosen) = m.actions.get(m.chosen) else { return false };
     let Some(selecting) = ctx.rec.moves.get(ctx.index + 1) else { return false };
     let cancelled = selecting.actions.get(selecting.chosen).is_some_and(|a| is_button(a, "Cancel"));
-    kind_of(chosen) == "attack"
-        && phase_of(ctx.recorded_table) == "PlayerTurn_Action"
-        && phase_of(&selecting.state) == "Attack_SelectingTarget"
+    d007_attack_asking_target(ctx)
         && cancelled
         && later_table(ctx, 2).as_ref() == Some(ctx.recorded_table)
         && sim_agrees_nothing_changed(ctx, 2)
+}
+
+/// The attack pick at the main phase, and the next decision asks its target.
+fn d007_attack_asking_target(ctx: &MatchCtx) -> bool {
+    let m = mv(ctx);
+    let Some(chosen) = m.actions.get(m.chosen) else { return false };
+    let Some(selecting) = ctx.rec.moves.get(ctx.index + 1) else { return false };
+    kind_of(chosen) == "attack"
+        && phase_of(ctx.recorded_table) == "PlayerTurn_Action"
+        && phase_of(&selecting.state) == "Attack_SelectingTarget"
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -660,7 +904,7 @@ fn d008(ctx: &MatchCtx) -> bool {
         return false;
     }
     let (rt, et) = (ctx.recorded_table, ctx.engine_table);
-    if phase_of(rt) != "Life_ActivateTrigger" || !rt["effect"].is_null() {
+    if !in_trigger_phase(rt) || !rt["effect"].is_null() {
         return false;
     }
     let seat = actor_of(rt);
@@ -682,46 +926,649 @@ fn d008(ctx: &MatchCtx) -> bool {
     if let Some(hand) = adjusted["players"][seat]["hand"].as_array_mut() {
         hand.push(in_hand.clone());
     }
-    adjusted == *rt
+    // A passive that counts Life sees one card fewer in the sim.
+    let engine_life = list(et, seat, "life").len();
+    with_life_gifts(ctx, &mut adjusted, seat, engine_life, engine_life - 1) && adjusted == *rt
 }
 
 // ---------------------------------------------------------------------------------------------
 // D010 Where a [Trigger] card is while its effect runs
 
 fn d010(ctx: &MatchCtx) -> bool {
+    match ctx.site {
+        Site::LeftOut(LeftOut::TriggerTrashOrder) => d010_after_the_effect(ctx),
+        Site::Table => d010_during_the_effect(ctx),
+        Site::RecordedExtra { action } => d010_pick_of_the_trigger_card(ctx, action),
+        Site::WholeDecision => d010_trash_count(ctx),
+        _ => false,
+    }
+}
+
+/// A [Trigger] effect that needs N cards in the trash (OP15-097: 10 or more) counts the card
+/// itself in the sim, which has it in the trash already. In the engine the card is in no area, so
+/// with N - 1 other cards the effect does nothing and ends, while the recording goes on with it.
+/// Only that: the recorded trash with the card has N or more and without it fewer, and the effect
+/// is the card's [Trigger], at a step that asks for the count, and the players are the same in both
+/// tables, the engine having trashed the card as its effect ended. The replay stops there.
+fn d010_trash_count(ctx: &MatchCtx) -> bool {
+    let rt = ctx.recorded_table;
+    if ctx.engine_effect.is_some() || !in_trigger_phase(rt) || !same_players(ctx) {
+        return false;
+    }
+    let (Some(uid), Some(step)) = (rt["effect"]["card"].as_i64(), rt["effect"]["step"].as_u64()) else { return false };
+    let trash = list(rt, usize::from(uid < 0), "trash");
+    let Some(id) = trash.iter().find(|c| card_uid(c) == Some(uid)).and_then(|c| c["id"].as_str()) else { return false };
+    let need = actions_of(ctx.db, id)
+        .iter()
+        .find(|a| a.proc.trigger)
+        .and_then(|a| a.steps.get(step as usize))
+        .map_or(0, |s| usize::from(s.details.trash_x_or_more));
+    need > 0 && trash.len() >= need && trash.len() - 1 < need
+}
+
+/// While a [Trigger] effect chooses cards from the trash, the sim lists the card being used
+/// among them (it is already in the trash there), and the engine, which holds it in no area, does
+/// not. Only that pick, only for the card whose effect resolves, and only while the recorded
+/// trash has it and the list of cards to choose from holds it.
+fn d010_pick_of_the_trigger_card(ctx: &MatchCtx, action: &Value) -> bool {
+    if kind_of(action) != "click" || !in_trigger_phase(ctx.recorded_table) {
+        return false;
+    }
+    let Some(trigger) = resolving_trigger(ctx) else { return false };
+    let uid = i64::from(trigger.card);
+    action["card"].as_i64() == Some(uid)
+        && list(ctx.recorded_table, seat_of_uid(trigger.card), "trash")
+            .iter()
+            .any(|c| card_uid(c) == Some(uid) && c["id"] == trigger.card_id.as_str())
+        && ctx.recorded_table["shown"].as_array().is_some_and(|shown| shown.iter().any(|c| card_uid(c) == Some(uid)))
+}
+
+/// After the effect: the engine trashed the card last, the sim before the cards the effect trashed
+/// that are still there, and every later card goes after both. The engine's table is taken with
+/// the card there; whatever else differs is for the table check, which this can't excuse.
+fn d010_after_the_effect(ctx: &MatchCtx) -> bool {
+    with_trigger_cards_placed(ctx.engine_table, ctx.trigger_trash) != *ctx.engine_table
+}
+
+/// `engine` with each used [Trigger] card, trashed last by the engine, just before the first of
+/// the cards its effect trashed that are still in the trash, in the trash and in a list of trash
+/// cards to choose from.
+pub fn with_trigger_cards_placed(engine: &Value, used: &[TriggerTrash]) -> Value {
+    let mut out = engine.clone();
+    for t in used.iter().filter(|t| t.done && !t.left && !t.with.is_empty()) {
+        let Some(trash) = out["players"][seat_of_uid(t.card)]["trash"].as_array_mut() else { continue };
+        let Some(at) = trash.iter().position(|c| card_uid(c) == Some(i64::from(t.card))) else { continue };
+        let card = trash.remove(at);
+        let to = place_trigger_at(trash, &t.with, at);
+        trash.insert(to, card);
+        // A list of cards to choose from the trash is in the trash's order.
+        if let Some(shown) = out["shown"].as_array_mut()
+            && let Some(at) = shown.iter().position(|c| card_uid(c) == Some(i64::from(t.card)))
+        {
+            let card = shown.remove(at);
+            let to = place_trigger_at(shown, &t.with, at);
+            shown.insert(to, card);
+        }
+    }
+    out
+}
+
+/// While the effect runs.
+fn d010_during_the_effect(ctx: &MatchCtx) -> bool {
+    let (rt, et) = (ctx.recorded_table, ctx.engine_table);
+    let mut adjusted = et.clone();
+    let mut changed = false;
+    if in_trigger_phase(rt)
+        && let Some(trigger) = resolving_trigger(ctx)
+    {
+        // The card is in no area for the engine and last in the trash, or before the cards its
+        // effect trashed since, for the sim; with it the trash count is one more.
+        let owner = seat_of_uid(trigger.card);
+        let uid = i64::from(trigger.card);
+        let Some(card) = list(rt, owner, "trash").iter().find(|c| card_uid(c) == Some(uid) && c["id"] == trigger.card_id.as_str())
+        else {
+            return false;
+        };
+        let with = ctx.trigger_trash.iter().find(|t| t.card == trigger.card && !t.done).map_or(&[][..], |t| &t.with);
+        let before = list(et, owner, "trash").len();
+        let Some(trash) = adjusted["players"][owner]["trash"].as_array_mut() else { return false };
+        place_trigger(trash, card.clone(), with);
+        // A step that chooses from the trash lists the card there too, where the recording has it.
+        if let Some(at) = rt["shown"].as_array().into_iter().flatten().position(|c| card_uid(c) == Some(uid))
+            && let Some(shown) = adjusted["shown"].as_array_mut()
+        {
+            shown.insert(at.min(shown.len()), card.clone());
+        }
+        add_trash_power(ctx, &mut adjusted, owner, before);
+        add_trash_threshold(ctx, &mut adjusted, owner, before);
+        changed = true;
+    }
+    changed && adjusted == *rt
+}
+
+fn seat_of_uid(uid: Uid) -> usize {
+    usize::from(uid < 0)
+}
+
+/// The [Trigger] card the engine is using whose effect is asking now, or an effect that interrupts
+/// it, such as a replacement, or the order between such effects.
+fn resolving_trigger<'a>(ctx: &'a MatchCtx) -> Option<&'a EngineEffect> {
+    let own = ctx
+        .engine_effect
+        .filter(|e| ctx.recorded_table["effect"]["card"].as_i64() == Some(i64::from(e.card)) && has_trigger(ctx.db, &e.card_id));
+    ctx.resolving_trigger.or(own).filter(|t| has_trigger(ctx.db, &t.card_id))
+}
+
+/// `card` in `trash` where the sim has it: just before the first card of `with` that is there,
+/// else last.
+fn place_trigger(trash: &mut Vec<Value>, card: Value, with: &[Uid]) {
+    let at = place_trigger_at(trash, with, trash.len());
+    trash.insert(at, card);
+}
+
+/// The place in `trash` before the first card of `with` among its first `end` cards, else `end`.
+fn place_trigger_at(trash: &[Value], with: &[Uid], end: usize) -> usize {
+    trash[..end]
+        .iter()
+        .position(|c| with.iter().any(|&u| card_uid(c) == Some(i64::from(u))))
+        .unwrap_or(end)
+}
+
+/// Whether a passive of a Character is in force, as far as the table shows: the Character isn't
+/// negated (a `temp` effect is kept) and its owner's Leader has the type or name it asks for.
+fn passive_in_force(db: &CardDb, action: &optcg_cards::v3::Action, negated: bool, leader_id: &str) -> bool {
+    let p = &action.proc;
+    let leader = db.idx(leader_id).map(|i| db.def(i));
+    !(negated && !action.temp)
+        && (p.leader_category_required.is_empty()
+            || leader.is_some_and(|d| p.leader_category_required.iter().any(|c| d.categories.contains(c))))
+        && (p.leader_name_required.is_empty()
+            || leader.is_some_and(|d| {
+                p.leader_name_required.iter().any(|n| d.name == *n || d.extra_names.contains(n))
+            }))
+}
+
+/// A card in the trash adds to the power of the owner's cards that count it (+1000 for every
+/// `passive_1k_per_x_trash` cards in the trash): where the recorded power is the engine's plus
+/// exactly that, it is that.
+fn add_trash_power(ctx: &MatchCtx, adjusted: &mut Value, owner: usize, before: usize) {
+    let leader = adjusted["players"][owner]["leader"]["id"].as_str().unwrap_or_default().to_owned();
+    for zone in ["leader", "characters"] {
+        let slots: Vec<&mut Value> = match &mut adjusted["players"][owner][zone] {
+            Value::Array(a) => a.iter_mut().collect(),
+            Value::Null => Vec::new(),
+            one => vec![one],
+        };
+        for c in slots {
+            let (Some(id), Some(uid), Some(power)) = (c["id"].as_str(), card_uid(c), c["power"].as_i64()) else { continue };
+            let negated = c["silenced"] == true;
+            let gain: i64 = actions_of(ctx.db, id)
+                .iter()
+                .filter(|a| passive_in_force(ctx.db, a, negated, &leader))
+                .flat_map(|a| &a.steps)
+                .map(|s| i64::from(s.effect.passive_1k_per_x_trash))
+                .filter(|&per| per > 0)
+                .map(|per| 1000 * ((before as i64 + 1) / per - before as i64 / per))
+                .sum();
+            let recorded = find_card(ctx.recorded_table, uid, &FIELD).and_then(|(_, _, r)| r["power"].as_i64());
+            if gain != 0 && recorded == Some(power + gain) {
+                c["power"] = (power + gain).into();
+            }
+        }
+    }
+}
+
+/// A passive of the owner's field that waits only for N cards in the trash, which the sim reaches
+/// one card early while a [Trigger] effect runs (it has the used card in the trash): the engine's
+/// `before` cards are N - 1 and the sim's N. What the tables show of it is the card's own power and
+/// the cost of the Characters the passive's target matches (OP14-086: +1000 power, +2 cost for
+/// "Baroque Works" Characters). Rush, [Blocker] and what can't be removed show in the options, not
+/// here. A table is changed only where the recording says exactly that much more, so any other
+/// difference is left for the table check.
+fn add_trash_threshold(ctx: &MatchCtx, adjusted: &mut Value, owner: usize, before: usize) {
+    let turns_on = |a: &optcg_cards::v3::Action| {
+        let p = &a.proc;
+        p.passive
+            && usize::from(p.trash_x_or_more) == before + 1
+            && !(p.your_turn || p.opponent_turn || p.active || p.rested)
+            && p.don_x == 0
+            && p.hand_x_or_less == 0
+            && p.leader_category_required.is_empty()
+            && p.leader_name_required.is_empty()
+    };
+    let leader = adjusted["players"][owner]["leader"]["id"].as_str().unwrap_or_default().to_owned();
+    let sources: Vec<(String, bool)> = FIELD
+        .iter()
+        .flat_map(|&zone| cards(adjusted, owner, zone))
+        .filter_map(|c| Some((c["id"].as_str()?.to_owned(), c["silenced"] == true)))
+        .collect();
+    for zone in ["leader", "characters"] {
+        let Some(slots): Option<Vec<&mut Value>> = (match &mut adjusted["players"][owner][zone] {
+            Value::Array(a) => Some(a.iter_mut().collect()),
+            Value::Null => None,
+            one => Some(vec![one]),
+        }) else {
+            continue;
+        };
+        for c in slots {
+            let (Some(id), Some(uid)) = (c["id"].as_str().map(str::to_owned), card_uid(c)) else { continue };
+            let (Some(power), Some(cost)) = (c["power"].as_i64(), c["cost"].as_i64()) else { continue };
+            let negated = c["silenced"] == true;
+            let on_character = zone == "characters";
+            let target_def = ctx.db.idx(&id).map(|i| ctx.db.def(i));
+            let power_gain: i64 = actions_of(ctx.db, &id)
+                .iter()
+                .filter(|a| turns_on(a) && passive_in_force(ctx.db, a, negated, &leader))
+                .filter_map(|a| a.steps.first())
+                .map(|s| i64::from(s.effect.passive_power_change))
+                .sum();
+            let cost_gain: i64 = if on_character {
+                sources
+                    .iter()
+                    .filter_map(|(source, negated)| {
+                        actions_of(ctx.db, source)
+                            .iter()
+                            .filter(|a| turns_on(a) && passive_in_force(ctx.db, a, *negated, &leader))
+                            .filter_map(|a| a.steps.first())
+                            .find(|s| s.effect.ally_field_cost_change != 0 && target_def.is_some_and(|d| matches_cost_target(d, s)))
+                            .map(|s| i64::from(s.effect.ally_field_cost_change))
+                    })
+                    .sum()
+            } else {
+                0
+            };
+            let recorded = find_card(ctx.recorded_table, uid, &FIELD);
+            let (rp, rc) = (
+                recorded.as_ref().and_then(|(_, _, r)| r["power"].as_i64()),
+                recorded.as_ref().and_then(|(_, _, r)| r["cost"].as_i64()),
+            );
+            // The passive turns on whole: a card with only one of its gains in the recording is a
+            // difference of another kind.
+            let whole = (power_gain == 0 || rp == Some(power + power_gain)) && (cost_gain == 0 || rc == Some(cost + cost_gain));
+            if whole {
+                c["power"] = (power + power_gain).into();
+                c["cost"] = (cost + cost_gain).into();
+            }
+        }
+    }
+}
+
+/// Whether the first target of a passive's step accepts the Character `def`: the kinds it names (a
+/// Character), its categories and its colours. A target with a condition this doesn't read is not
+/// matched, so a card the target may refuse is never excused.
+fn matches_cost_target(def: &optcg_cards::CardDef, step: &optcg_cards::v3::Step) -> bool {
+    let Some(t) = step.targets.first() else { return true };
+    let plain = t.cost_or_less == 0
+        && t.cost_or_more == 0
+        && !t.cost_zero
+        && t.original_cost_or_less == 0
+        && t.power_x_or_less == 0
+        && t.power_x_or_more == 0
+        && t.original_power_x_or_less == 0
+        && t.only_names.is_empty()
+        && t.not_names.is_empty()
+        && t.name_overrides.is_empty()
+        && !t.active_only
+        && !t.rested_only
+        && !t.not_self
+        && !t.has_trigger;
+    plain
+        && t.deployed_character
+        && (t.only_categories.is_empty() || t.only_categories.iter().any(|c| def.categories.contains(c)))
+        && (t.only_colors.is_empty() || def.colors.iter().any(|&col| t.only_colors.contains(&(col as u8))))
+        && (t.only_types.is_empty() || t.only_types.contains(&1))
+}
+
+// ---------------------------------------------------------------------------------------------
+// D042 The redirect that can be declined after it was paid for
+// D043 A counter given before a redirect stays with the card it was given to
+// D044 A card that can't be rested pays an ability that rests it for nothing
+// D046 A hit with [Banish] queues no "when you deal damage" effect
+// D049 A Life card turned face up as a price is not turned again when none is face down on top
+
+/// The recording lists `SelectFriendlyTargets` at the redirect's choice with nothing chosen
+/// (EB01-038, OP14-060, OP16-080: `BecomeDefenderCharacter`, `NoCancel`, not `Required`, no `FullTargetsRequired`),
+/// and the engine, at the same card and step, lists only the cards to pick. The engine must not list
+/// it where a card can be picked. A recorded press of it stops the replay (follow.rs): the sim's
+/// attack stays as it was, which the engine's choice has no way to reach. Read from the card's data
+/// and the table's effect.
+fn d042(ctx: &MatchCtx) -> bool {
+    match &ctx.site {
+        Site::RecordedExtra { action } => {
+            let (rec, eng) = (&ctx.recorded_table["effect"], &ctx.engine_table["effect"]);
+            rec["card"] == eng["card"] && rec["step"] == eng["step"] && d042_step(ctx, ctx.recorded_table, action)
+        }
+        Site::Forbidden { action } => {
+            ctx.engine_options.iter().any(|o| matches!(o, Action::Pick(_))) && d042_step(ctx, ctx.engine_table, action)
+        }
+        _ => false,
+    }
+}
+
+/// `action` is the Select button and `table`'s effect is at a redirect step the player may leave.
+fn d042_step(ctx: &MatchCtx, table: &Value, action: &Value) -> bool {
+    let (Some(uid), Some(step)) = (table["effect"]["card"].as_i64(), table["effect"]["step"].as_u64()) else {
+        return false;
+    };
+    is_button(action, "SelectFriendlyTargets")
+        && find_card(table, uid, &AREAS).and_then(|(_, _, c)| c["id"].as_str()).is_some_and(|id| {
+            actions_of(ctx.db, id).iter().any(|a| {
+                a.steps.get(step as usize).is_some_and(|s| {
+                    s.effect.become_defender_character
+                        && s.details.no_cancel
+                        && !s.details.required
+                        && !s.details.full_targets_required.contains(&0)
+                })
+            })
+        })
+}
+
+/// No recording has EB01-038 used after a counter, so nothing is excused yet.
+fn d043(_: &MatchCtx) -> bool {
+    false
+}
+
+/// No recording has a "cannot be rested" card, so nothing is excused yet.
+fn d044(_: &MatchCtx) -> bool {
+    false
+}
+
+/// Nothing is built for D046 and no card that reads it can be played, so nothing is excused.
+fn d046(_: &MatchCtx) -> bool {
+    false
+}
+
+/// No recording has two flips of one top card, so nothing is excused yet (D049).
+fn d049(_: &MatchCtx) -> bool {
+    false
+}
+
+/// D060 to D063 are applied inside an old-format span, by `old_format`, which counts each use. No
+/// recording has an old card yet, so nothing else is excused: a difference that these entries
+/// don't cover stays a failure.
+fn d060(_: &MatchCtx) -> bool {
+    false
+}
+
+fn d061(_: &MatchCtx) -> bool {
+    false
+}
+
+/// An old Event or ability the engine lists and the sim doesn't, for one of the reasons the sim's offer
+/// check gives. (1) 27743: its price rests N Characters and the player has fewer than N untapped ones.
+/// The engine pays the Event first and offers it, as D025 says of the newer prices it can't count; the
+/// sim doesn't list it. (2) 27663: it K.O.s a Character of cost N or less (`KOCostOrLess`), which the
+/// sim can't choose nobody for (`ActionCanChooseNoTarget`), and the opponent has no Character of cost N
+/// or less (rested or not, as `CharacterCostXOrLessExists` reads it). The engine offers it, as "up to
+/// 1" may take nobody and its price, trashing itself, can be paid (CR 8-3-1-3 isn't met). The hand
+/// count of 27640 and the targets of 27655 are written from the first table that shows them.
+fn d062(ctx: &MatchCtx) -> bool {
+    let Site::EngineExtra { action } = ctx.site else { return false };
+    if kind_of(action) != "ability" {
+        return false;
+    }
+    let (Some(uid), Some(choice)) = (action["card"].as_i64(), action["choice"].as_u64()) else { return false };
+    let rt = ctx.recorded_table;
+    let Some((seat, _, card)) = find_card(rt, uid, &["hand", "characters", "stage", "leader"]) else { return false };
+    let Some(def) = card["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else { return false };
+    let Some(act) = def.legacy.then(|| def.actions.get(choice as usize)).flatten() else { return false };
+    let price = act.steps.iter().find(|s| s.details.required && s.effect.rest && s.targets.first().is_some_and(|t| t.friendly_only && t.deployed_character));
+    if let Some(n) = price.and_then(|s| s.targets.first()).map(|t| usize::from(t.target_count)) {
+        let untapped = rt["players"][seat]["characters"].as_array().map_or(0, |c| c.iter().filter(|c| c["rested"] == false).count());
+        return untapped < n;
+    }
+    let ko = act.steps.iter().find(|s| s.effect.ko_card && s.targets.first().is_some_and(|t| t.enemy_only && t.deployed_character && t.cost_or_less > 0));
+    if let Some(n) = ko.and_then(|s| s.targets.first()).map(|t| i64::from(t.cost_or_less)) {
+        let foes = rt["players"][1 - seat]["characters"].as_array().cloned().unwrap_or_default();
+        return foes.iter().all(|c| c["cost"].as_i64().is_none_or(|cost| cost > n));
+    }
+    false
+}
+
+fn d063(_: &MatchCtx) -> bool {
+    false
+}
+
+/// An old effect given up after a pick (D065) is a span that `old_format` stops by itself.
+fn d065(_: &MatchCtx) -> bool {
+    false
+}
+
+/// D066 and D067 are applied inside an old-format span, by `old_format` and the follow.
+fn d066(_: &MatchCtx) -> bool {
+    false
+}
+
+fn d067(_: &MatchCtx) -> bool {
+    false
+}
+
+/// D072 stops the game inside an old-format span, in the follow (`left_rules`).
+fn d072(_: &MatchCtx) -> bool {
+    false
+}
+
+/// None of the first old cards has a negatable passive (D064); the matcher is written with the first.
+fn d064(_: &MatchCtx) -> bool {
+    false
+}
+
+/// D050: Carrot's [Activate: Main] with no {Minks} Character (the sim offers it, and it does nothing).
+fn d050(ctx: &MatchCtx) -> bool {
+    match &ctx.site {
+        Site::RecordedExtra { action } | Site::Forbidden { action } => d050_situation(ctx, action),
+        Site::NoEffectPick => d050_press(ctx),
+        _ => false,
+    }
+}
+
+/// The press of her ability changed no table: the next decision is the same table with the same options
+/// and no new line. The sim's `last_noop` isn't asked, as it is for D001: of the 510 recorded presses that
+/// changed no table, every one has `last_noop` false, so the sim's own signature moves though nothing
+/// shown does.
+fn d050_press(ctx: &MatchCtx) -> bool {
+    let m = mv(ctx);
+    let (Some(chosen), Some(next)) = (m.actions.get(m.chosen), ctx.rec.moves.get(ctx.index + 1)) else { return false };
+    d050_situation(ctx, chosen)
+        && later_table(ctx, 1).as_ref() == Some(ctx.recorded_table)
+        && next.actions == m.actions
+        && next.log.is_empty()
+}
+
+fn d050_situation(ctx: &MatchCtx, action: &Value) -> bool {
+    let t = ctx.recorded_table;
+    if kind_of(action) != "ability" || phase_of(t) != "PlayerTurn_Action" {
+        return false;
+    }
+    let seat = actor_of(t);
+    let leader = &t["players"][seat]["leader"];
+    let minks = |c: &&Value| {
+        c["id"].as_str().and_then(|id| ctx.db.idx(id)).is_some_and(|i| ctx.db.def(i).categories.contains(&17))
+    };
+    leader["id"] == "OP08-021"
+        && action["card"].as_i64().is_some_and(|c| card_uid(leader) == Some(c))
+        && !cards(t, seat, "characters").iter().any(minks)
+}
+
+/// D070: an Event of the hand whose [Main] rests the DON!! of its cost in its first step, with a cost of
+/// less in the data (EB04-060: cost 0 and `DonTap` 2). The sim lists it with fewer active DON!! than that.
+fn d070(ctx: &MatchCtx) -> bool {
+    match &ctx.site {
+        Site::RecordedExtra { action } | Site::Forbidden { action } => d070_situation(ctx, action),
+        _ => false,
+    }
+}
+
+fn d070_situation(ctx: &MatchCtx, action: &Value) -> bool {
+    let t = ctx.recorded_table;
+    if kind_of(action) != "ability" || phase_of(t) != "PlayerTurn_Action" || !t["effect"].is_null() {
+        return false;
+    }
+    let seat = actor_of(t);
+    let Some(card) = action["card"].as_i64().and_then(|uid| list(t, seat, "hand").iter().find(|c| card_uid(c) == Some(uid))) else {
+        return false;
+    };
+    let Some(def) = card["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else { return false };
+    let price = actions_of(ctx.db, &def.id)
+        .iter()
+        .find(|a| a.proc.activate_main)
+        .and_then(|a| a.steps.first())
+        .filter(|s| s.effect.trash_self && !s.details.required)
+        .map_or(0, |s| s.effect.don_tap);
+    def.kind == optcg_cards::CardKind::Event
+        && i16::from(price) > i16::from(def.cost)
+        && t["players"][seat]["don_active"].as_u64().is_some_and(|n| n < u64::from(price))
+}
+
+/// D071: the recording asks "use this?" for an [On Play], [On K.O.] or [When Attacking] whose next step
+/// returns DON!! (a required "DON!! -N" with full targets) and the owner has fewer than N on the field,
+/// for the abilities of the kind the phase asks (main phase: [On Play] and [On K.O.]; a battle: [When Attacking]).
+/// The engine queues no such effect (D025). Only that question: the owner's own prompt of step 0, which
+/// offers Cancel and the "use" button and nothing else, of a card of the owner's field.
+fn d071(ctx: &MatchCtx) -> bool {
+    let t = ctx.recorded_table;
+    if !matches!(ctx.site, Site::RecordedOnly) {
+        return false;
+    }
+    let (Some(uid), Some(0)) = (t["effect"]["card"].as_i64(), t["effect"]["step"].as_u64()) else { return false };
+    if ctx.engine_effect.is_some_and(|e| i64::from(e.card) == uid) {
+        return false;
+    }
+    if t["effect"]["targets"].as_array().is_none_or(|x| !x.is_empty()) {
+        return false;
+    }
+    let Some((seat, _, card)) = find_card(t, uid, &FIELD) else { return false };
+    let options = &mv(ctx).actions;
+    let only_asking = options.len() == 2 && options.iter().all(|a| is_button(a, "Cancel") || is_button(a, "UseV3OnPlay"));
+    let on_field = cards(t, seat, "characters")
+        .into_iter()
+        .chain(cards(t, seat, "leader"))
+        .map(|c| c["don"].as_u64().unwrap_or(0))
+        .sum::<u64>()
+        + t["players"][seat]["don_active"].as_u64().unwrap_or(0)
+        + t["players"][seat]["don_rested"].as_u64().unwrap_or(0);
+    only_asking
+        && actor_of(t) == seat
+        && card["id"].as_str().is_some_and(|id| {
+            // The table doesn't name the ability: the phase says which kind of effect asks (the main
+            // phase an [On Play] or [On K.O.], a battle a [When Attacking]), and every ability of that
+            // kind that opens with "use this?" must have the shape and not be payable.
+            let main = phase_of(t) == "PlayerTurn_Action";
+            let asked = |a: &&optcg_cards::v3::Action| {
+                let p = &a.proc;
+                (if main { p.on_play || p.on_ko } else { p.on_attack }) && a.steps.first().is_some_and(|s| s.details.confirm_action)
+            };
+            let unpayable = |a: &optcg_cards::v3::Action| {
+                a.steps.get(1).is_some_and(|price| {
+                    price.effect.don_minus > 0
+                        && price.details.required
+                        && !price.details.full_targets_required.is_empty()
+                        && on_field < u64::from(price.effect.don_minus)
+                })
+            };
+            let kind: Vec<_> = actions_of(ctx.db, id).iter().filter(asked).collect();
+            !kind.is_empty() && kind.iter().all(|a| unpayable(a))
+        })
+}
+
+/// No recording has a Slam Gibson against a replacement that is declined, so nothing is excused yet (D051).
+fn d051(_: &MatchCtx) -> bool {
+    false
+}
+
+/// No recording has a saved Character beside one that waits for the other player's K.O., so nothing is
+/// excused yet (D052).
+fn d052(_: &MatchCtx) -> bool {
+    false
+}
+
+// ---------------------------------------------------------------------------------------------
+// D045 A cost gift until the end of the opponent's next turn is dropped at its owner's end of turn
+
+/// The sim zeroes `iCostChangeToOppEnd` of a Character at its owner's end of turn when a cost change
+/// "during this turn" is on it too (OP16-087 Shinobu's +20 on a [Kouzuki Momonosuke]); the engine
+/// keeps the gift. In the other player's turn the Momonosuke's engine cost is then higher than the
+/// recorded one, by what the gifts were. Only that: in the owner's turn before, the owner's own
+/// OP16-087 took effect and the owner's own cards that give a cost until the opponent's turn end took
+/// effect (their amounts are what the sim lost), the turn and its player are the same in both tables,
+/// the Character is a Kouzuki Momonosuke of the player whose turn it isn't, its engine cost is higher
+/// by some of those amounts added up and no other number, and with that cost taken as recorded the
+/// tables are equal. An engine that keeps Shinobu's 20 too long is 20 more, which no gift makes.
+fn d045(ctx: &MatchCtx) -> bool {
     if !matches!(ctx.site, Site::Table) {
         return false;
     }
     let (rt, et) = (ctx.recorded_table, ctx.engine_table);
-    if phase_of(rt) != "Life_ActivateTrigger" {
+    let Some(turn_player) = rt["turn_player"].as_u64().map(|s| s as usize).filter(|&s| s < 2) else { return false };
+    let Some(turn) = rt["turn"].as_i64() else { return false };
+    if rt["turn"] != et["turn"] || rt["turn_player"] != et["turn_player"] || et == rt {
         return false;
     }
-    // The [Trigger]'s own effect asking, or a question inside it: an effect that interrupts it,
-    // such as a replacement, or the order of such effects.
-    let own = ctx
-        .engine_effect
-        .filter(|e| rt["effect"]["card"].as_i64() == Some(i64::from(e.card)) && has_trigger(ctx.db, &e.card_id));
-    let Some(trigger) = ctx.resolving_trigger.or(own) else { return false };
-    if !has_trigger(ctx.db, &trigger.card_id) {
+    let owner = 1 - turn_player;
+    let (mut shinobu, mut gifts): (Vec<i64>, Vec<(i64, i64)>) = (Vec::new(), Vec::new());
+    let mut declined: Vec<i64> = Vec::new();
+    for m in ctx.rec.moves.iter().take(ctx.index + 1) {
+        let st = &m.state;
+        if st["turn"].as_i64() != Some(turn - 1) {
+            continue;
+        }
+        let Some(uid) = st["effect"]["card"].as_i64().filter(|&u| usize::from(u < 0) == owner) else { continue };
+        // A question answered with Cancel gave nothing: the +20 or the gift never came.
+        if m.actions.get(m.chosen).is_some_and(|a| is_button(a, "Cancel")) {
+            declined.push(uid);
+        }
+        let Some(id) = find_card(st, uid, &AREAS).and_then(|(_, _, c)| c["id"].as_str().map(str::to_owned)) else { continue };
+        if id == "OP16-087" {
+            shinobu.push(uid);
+        }
+        let given = actions_of(ctx.db, &id)
+            .iter()
+            .flat_map(|a| &a.steps)
+            .map(|s| i64::from(s.effect.change_cost_to_opp_end))
+            .find(|&n| n != 0);
+        if let Some(n) = given.filter(|_| !gifts.iter().any(|g| g.0 == uid)) {
+            gifts.push((uid, n));
+        }
+    }
+    shinobu.retain(|u| !declined.contains(u));
+    gifts.retain(|g| !declined.contains(&g.0));
+    if shinobu.is_empty() || gifts.is_empty() {
         return false;
     }
-    let owner = if trigger.card > 0 { 0 } else { 1 };
-    let Some(in_trash) = list(rt, owner, "trash").last() else { return false };
-    if card_uid(in_trash) != Some(i64::from(trigger.card)) || in_trash["id"] != trigger.card_id.as_str() {
-        return false;
-    }
+    let sums: Vec<i64> = (1..1u32 << gifts.len())
+        .map(|mask| gifts.iter().enumerate().filter(|(i, _)| mask >> i & 1 == 1).map(|(_, g)| g.1).sum())
+        .collect();
     let mut adjusted = et.clone();
-    if let Some(trash) = adjusted["players"][owner]["trash"].as_array_mut() {
-        trash.push(in_trash.clone());
+    let mut changed = false;
+    if let Some(chars) = adjusted["players"][owner]["characters"].as_array_mut() {
+        for c in chars {
+            let (Some(id), Some(uid), Some(cost)) = (c["id"].as_str().map(str::to_owned), card_uid(c), c["cost"].as_i64()) else {
+                continue;
+            };
+            let named = ctx.db.idx(&id).is_some_and(|i| ctx.db.def(i).name == "Kouzuki Momonosuke");
+            let recorded = find_card(rt, uid, &FIELD).and_then(|(_, _, r)| r["cost"].as_i64());
+            if named && let Some(r) = recorded.filter(|r| sums.contains(&(cost - r))) {
+                c["cost"] = r.into();
+                changed = true;
+            }
+        }
     }
-    adjusted == *rt
+    changed && adjusted == *rt
 }
 
 // ---------------------------------------------------------------------------------------------
 // D011 The order question lists effects that can't go first
 
 fn d011(ctx: &MatchCtx) -> bool {
-    let Site::RecordedExtra { action } = &ctx.site else { return false };
+    match &ctx.site {
+        Site::RecordedExtra { action } => d011_situation(ctx, action),
+        Site::NoEffectPick => d011_press_ignored(ctx),
+        _ => false,
+    }
+}
+
+/// The recording lists a click on a waiting effect that the engine's order question doesn't.
+fn d011_situation(ctx: &MatchCtx, action: &Value) -> bool {
     if kind_of(action) != "click" {
         return false;
     }
@@ -737,6 +1584,15 @@ fn d011(ctx: &MatchCtx) -> bool {
         && !ctx.engine_options.iter().any(|o| matches!(o, Action::Pick(u) if i64::from(*u) == handle))
 }
 
+/// The pick here presses such a click, and the sim ignores the press ("wrong stack order", 22314):
+/// the next decision says it changed nothing and its table is this one.
+fn d011_press_ignored(ctx: &MatchCtx) -> bool {
+    let m = mv(ctx);
+    m.actions.get(m.chosen).is_some_and(|chosen| d011_situation(ctx, chosen))
+        && ctx.rec.moves.get(ctx.index + 1).is_some_and(|n| n.last_noop == Some(true))
+        && later_table(ctx, 1) == Some(normalize(&m.state, ctx.rec.version))
+}
+
 // ---------------------------------------------------------------------------------------------
 // D012 A [When Attacking] effect after its attacker has left the field
 
@@ -749,11 +1605,16 @@ fn d012(ctx: &MatchCtx) -> bool {
     if find_card(t, uid, &FIELD).is_some() {
         return false;
     }
-    let Some((_, _, card)) = find_card(t, uid, &AREAS) else { return false };
-    card["id"]
-        .as_str()
-        .and_then(|id| ctx.db.idx(id))
-        .is_some_and(|i| ctx.db.def(i).actions.iter().any(|a| a.proc.on_attack))
+    let Some((seat, area, card)) = find_card(t, uid, &AREAS) else { return false };
+    let left_for_both = ctx.engine_effect.is_none()
+        && ctx.engine_table["effect"].is_null()
+        && find_card(ctx.engine_table, uid, &AREAS).is_some_and(|(s, a, _)| (s, a) == (seat, area));
+    left_for_both
+        && same_players(ctx)
+        && card["id"]
+            .as_str()
+            .and_then(|id| ctx.db.idx(id))
+            .is_some_and(|i| ctx.db.def(i).actions.iter().any(|a| a.proc.on_attack))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -805,21 +1666,26 @@ fn d015(ctx: &MatchCtx) -> bool {
 }
 
 /// `engine` with the recorded sick mark copied onto each card outside the Leader and Character
-/// areas that sits at the same place in both tables, so that the mark isn't compared there. The
-/// cards an effect is looking at (`shown`) are in the deck, so the same goes for them.
+/// areas that is in the same area in both tables, so that the mark isn't compared there. Where in
+/// the area it lies doesn't matter: the place is compared by itself (D010 may move a used
+/// [Trigger] card in front of it). The cards an effect is looking at (`shown`) are in the deck, so
+/// the same goes for them.
 pub fn with_recorded_off_field_sick(recorded: &Value, engine: &Value) -> Value {
     let mut out = engine.clone();
     for seat in 0..2 {
         for zone in OFF_FIELD {
             let rec = cards(recorded, seat, zone);
+            let of = |e: &Value| card_uid(e).and_then(|uid| rec.iter().copied().find(|r| card_uid(r) == Some(uid)));
             let eng = &mut out["players"][seat][zone];
             let slots: Vec<&mut Value> = match eng {
                 Value::Array(a) => a.iter_mut().collect(),
                 Value::Null => Vec::new(),
                 one => vec![one],
             };
-            for (r, e) in rec.into_iter().zip(slots) {
-                copy_sick(r, e);
+            for e in slots {
+                if let Some(r) = of(e) {
+                    copy_sick(r, e);
+                }
             }
         }
     }
@@ -852,7 +1718,7 @@ fn copy_sick(recorded: &Value, engine: &mut Value) {
 /// power without its boost.
 fn d019(ctx: &MatchCtx) -> bool {
     if !matches!(ctx.site, Site::LeftOut(LeftOut::BattleBoosts))
-        || phase_of(ctx.recorded_table) != "Life_ActivateTrigger"
+        || !in_trigger_phase(ctx.recorded_table)
         || ctx.battle_boosts.is_empty()
     {
         return false;
@@ -943,30 +1809,96 @@ fn recorded_replacement<'a>(ctx: &'a MatchCtx) -> Option<(i64, usize, &'a Value,
     if !matches!(ctx.site, Site::RecordedOnly) {
         return None;
     }
+    let (saver, seat, card) = replacement_prompt(ctx)?;
+    Some((saver, seat, card, prompt_span(ctx, saver)))
+}
+
+/// `recorded_replacement` without the decisions it lasts, which the decisions after it say.
+fn replacement_prompt<'a>(ctx: &'a MatchCtx) -> Option<(i64, usize, &'a Value)> {
     let t = ctx.recorded_table;
     let saver = t["effect"]["card"].as_i64()?;
     let (seat, _, card) = find_card(t, saver, &FIELD)?;
     let id = card["id"].as_str()?;
     let engine_runs_it = ctx.engine_effect.is_some_and(|e| i64::from(e.card) == saver);
-    (is_replacement_card(ctx.db, id) && actor_of(t) == seat && !engine_runs_it)
-        .then(|| (saver, seat, card, prompt_span(ctx, saver)))
+    (is_replacement_card(ctx.db, id) && actor_of(t) == seat && !engine_runs_it).then_some((saver, seat, card))
 }
 
-/// Kyo's prompt at a removal by the opponent's effect, its owner holding fewer than 2 cards, ended
-/// by Cancel.
+/// The cards that ask for cards from the hand "instead", and how many.
+/// Kyo, whose replacement covers an ally: the sim's save queue lists the waiting Character in the prompt's
+/// targets. (Crocodile & Mihawk has an own replacement too, which `own_hand_price` lets through for his own removal;
+/// he stays here for an ally's.)
+const D016_CARDS: [&str; 2] = ["OP17-045", "ST25-003"];
+
+/// A card whose own replacement ("this Character would be ... instead") has a price of cards from the
+/// hand: Vista, Borsalino, Little Oars Jr. and the rest. The sim's save queue holds nothing for an own
+/// replacement (it goes through `QueueUpV3ActionPreRemoval`), so the prompt lists no waiting Character.
+fn own_hand_price(db: &CardDb, id: &str) -> bool {
+    actions_of(db, id).iter().any(|a| {
+        let p = &a.proc;
+        let own = p.pre_trash
+            || p.pre_bounce
+            || p.pre_deck_bottom
+            || p.pre_send_to_top_life
+            || p.pre_send_to_bottom_life
+            || p.pre_ko_effect_only
+            || p.pre_ko;
+        own && a.steps.first().and_then(|s| s.targets.first()).is_some_and(|t| t.hand_card && t.friendly_only)
+    })
+}
+
+/// How many hand cards the first step of the card's replacement asks for.
+fn replacement_cost(db: &CardDb, id: &str) -> usize {
+    actions_of(db, id)
+        .iter()
+        .find(|a| a.proc.is_replacement())
+        .and_then(|a| a.steps.first())
+        .and_then(|s| s.targets.first())
+        .map_or(0, |t| usize::from(t.target_count))
+}
+
+/// Kyo's or Crocodile & Mihawk's prompt at a removal by the opponent's effect, its owner holding
+/// fewer cards than it asks for, ended by Cancel.
 fn d016(ctx: &MatchCtx) -> bool {
     let Some((saver, seat, card, span)) = recorded_replacement(ctx) else { return false };
     let Some(before) = replacement_run(ctx, saver, seat).before.map(|m| &m.state) else { return false };
-    let remover = before["effect"]["card"].as_i64().and_then(|u| find_card(before, u, &AREAS)).map(|(s, _, _)| s);
+    // The seat of the effect that removes the card; in a battle (no effect before the prompt) the turn
+    // player's, who attacks.
+    let remover = before["effect"]["card"]
+        .as_i64()
+        .and_then(|u| find_card(before, u, &AREAS))
+        .map(|(s, _, _)| s)
+        .or_else(|| before["effect"].is_null().then(|| before["turn_player"].as_u64().map(|s| s as usize)).flatten());
     let Some(last) = ctx.index.checked_add(span).and_then(|end| end.checked_sub(1)).filter(|_| span > 0) else {
         return false;
     };
     let ended_by_cancel = chosen_of(&ctx.rec.moves[last]).is_some_and(|a| is_button(a, "Cancel"));
-    card["id"] == "OP17-045"
-        && covered_waiting(ctx, saver, seat) > 0
-        && list(ctx.recorded_table, seat, "hand").len() < 2
-        && remover == Some(1 - seat)
-        && ended_by_cancel
+    let own = card["id"].as_str().is_some_and(|id| own_hand_price(ctx.db, id));
+    let hand_short = card["id"].as_str().is_some_and(|id| {
+        (D016_CARDS.contains(&id) || own) && list(ctx.recorded_table, seat, "hand").len() < replacement_cost(ctx.db, id)
+    }) && (own || covered_waiting(ctx, saver, seat) > 0);
+    let nothing_to_rest = card["id"].as_str().is_some_and(|id| no_card_to_rest(ctx, seat, id));
+    (hand_short || nothing_to_rest) && remover == Some(1 - seat) && ended_by_cancel
+}
+
+/// The card's own replacement rests one of its owner's Leader or Stage cards by name ("rest 1 of your
+/// [Fish-Man Island] or your [Shirahoshi] Leader instead", OP11-110 Fukaboshi), and the recorded table has
+/// no active card of the owner's Leader or Stage area with one of those names.
+fn no_card_to_rest(ctx: &MatchCtx, seat: usize, id: &str) -> bool {
+    let Some(first) = actions_of(ctx.db, id).iter().find(|a| a.proc.pre_ko).and_then(|a| a.steps.first()) else {
+        return false;
+    };
+    let Some(target) = first.targets.first().filter(|t| {
+        first.effect.rest && t.friendly_only && t.active_only && t.leader && t.stage_card && !t.only_names.is_empty()
+    }) else {
+        return false;
+    };
+    let t = ctx.recorded_table;
+    let named = |c: &&Value| {
+        c["rested"] != true
+            && c["id"].as_str().and_then(|id| ctx.db.idx(id)).is_some_and(|i| target.only_names.contains(&ctx.db.def(i).name))
+    };
+    let mut areas = [&t["players"][seat]["leader"]].into_iter().chain(list(t, seat, "stage").iter());
+    !areas.any(|c| named(&c))
 }
 
 /// A second replacement the recording declines with Cancel: nothing happened.
@@ -995,6 +1927,109 @@ fn second_replacement(ctx: &MatchCtx) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
+// D026 The battle goes on after an attacker trashed itself for its own [When Attacking] effect
+
+/// The recording is in a battle whose attacker lies in its owner's trash, trashed by the card's own
+/// [When Attacking] effect, and the engine has ended the battle. The attacker is OP13-053, whose
+/// step trashes a Character of its owner's, and it lies in its owner's trash in the engine's table
+/// too, which is the same as the recorded one but for the battle. The replay stops there.
+fn d026(ctx: &MatchCtx) -> bool {
+    let (t, e) = (ctx.recorded_table, ctx.engine_table);
+    if !matches!(ctx.site, Site::WholeDecision) || !e["attacker"].is_null() || !same_players(ctx) {
+        return false;
+    }
+    let Some(uid) = t["attacker"].as_i64() else { return false };
+    if find_card(t, uid, &FIELD).is_some() {
+        return false;
+    }
+    let (Some((seat, _, card)), Some((engine_seat, _, _))) = (find_card(t, uid, &["trash"]), find_card(e, uid, &["trash"])) else {
+        return false;
+    };
+    seat == engine_seat
+        && card["id"].as_str().is_some_and(|id| {
+            D026_CARDS.contains(&id)
+                && actions_of(ctx.db, id).iter().any(|a| {
+                    a.proc.on_attack
+                        && a.steps.iter().any(|s| {
+                            s.effect.trash_card && s.targets.iter().any(|t| t.friendly_only && t.deployed_character)
+                        })
+                })
+        })
+}
+
+const D026_CARDS: [&str; 1] = ["OP13-053"];
+
+// ---------------------------------------------------------------------------------------------
+// D027 A step that must be done in full, with fewer cards than it asks for
+
+/// The most cards slot 0 of step `step` of the card asks for, when the step is no price (CR 1-3-2
+/// lets the engine do it with the cards there are): the data marks it required, with no Cancel, and
+/// the action asked no "use this?" before it.
+fn short_step_count(db: &CardDb, id: &str, step: usize) -> Option<usize> {
+    actions_of(db, id)
+        .iter()
+        .filter(|a| a.steps[..step.min(a.steps.len())].iter().all(|s| !s.details.confirm_action))
+        .filter_map(|a| a.steps.get(step))
+        .filter(|s| s.details.required && s.details.no_cancel)
+        .filter_map(|s| s.targets.first())
+        .filter(|t| !t.auto_self && !t.auto_all_matching_targets && !t.auto_copy_previous_targets)
+        .map(|t| usize::from(t.target_count))
+        .filter(|&n| n >= 2)
+        .max()
+}
+
+/// `table` without the cards `uids` in any area of any player.
+fn without_cards(table: &Value, uids: &[i64]) -> Value {
+    let mut out = table.clone();
+    if let Some(players) = out["players"].as_array_mut() {
+        for player in players {
+            for zone in AREAS {
+                if let Some(cards) = player[zone].as_array_mut() {
+                    cards.retain(|c| !card_uid(c).is_some_and(|u| uids.contains(&u)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The move before pressed the button that ends the choice of a step that must be done in full
+/// (OP12-046 Zephyr and OP11-083 Caribou, "Trash 2 cards from your hand") with fewer cards chosen
+/// than it asks for, and the cards chosen are in the recorded hand, which the sim's step left alone,
+/// and in the engine's trash or deck, where the engine put them. Everything else in the two tables
+/// is the same. The replay stops there.
+fn d027(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::WholeDecision) || ctx.index == 0 {
+        return false;
+    }
+    let before = &ctx.rec.moves[ctx.index - 1];
+    if chosen_of(before).is_none_or(|a| kind_of(a) != "button") {
+        return false;
+    }
+    let before_table = normalize(&before.state, ctx.rec.version);
+    let (Some(uid), Some(step)) = (before_table["effect"]["card"].as_i64(), before_table["effect"]["step"].as_u64()) else {
+        return false;
+    };
+    let Some((seat, _, card)) = find_card(&before_table, uid, &AREAS) else { return false };
+    let Some(asked) = card["id"].as_str().and_then(|id| short_step_count(ctx.db, id, step as usize)) else {
+        return false;
+    };
+    let actor = actor_of(&before_table);
+    let engine_hand: Vec<i64> = list(ctx.engine_table, actor, "hand").iter().filter_map(card_uid).collect();
+    let left_in_hand: Vec<i64> = list(ctx.recorded_table, actor, "hand")
+        .iter()
+        .filter_map(card_uid)
+        .filter(|u| !engine_hand.contains(u))
+        .collect();
+    let chosen: Vec<i64> = before_table["effect"]["targets"].as_array().map_or_else(Vec::new, |t| t.iter().filter_map(Value::as_i64).collect());
+    seat == actor
+        && !left_in_hand.is_empty()
+        && left_in_hand.len() < asked
+        && left_in_hand.iter().all(|u| chosen.contains(u) && find_card(ctx.engine_table, *u, &["trash", "deck"]).is_some())
+        && without_cards(ctx.recorded_table, &left_in_hand) == without_cards(&engine_as_compared(ctx), &left_in_hand)
+}
+
+// ---------------------------------------------------------------------------------------------
 // D021 A decision recorded after a deck has run out
 
 /// The recording's last decision, where the loser's deck is already empty and the engine's game
@@ -1020,7 +2055,7 @@ fn d022(ctx: &MatchCtx) -> bool {
     let (rt, et) = (ctx.recorded_table, ctx.engine_table);
     let Some(trigger) = ctx.resolving_trigger else { return false };
     let battle_over = phase_of(rt) == "PlayerTurn_Action" && rt["attacker"].is_null() && rt["defender"].is_null();
-    if !battle_over || phase_of(et) != "Life_ActivateTrigger" {
+    if !battle_over || !in_trigger_phase(et) {
         return false;
     }
     let Some(saver) = rt["effect"]["card"].as_i64().filter(|&u| et["effect"]["card"].as_i64() == Some(u)) else {
@@ -1044,4 +2079,886 @@ fn d022(ctx: &MatchCtx) -> bool {
         trash.push(in_trash.clone());
     }
     adjusted == *rt
+}
+
+// ---------------------------------------------------------------------------------------------
+// D024 The trash cards past the tenth of a choice list are face down
+
+/// How many cards of a choice list the sim's trash view shows face up (`iTopDeckMax`).
+const TRASH_VIEW_PAGE: usize = 10;
+
+/// The cards of the recorded choice list past its first ten, which must all be trash cards.
+fn overflow_uids(recorded: &Value) -> Vec<i64> {
+    let shown = recorded["shown"].as_array().map_or(&[][..], Vec::as_slice);
+    shown.iter().skip(TRASH_VIEW_PAGE).filter_map(card_uid).collect()
+}
+
+/// `engine` with the trash cards past the tenth of the recorded choice list face down, in the
+/// trash and in the list itself.
+pub fn with_overflow_face_down(recorded: &Value, engine: &Value) -> Value {
+    let mut out = engine.clone();
+    let overflow = overflow_uids(recorded);
+    for seat in 0..2 {
+        if let Some(trash) = out["players"][seat]["trash"].as_array_mut() {
+            for c in trash.iter_mut().filter(|c| card_uid(c).is_some_and(|u| overflow.contains(&u))) {
+                c["face_up"] = false.into();
+            }
+        }
+    }
+    if let Some(shown) = out["shown"].as_array_mut() {
+        for c in shown.iter_mut().filter(|c| card_uid(c).is_some_and(|u| overflow.contains(&u))) {
+            c["face_up"] = false.into();
+        }
+    }
+    out
+}
+
+/// A choice list of more than 10 trash cards, with every card past the tenth face down in the
+/// recorded trash and in the list.
+fn d024(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::LeftOut(LeftOut::TrashOverflow)) {
+        return false;
+    }
+    let overflow = overflow_uids(ctx.recorded_table);
+    !overflow.is_empty()
+        && overflow.iter().all(|&u| {
+            find_card(ctx.recorded_table, u, &["trash"]).is_some_and(|(_, _, c)| c["face_up"] == false)
+        })
+        && ctx.recorded_table["shown"].as_array().is_some_and(|shown| {
+            shown.iter().skip(TRASH_VIEW_PAGE).all(|c| c["face_up"] == false)
+        })
+}
+
+// ---------------------------------------------------------------------------------------------
+// D025 A price that can't be paid in full: cards from the top of the deck, DON!! to return
+
+/// The recording lists a Main effect, or a [Counter] Event of the hand, whose price trashes more
+/// cards from the deck or the hand than its owner holds, or returns more DON!! than the owner's field has, in
+/// the recorded table and in the engine's alike; the engine doesn't. A pick of it that the sim
+/// opens and the player cancels, with nothing changed, is skipped with the Cancel. Questions the
+/// sim asks for an [On Play] or [When Attacking] price it can't pay are not excused, and a pick
+/// that pays it ends the replay as "left the rules" (the follow stops it).
+fn d025(ctx: &MatchCtx) -> bool {
+    match &ctx.site {
+        Site::RecordedExtra { action } | Site::Forbidden { action } => d025_situation(ctx, action),
+        Site::NoEffectPick => d025_opened_and_cancelled(ctx),
+        _ => false,
+    }
+}
+
+/// The pick here is one `d025_situation` names, and the next decision asks only for Cancel and
+/// takes it.
+fn d025_opening_cancelled(ctx: &MatchCtx) -> bool {
+    let cancelled = ctx.rec.moves.get(ctx.index + 1).is_some_and(|next| {
+        next.state["effect"].is_object()
+            && next.actions.len() == 1
+            && is_button(&next.actions[0], "Cancel")
+            && next.chosen == 0
+    });
+    let chosen = mv(ctx).actions.get(mv(ctx).chosen);
+    cancelled && chosen.is_some_and(|c| d025_situation(ctx, c))
+}
+
+/// An opening that is cancelled and leaves the table as it was is skipped with its Cancel. An effect
+/// whose first step spent the card (EB05-040, OP09-079 trash themselves first) leaves a different
+/// table, and the sim's game has gone on with part of the price paid: that is "left the rules".
+/// Not `last_noop`: closing the opened effect is a change to the sim's own signature, though the
+/// table is what it was. The table is what a replay compares, taken as the recording has it (the
+/// compared table may have had an entry's left-out marks put back).
+fn d025_opened_and_cancelled(ctx: &MatchCtx) -> bool {
+    d025_opening_cancelled(ctx) && later_table(ctx, 2) == Some(normalize(&mv(ctx).state, ctx.rec.version))
+}
+
+/// The cards from the top of the deck that step `i` of the ability trashes as a price, counted from
+/// the number in the card's data and read here, not by the engine's own rule: the step asks "use
+/// this?", follows a step that only asks, or is the jump of a choice, and it doesn't end its
+/// branch (EB06-024's "you trash 3 cards").
+fn data_mill_price(a: &optcg_cards::v3::Action, i: usize) -> usize {
+    let step = &a.steps[i];
+    let asked = step.details.confirm_action
+        || i > 0 && a.steps[i - 1].details.confirm_action && a.steps[i - 1].effect == optcg_cards::v3::Effect::default();
+    let chosen = a.steps[..i].iter().any(|s| s.effect.choices.iter().any(|c| usize::from(c.jump_to_step) == i));
+    if (asked || chosen) && !step.details.end_after_step { usize::from(step.effect.mill_deck) } else { 0 }
+}
+
+/// The cards from the hand that step `i` trashes as the second part of a "DON!! -N" price: the
+/// step right after a "DON!! -N" step trashes cards of the owner's hand, as many as its target
+/// says. Read here from the data, not by the engine's own rule.
+fn data_hand_price(a: &optcg_cards::v3::Action, i: usize) -> usize {
+    let after_don = i > 0 && a.steps[i - 1].effect.don_minus > 0;
+    let step = &a.steps[i];
+    match step.targets.first() {
+        Some(t) if after_don && step.effect.trash_card && t.hand_card && t.friendly_only => usize::from(t.target_count.max(1)),
+        _ => 0,
+    }
+}
+
+/// The recorded decision's `action` uses a card whose price `table` can't pay. Counted by this
+/// entry alone, from the numbers in the card's data and the table's cards, DON!! and deck, so that
+/// a wrong rule of the engine can't hide behind it.
+fn d025_short_in(ctx: &MatchCtx, table: &Value, action: &Value) -> bool {
+    let counter = kind_of(action) == "click"
+        && phase_of(ctx.recorded_table) == "Attack_WaitOnCounters"
+        && ctx.recorded_table["effect"].is_null()
+        && ctx.engine_table["effect"].is_null();
+    let listed = matches!(kind_of(action), "ability" | "deploy") && phase_of(ctx.recorded_table) == "PlayerTurn_Action";
+    if !counter && !listed {
+        return false;
+    }
+    let Some((seat, area, card)) = action["card"].as_i64().and_then(|uid| find_card(table, uid, &AREAS)) else {
+        return false;
+    };
+    let Some(def) = card["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else {
+        return false;
+    };
+    // Playing a Character or a Stage from the hand has no price of an ability: only an Event's
+    // [Main], an ability of a card on the field, and a [Counter] Event are the case.
+    if counter && area != "hand" || kind_of(action) == "deploy" && def.kind != optcg_cards::CardKind::Event {
+        return false;
+    }
+    let deck = list(table, seat, "deck").len();
+    let hand = list(table, seat, "hand").len() - usize::from(area == "hand");
+    let don = |key: &str| table["players"][seat][key].as_u64().unwrap_or(0) as usize;
+    let given: usize = cards(table, seat, "leader")
+        .into_iter()
+        .chain(cards(table, seat, "characters"))
+        .map(|c| c["don"].as_u64().unwrap_or(0) as usize)
+        .sum();
+    let (active, rested) = (don("don_active"), don("don_rested"));
+    let rested_on_field = matches!(area, "leader" | "characters" | "stage") && card["rested"] == true;
+    def.actions
+        .iter()
+        .filter(|a| if counter { a.proc.counter } else { a.proc.activate_main })
+        .any(|a| {
+            (0..a.steps.len()).any(|i| {
+                let step = &a.steps[i];
+                let pool = step.targets.first().map_or(0, |t| match (t.don_area_card, t.active_only, t.rested_only) {
+                    (false, ..) => 0,
+                    (_, true, _) => active,
+                    (_, _, true) => rested,
+                    _ => active + rested,
+                }) + step.targets.first().filter(|t| t.attached_don && !t.rested_only).map_or(0, |_| given);
+                data_mill_price(a, i) > deck
+                    || i == 0 && data_trash_short(ctx, a, table, seat)
+                    || data_hand_price(a, i) > hand
+                    || step.effect.don_minus > 0 && usize::from(step.effect.don_minus) > pool
+                    // "rest this card" as the price, with no [Active] needed by the data: a card
+                    // that is rested can't pay it (OP07-058 Isle of Women).
+                    || step.effect.rest_self && !a.proc.active && rested_on_field
+                    // An Event that trashes itself in a first step that asks for a type of the
+                    // Leader (OP10-039): with a Leader of another type the sim skips that step, and
+                    // the Event is neither paid nor trashed. The engine doesn't offer it then.
+                    || i == 0
+                        && !counter
+                        && def.kind == optcg_cards::CardKind::Event
+                        && step.effect.trash_self
+                        && !step.details.leader_category_required.is_empty()
+                        && !leader_has_category(ctx, table, seat, &step.details.leader_category_required)
+            })
+        })
+}
+
+/// A look into the trash that is the price (the second widening of 2026-12-20): an [Activate: Main]
+/// whose first step looks into the trash and whose next step that is required, with full targets and
+/// a way out, sends cards of it to the bottom of the deck. It takes as many as `TopDeckCountOrMore` or
+/// its first target's count, and `seat`'s trash in `table` holds fewer cards of the kind the look names
+/// (its categories and colours; a look that names anything else is not counted, so nothing is excused
+/// that this can't read). Read here from the data and the table, not by the engine's rule.
+fn data_trash_short(ctx: &MatchCtx, a: &optcg_cards::v3::Action, table: &Value, seat: usize) -> bool {
+    if !a.proc.activate_main || !a.steps.first().is_some_and(|s| s.effect.start_top_deck_from_trash) {
+        return false;
+    }
+    let Some(price) = a.steps.iter().skip(1).find(|s| {
+        s.details.required && !s.details.no_cancel && !s.details.full_targets_required.is_empty() && s.effect.send_to_deck_bottom
+    }) else {
+        return false;
+    };
+    let need = price.targets.first().map_or(0, |t| usize::from(t.target_count)).max(usize::from(price.details.top_deck_count_or_more));
+    let look = a.steps[0].targets.first();
+    if let Some(t) = look {
+        let plain = t.cost_or_less == 0
+            && t.cost_or_more == 0
+            && t.original_cost_or_less == 0
+            && t.power_x_or_less == 0
+            && t.power_x_or_more == 0
+            && t.only_names.is_empty()
+            && t.not_names.is_empty()
+            && t.name_overrides.is_empty()
+            && t.only_types.is_empty()
+            && !t.has_trigger
+            && !t.not_self;
+        if !plain {
+            return false;
+        }
+    }
+    let held = list(table, seat, "trash")
+        .iter()
+        .filter(|c| {
+            let Some(def) = c["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else { return false };
+            look.is_none_or(|t| {
+                (t.only_categories.is_empty() || t.only_categories.iter().any(|k| def.categories.contains(k)))
+                    && (t.only_colors.is_empty() || def.colors.iter().any(|&col| t.only_colors.contains(&(col as u8))))
+            })
+        })
+        .count();
+    held < need
+}
+
+/// The Leader of `seat` in `table` has one of the categories (types) of the list.
+fn leader_has_category(ctx: &MatchCtx, table: &Value, seat: usize, categories: &[u16]) -> bool {
+    cards(table, seat, "leader")
+        .first()
+        .and_then(|l| l["id"].as_str())
+        .and_then(|id| ctx.db.idx(id))
+        .is_some_and(|i| categories.iter().any(|c| ctx.db.def(i).categories.contains(c)))
+}
+
+/// Short in the recorded table and in the engine's: the engine counts what the recording counts, so
+/// that its refusal is the entry's and not a difference of the tables.
+fn d025_situation(ctx: &MatchCtx, action: &Value) -> bool {
+    d025_short_in(ctx, ctx.recorded_table, action) && d025_short_in(ctx, ctx.engine_table, action)
+}
+
+// ---------------------------------------------------------------------------------------------
+// D028 A price in DON!! is paid in full: the sim's Select button after the first DON!!
+
+/// The recording lists the button the sim shows once nothing is left to pick for a "DON!! -N" price
+/// (`SelectAttachedDon`, or `SelectOptionalReturnDon`) while the engine's price asks for the rest
+/// of its DON!!. The same entry stops a replay that presses it. It reads the sim's own conditions
+/// (`PopulateV3Choice` 33142 to 33163): a price with full targets shows the button only when it has
+/// no way out (a DON!! was returned, or the step says `NoCancel`) and none of the DON!! it scans is
+/// left, and a price that is only required shows it whenever targets remain.
+fn d028(ctx: &MatchCtx) -> bool {
+    let Site::RecordedExtra { action } = &ctx.site else { return false };
+    (is_button(action, "SelectAttachedDon") || is_button(action, "SelectOptionalReturnDon"))
+        && step_with_don_minus(ctx)
+        && ctx.engine_table["effect"] == ctx.recorded_table["effect"]
+        && d028_button_shows(ctx)
+}
+
+/// The sim's conditions for the Select button at the recorded effect's step (see [`d028`]), and
+/// that something is still to be returned: with all of the price back the engine is right not to
+/// ask for more.
+fn d028_button_shows(ctx: &MatchCtx) -> bool {
+    let t = ctx.recorded_table;
+    let seat = actor_of(t);
+    let picked = mv(ctx).state["effect"]["targets"]
+        .as_array()
+        .map_or(0, |picked| picked.iter().filter(|p| p.as_i64().is_some_and(|n| (10000..=10099).contains(&n.abs()))).count());
+    effect_step_matches(ctx, |s| {
+        let Some(target) = s.targets.first().filter(|_| s.effect.don_minus > 0) else { return false };
+        if picked >= usize::from(s.effect.don_minus) {
+            return false;
+        }
+        if !s.details.full_targets_required.contains(&0) {
+            return true;
+        }
+        let no_way_out = s.details.no_cancel || picked > 0;
+        let don = |key: &str| t["players"][seat][key].as_u64().unwrap_or(0);
+        let in_cost_area = match (target.don_area_card, target.active_only, target.rested_only) {
+            (false, ..) => 0,
+            (_, true, _) => don("don_active"),
+            (_, _, true) => don("don_rested"),
+            _ => don("don_active") + don("don_rested"),
+        };
+        let on_characters: u64 = if target.attached_don && !target.rested_only {
+            cards(t, seat, "characters").iter().map(|c| c["don"].as_u64().unwrap_or(0)).sum()
+        } else {
+            0
+        };
+        no_way_out && in_cost_area + on_characters == 0
+    })
+}
+
+/// The recorded table is in a step of a card that returns DON!! as a price.
+fn step_with_don_minus(ctx: &MatchCtx) -> bool {
+    effect_step_matches(ctx, |s| s.effect.don_minus > 0)
+}
+
+/// The card whose effect the recorded table shows, at the step it shows, has a step `f` accepts
+/// in some ability of it (a table doesn't say which ability).
+fn effect_step_matches(ctx: &MatchCtx, f: impl Fn(&optcg_cards::v3::Step) -> bool) -> bool {
+    let t = ctx.recorded_table;
+    let (Some(uid), Some(step)) = (t["effect"]["card"].as_i64(), t["effect"]["step"].as_u64()) else {
+        return false;
+    };
+    find_card(t, uid, &AREAS)
+        .and_then(|(_, _, c)| c["id"].as_str())
+        .is_some_and(|id| {
+            actions_of(ctx.db, id)
+                .iter()
+                .any(|a| a.steps.get(step as usize).is_some_and(&f))
+        })
+}
+
+// ---------------------------------------------------------------------------------------------
+// D029 Only one's own DON!! can be returned or set active
+
+/// The recording lists a click on a DON!! card of the other player's where the step is a price in
+/// DON!! (OP10-062, OP10-071) or sets DON!! active (OP13-037) and its target doesn't say "your own",
+/// and that DON!! is one the target's active or rested mark allows. The engine, at the same step,
+/// offers only the player's own. The same entry stops a replay that presses one.
+fn d029(ctx: &MatchCtx) -> bool {
+    let Site::RecordedExtra { action } = &ctx.site else { return false };
+    let t = ctx.recorded_table;
+    let Some(n) = action["card"].as_i64().filter(|&n| kind_of(action) == "click" && n.abs() >= 10000 && n.abs() <= 10099)
+    else {
+        return false;
+    };
+    let other = 1 - actor_of(t);
+    let Some(clicked) = mv(ctx).state["don_cards"]
+        .get(other)
+        .and_then(Value::as_array)
+        .and_then(|l| l.iter().find(|d| d["uid"].as_i64() == Some(n)))
+    else {
+        return false;
+    };
+    let rested = clicked["rested"].as_bool().unwrap_or(false);
+    let given = !clicked["on"].is_null();
+    let same_step = ctx.engine_table["effect"]["card"] == t["effect"]["card"] && ctx.engine_table["effect"]["step"] == t["effect"]["step"];
+    same_step
+        && effect_step_matches(ctx, |s| {
+            (s.effect.don_minus > 0 || s.effect.activate)
+                && s.targets.first().is_some_and(|t| {
+                    t.don_area_card
+                        && !t.friendly_only
+                        && !(t.active_only && rested)
+                        && !(t.rested_only && !rested)
+                        // A DON!! given to a card is the target's only where it says so.
+                        && (!given || t.attached_don)
+                })
+        })
+}
+
+// ---------------------------------------------------------------------------------------------
+// D032 A button of an effect that has ended stays on the sim's screen
+
+/// The phases the recorder wrote a left-over button in, in the 48 games of 2026-12-20: the end of
+/// the turn the effect ran in, and the four phases before the next Main Phase, in which the engine
+/// never asks anything.
+const DEAD_BUTTON_PHASES: [&str; 5] =
+    ["EndingTurn", "PlayerTurn_Start", "PlayerTurn_StartWait", "PlayerTurn_Untap", "PlayerTurn_DrawCard"];
+
+/// The buttons of a question an effect asks, which the sim leaves up: a target pick's Select
+/// button, a choice's buttons, and the "use this?" question's two. `SelectEnemyCharacters` is the
+/// one OP16-073's [End of Your Turn] leaves (game 182 of the 1,200 of 2026-12-20, 201 to 205).
+const DEAD_BUTTONS: [&str; 5] = ["SelectFriendlyTargets", "SelectEnemyCharacters", "V3Choice", "Cancel", "UseV3OnPlay"];
+
+/// Whether recorded decision `i` is a left-over button: no effect and no waiting effect, in one of
+/// the phases above, and every option a button the decision before listed too.
+pub fn dead_button(rec: &RecordedGame, i: usize) -> bool {
+    let Some(m) = rec.moves.get(i) else { return false };
+    let before = i.checked_sub(1).and_then(|p| rec.moves.get(p));
+    let named = |a: &Value| DEAD_BUTTONS.iter().any(|b| is_button(a, b));
+    !m.actions.is_empty()
+        && m.actions.iter().all(|a| named(a) && before.is_some_and(|b| b.actions.iter().any(|x| x["button"] == a["button"])))
+        && m.state["effect"].is_null()
+        && m.state["action_choices"].as_array().is_none_or(Vec::is_empty)
+        && DEAD_BUTTON_PHASES.contains(&m.state["phase"].as_str().unwrap_or_default())
+}
+
+/// The recording asks for the left-over button, the sim says pressing it changed nothing (the next
+/// decision's `last_noop`), and the engine isn't resolving an effect or in a battle, but between
+/// the End Phase of the turn and the Main Phase of the next (`engine_between_end_and_main`). Nothing is decided there, so
+/// the decision is skipped. If the press did change something, the table of the next decision
+/// that is compared shows it as a difference, as before.
+fn d032(ctx: &MatchCtx) -> bool {
+    matches!(ctx.site, Site::RecordedOnly)
+        && dead_button(ctx.rec, ctx.index)
+        && ctx.engine_effect.is_none()
+        && engine_between_end_and_main(ctx)
+        && ctx.rec.moves.get(ctx.index + 1).is_some_and(|next| next.last_noop == Some(true))
+}
+
+// ---------------------------------------------------------------------------------------------
+// D033 The battle is over as soon as the effect that took away its attacked card ends
+
+/// Both sides ask the same [On Your Opponent's Attack] question. The engine's attack still stands,
+/// with the attacking or the attacked card gone from the field; the recording has the battle over:
+/// the main phase, no attacker and no target, and no power for the battle. Everything else is the
+/// engine's.
+fn d033(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::Table) {
+        return false;
+    }
+    let (rt, et) = (ctx.recorded_table, ctx.engine_table);
+    let battle_over = phase_of(rt) == "PlayerTurn_Action" && rt["attacker"].is_null() && rt["defender"].is_null();
+    let before_counters = matches!(phase_of(et), "Attack_BeforeBlocker" | "Attack_WaitOnBlocker");
+    let (Some(attacker), Some(target)) = (et["attacker"].as_i64(), et["defender"].as_i64()) else { return false };
+    let card_left = find_card(et, attacker, &FIELD).is_none() || find_card(et, target, &FIELD).is_none();
+    let same_effect = rt["effect"]["card"].as_i64().filter(|_| et["effect"]["card"] == rt["effect"]["card"] && et["effect"]["step"] == rt["effect"]["step"]);
+    let has = |zone: &'static [&'static str], proc: fn(&optcg_cards::v3::Proc) -> bool| {
+        same_effect.is_some_and(|uid| {
+            find_card(rt, uid, zone)
+                .is_some_and(|(_, _, c)| c["id"].as_str().is_some_and(|id| actions_of(ctx.db, id).iter().any(|a| proc(&a.proc))))
+        })
+    };
+    // Before the Block Step: an [On Your Opponent's Attack] effect. In the Counter Step: the [On K.O.] of the
+    // attacker or the attacked card that a Counter Event just K.O.'d, which lies in the trash.
+    let asks = (before_counters && has(&FIELD, |p| p.on_opponent_attack))
+        || (phase_of(et) == "Attack_WaitOnCounters"
+            && same_effect.is_some_and(|uid| uid == attacker || uid == target)
+            && has(&["trash"], |p| p.on_ko));
+    if !(battle_over && card_left && asks) {
+        return false;
+    }
+    let mut adjusted = without_battle_boosts(et, ctx.battle_boosts);
+    adjusted["phase"] = rt["phase"].clone();
+    adjusted["attacker"] = Value::Null;
+    adjusted["defender"] = Value::Null;
+    adjusted == *rt
+}
+
+/// The engine has gone past the End Phase and is at the next Main Phase, with no battle and no
+/// effects to order. The recording in the first phases of the next turn: the engine is in that
+/// turn. The recording still at the end of its turn: the engine is in the turn of the other
+/// player, in the same round or the next (turn numbers count rounds).
+fn engine_between_end_and_main(ctx: &MatchCtx) -> bool {
+    let (rt, et) = (&mv(ctx).state, ctx.engine_table);
+    let (Some(r), Some(e)) = (rt["turn"].as_i64(), et["turn"].as_i64()) else { return false };
+    let same_player = rt["turn_player"] == et["turn_player"];
+    let turn_ok = if rt["phase"] == "EndingTurn" { !same_player && (0..=1).contains(&(e - r)) } else { same_player && e == r };
+    phase_of(et) == "PlayerTurn_Action"
+        && et["attacker"].is_null()
+        && et["defender"].is_null()
+        && et["action_choices"].as_array().is_none_or(Vec::is_empty)
+        && turn_ok
+}
+
+// ---------------------------------------------------------------------------------------------
+// D034 The attacked card listed as its own Blocker
+
+fn d034(ctx: &MatchCtx) -> bool {
+    match &ctx.site {
+        Site::RecordedExtra { action } => d034_situation(ctx, action),
+        Site::NoEffectPick => {
+            let m = mv(ctx);
+            m.actions.get(m.chosen).is_some_and(|chosen| d034_situation(ctx, chosen))
+                && ctx.rec.moves.get(ctx.index + 1).is_some_and(|n| n.last_noop == Some(true))
+                && later_table(ctx, 1) == Some(normalize(&m.state, ctx.rec.version))
+        }
+        _ => false,
+    }
+}
+
+/// In the Block Step of both tables, the click is on the attacked Character itself, which is active
+/// and has a [Blocker] of its own.
+fn d034_situation(ctx: &MatchCtx, action: &Value) -> bool {
+    let (rt, et) = (ctx.recorded_table, ctx.engine_table);
+    let Some(uid) = action["card"].as_i64().filter(|_| kind_of(action) == "click") else { return false };
+    [rt, et].iter().all(|t| {
+        phase_of(t) == "Attack_WaitOnBlocker"
+            && t["defender"].as_i64() == Some(uid)
+            && find_card(t, uid, &["characters"]).is_some_and(|(_, _, c)| {
+                c["rested"] == false
+                    && c["silenced"] == false
+                    && c["id"].as_str().is_some_and(|id| {
+                        actions_of(ctx.db, id).iter().any(|a| a.steps.iter().any(|s| s.effect.blocker))
+                    })
+            })
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// D035 The defender's counter window shown to the attacker
+
+/// Whether recorded decision `i` is the Counter Step's window with the attacking player to act. Only
+/// the player being attacked has a Counter Step (CR 7-1-3).
+pub fn attackers_counter_window(rec: &RecordedGame, i: usize) -> bool {
+    rec.moves.get(i).is_some_and(|m| {
+        m.state["phase"] == "Attack_WaitOnCounters"
+            && m.state["effect"].is_null()
+            && m.state["action_choices"].as_array().is_none_or(Vec::is_empty)
+            && m.actions.iter().any(|a| is_button(a, "ResolveAttack"))
+            && m.state["attacker"].as_i64().is_some_and(|uid| usize::from(uid < 0) == m.actor.index())
+    })
+}
+
+/// The engine asks the attacking player whether to use a card's effect instead of what the
+/// defender's Event would do to a card, and the sim asks the same one decision later.
+fn d035(ctx: &MatchCtx) -> bool {
+    let (rt, et) = (ctx.recorded_table, ctx.engine_table);
+    let asks = |e: &EngineEffect| {
+        is_replacement_card(ctx.db, &e.card_id)
+            && seat_of_uid(e.card) == mv(ctx).actor.index()
+            && ctx.rec.moves.get(ctx.index + 1).is_some_and(|n| n.state["effect"]["card"].as_i64() == Some(i64::from(e.card)))
+    };
+    matches!(ctx.site, Site::RecordedOnly)
+        && attackers_counter_window(ctx.rec, ctx.index)
+        && rt["attacker"] == et["attacker"]
+        && rt["defender"] == et["defender"]
+        && (0..2).all(|s| ["don_active", "don_rested", "don_deck"].iter().all(|k| rt["players"][s][k] == et["players"][s][k]))
+        && ctx.engine_effect.is_some_and(asks)
+        && !ctx.engine_options.is_empty()
+        && ctx.engine_options.iter().all(|o| {
+            matches!(o, Action::Button { kind: optcg_core::ButtonKind::Cancel | optcg_core::ButtonKind::UseV3OnPlay, .. })
+        })
+}
+
+// ---------------------------------------------------------------------------------------------
+// D036 A gift "until the end of your opponent's next turn" made in the opponent's own turn
+// D037 A price of "DON!! -N" whose step also asks for N on the field
+
+/// No recording has a card that makes such a gift, so nothing is excused: the first one that does
+/// stops a replay at the end of the turn where the sim has already ended the power or the [Blocker]
+/// (the entry's text says what to look for), and the matcher is written then, from that table.
+fn d036(_: &MatchCtx) -> bool {
+    false
+}
+
+/// No recording has OP09-072 Franky played with fewer than 4 DON!! on the field (it costs 4, so
+/// only another effect plays it so), so nothing is excused yet.
+fn d037(_: &MatchCtx) -> bool {
+    false
+}
+
+// ---------------------------------------------------------------------------------------------
+// D038 The way out of the second part of a price of two parts, which the sim's data leaves open
+
+/// The recording lists Cancel at the step that trashes cards from the hand as the second part of a
+/// "DON!! -N" price, where the card's data doesn't say `NoCancel` (OP06-062 Judge). The table holds
+/// the card and the step, not the ability, so the hand cards listed with it say that it is that step
+/// and not another ability's of the same index (Judge's [Activate: Main] has a step 1 too). The engine has
+/// no Cancel there: the first part is paid. A recorded pick of Cancel stops the replay, as the
+/// sim's game goes on with the DON!! returned and nothing trashed. Read from the card's data and
+/// the table's effect, never by the engine's rule.
+fn d038(ctx: &MatchCtx) -> bool {
+    match &ctx.site {
+        Site::RecordedExtra { action } => {
+            let (rec, eng) = (&ctx.recorded_table["effect"], &ctx.engine_table["effect"]);
+            let lists_hand_card = mv(ctx)
+                .actions
+                .iter()
+                .any(|a| kind_of(a) == "click" && a["card"].as_i64().is_some_and(|u| find_card(ctx.recorded_table, u, &["hand"]).is_some()));
+            rec["card"] == eng["card"]
+                && rec["step"] == eng["step"]
+                && lists_hand_card
+                && d038_situation(ctx, ctx.recorded_table, action)
+        }
+        Site::Forbidden { action } => {
+            let lists_hand_card = ctx
+                .engine_options
+                .iter()
+                .any(|o| matches!(o, Action::Pick(u) if find_card(ctx.engine_table, i64::from(*u), &["hand"]).is_some()));
+            lists_hand_card && d038_situation(ctx, ctx.engine_table, action)
+        }
+        _ => false,
+    }
+}
+
+/// `action` is Cancel and `table`'s effect is at a step of the shape above.
+fn d038_situation(ctx: &MatchCtx, table: &Value, action: &Value) -> bool {
+    let (Some(uid), Some(step)) = (table["effect"]["card"].as_i64(), table["effect"]["step"].as_u64()) else {
+        return false;
+    };
+    let step = step as usize;
+    is_button(action, "Cancel")
+        && find_card(table, uid, &AREAS)
+            .and_then(|(_, _, c)| c["id"].as_str())
+            .is_some_and(|id| {
+                actions_of(ctx.db, id)
+                    .iter()
+                    .any(|a| a.steps.get(step).is_some_and(|s| !s.details.no_cancel) && data_hand_price(a, step) > 0)
+            })
+}
+
+// ---------------------------------------------------------------------------------------------
+// D039 A replacement whose DON!! price can't be paid is listed in the order question
+
+/// Whether the first step of the replacement of `id` can't run for `seat` in table `t`, for a price the
+/// table shows in the open: a DON!! to rest or to return, the cards of the trash, a Life card, a Leader
+/// or Stage to rest. (A price of hand cards is D016's: it depends on what the hand holds.)
+fn d039_cannot_pay(db: &CardDb, id: &str, t: &Value, seat: usize) -> bool {
+    let Some(step) = actions_of(db, id).iter().find(|a| a.proc.is_replacement()).and_then(|a| a.steps.first()) else {
+        return false;
+    };
+    let player = &t["players"][seat];
+    let (active, rested) = (player["don_active"].as_u64().unwrap_or(0), player["don_rested"].as_u64().unwrap_or(0));
+    let given: u64 = ["leader", "characters"].iter().flat_map(|z| cards(t, seat, z)).map(|c| c["don"].as_u64().unwrap_or(0)).sum();
+    let (d, e) = (&step.details, &step.effect);
+    let rest_target = step.targets.first().filter(|x| e.rest && x.friendly_only && x.active_only && !x.only_names.is_empty());
+    d.available_don > 0 && e.don_tap > 0 && active < u64::from(d.available_don)
+        || e.don_minus > 0 && active + rested + given == 0
+        || d.trash_x_or_more > 0 && list(t, seat, "trash").len() < usize::from(d.trash_x_or_more)
+        || d.life_x_or_more > 0 && list(t, seat, "life").len() < usize::from(d.life_x_or_more)
+        || rest_target.is_some_and(|x| {
+            !["leader", "stage"].iter().flat_map(|z| cards(t, seat, z)).any(|c| {
+                c["rested"] == false && c["id"].as_str().is_some_and(|id| db.idx(id).is_some_and(|i| x.only_names.contains(&db.def(i).name)))
+            })
+        })
+}
+
+/// The recording asks the owner which waiting replacement goes first, the first step of every one
+/// listed can't run (`d039_cannot_pay`), and the click starts nothing: the next decision's effect is
+/// another card's. The engine never lists such a replacement.
+fn d039(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::RecordedOnly) {
+        return false;
+    }
+    let Some((clicked, listed)) = order_click(mv(ctx)) else { return false };
+    let t = ctx.recorded_table;
+    let Some(next) = ctx.rec.moves.get(ctx.index + 1) else { return false };
+    let next_table = normalize(&next.state, ctx.rec.version);
+    let starts_it = next_table["effect"]["card"]
+        .as_i64()
+        .and_then(|uid| find_card(&next_table, uid, &AREAS))
+        .is_some_and(|(_, _, c)| c["id"] == clicked);
+    !starts_it
+        && listed.iter().all(|id| d039_cannot_pay(ctx.db, id, t, actor_of(t)))
+}
+
+// ---------------------------------------------------------------------------------------------
+// D040 An [On K.O.] effect that the sim asks only after the battle
+
+/// The engine asks the [On K.O.] effect of a Character that a Counter Event of the other seat has
+/// just K.O.'d. The recording is in the Counter Step with no effect and shows the attacking player
+/// the window with ResolveAttack (D035's window), and asks that card's effect at the very next
+/// decision. The sim has queued the effect and left the window up for one frame before it starts
+/// it (`CheckPendingActions` hands the acting turn to the effect's owner first), and the bridge
+/// plays in that frame; the replay stops there. Needs: the card on the field at the decision before
+/// with a [Counter] Event of the other seat resolving then, and in a trash now.
+fn d040(ctx: &MatchCtx) -> bool {
+    let (t, e) = (ctx.recorded_table, ctx.engine_table);
+    let (Site::WholeDecision, Some(effect)) = (&ctx.site, ctx.engine_effect) else { return false };
+    let uid = i64::from(effect.card);
+    let counter_event_before = ctx.index.checked_sub(1).and_then(|p| ctx.rec.moves.get(p)).is_some_and(|before| {
+        let before = normalize(&before.state, ctx.rec.version);
+        find_card(&before, uid, &FIELD).is_some()
+            && phase_of(&before) == "Attack_WaitOnCounters"
+            && before["effect"]["card"].as_i64().is_some_and(|event| {
+                (event < 0) != (uid < 0)
+                    && find_card(&before, event, &AREAS)
+                        .and_then(|(_, _, c)| c["id"].as_str())
+                        .is_some_and(|id| actions_of(ctx.db, id).iter().any(|a| a.proc.counter))
+            })
+    });
+    let asked_next = ctx.rec.moves.get(ctx.index + 1).is_some_and(|m| m.state["effect"]["card"].as_i64() == Some(uid));
+    phase_of(t) == "Attack_WaitOnCounters"
+        && phase_of(e) == phase_of(t)
+        && t["effect"].is_null()
+        && attackers_counter_window(ctx.rec, ctx.index)
+        && find_card(t, uid, &["trash"]).is_some()
+        && counter_event_before
+        && asked_next
+        && actions_of(ctx.db, &effect.card_id).iter().any(|a| a.proc.on_ko)
+}
+
+// ---------------------------------------------------------------------------------------------
+// D041 An [On Play] of a price of two parts that the hand can't pay
+
+/// The recording opens an [On Play] or [When Attacking] whose first step is "DON!! -N" and whose next
+/// step trashes more cards from the hand than the owner holds, with nothing chosen yet, and the
+/// engine runs no effect: it never queues such an effect (D025). The replay stops there, as the sim's
+/// game goes on with a price that can't be paid in part or in full. Read from the card's data and
+/// the recorded table, never by the engine's rule.
+fn d041(ctx: &MatchCtx) -> bool {
+    let t = ctx.recorded_table;
+    let (Site::RecordedOnly, None) = (&ctx.site, ctx.engine_effect) else { return false };
+    let (Some(uid), Some(step)) = (t["effect"]["card"].as_i64(), t["effect"]["step"].as_u64()) else {
+        return false;
+    };
+    let step = step as usize;
+    let hand = list(t, actor_of(t), "hand").len();
+    t["effect"]["targets"].as_array().is_some_and(Vec::is_empty)
+        && find_card(t, uid, &AREAS).and_then(|(_, _, c)| c["id"].as_str()).is_some_and(|id| {
+            actions_of(ctx.db, id).iter().any(|a| {
+                (a.proc.on_play || a.proc.on_attack)
+                    && a.steps.get(step).is_some_and(|s| s.effect.don_minus > 0 && s.details.hand_x_or_more == 0)
+                    && data_hand_price(a, step + 1) > hand
+            })
+        })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Passives that count Life, for D004 and D008
+
+/// The power and cost, as `(power, cost)`, that the passives of card `id` give while its owner has
+/// `life` Life cards. Read from the data: a passive whose only conditions are Life, the owner's
+/// turn or not, and DON!! given to the card, and whose steps only change power or cost (or are
+/// invisible in a table: [Blocker], [Rush]). `None` for any other condition or effect on a Life
+/// passive, which this reading doesn't cover. `LifeXOrMore` (ST10-003, OP13-004) and `LifeXOrLess`
+/// (EB04-001, ST09-001, OP12-100 and others) are the conditions of the engine's `Proc` that read
+/// Life; `life_condition` has both.
+fn life_gift(ctx: &MatchCtx, id: &str, owners_turn: bool, don: u64, negated: bool, life: usize) -> Option<(i64, i64)> {
+    let (mut power, mut cost) = (0, 0);
+    for a in actions_of(ctx.db, id) {
+        let p = &a.proc;
+        // The Life count in the condition of an ability that is no passive (a [When Attacking] that asks
+        // for 1 or less Life) is read when it starts: no table shows it.
+        let Some(holds) = life_condition(p, life).filter(|_| p.passive) else { continue };
+        let mut rest = p.clone();
+        (rest.passive, rest.life_x_or_more, rest.life_x_or_less, rest.your_turn) = (false, 0, 0, false);
+        (rest.opponent_turn, rest.don_x) = (false, 0);
+        if rest != optcg_cards::v3::Proc::default() {
+            return None;
+        }
+        let on = holds
+            && !(negated && !a.temp)
+            && (!p.your_turn || owners_turn)
+            && (!p.opponent_turn || !owners_turn)
+            && don >= u64::from(p.don_x);
+        for step in &a.steps {
+            let mut e = step.effect.clone();
+            let (dp, dc) = (e.passive_power_change, e.passive_cost_change);
+            (e.passive_power_change, e.passive_cost_change, e.blocker, e.rush) = (0, 0, false, false);
+            // A card in the hand costs less (EB04-061): a hand shows no field cost, as [Blocker] shows none.
+            e.hand_cost_change = 0;
+            if e != optcg_cards::v3::Effect::default() {
+                return None;
+            }
+            if on {
+                power += i64::from(dp);
+                cost += i64::from(dc);
+            }
+        }
+    }
+    Some((power, cost))
+}
+
+/// `None` when the passive doesn't read Life, else whether its Life condition holds with `life`.
+fn life_condition(p: &optcg_cards::v3::Proc, life: usize) -> Option<bool> {
+    (p.life_x_or_more > 0 || p.life_x_or_less > 0).then(|| {
+        life >= usize::from(p.life_x_or_more) && (p.life_x_or_less == 0 || life <= usize::from(p.life_x_or_less))
+    })
+}
+
+/// `table` with the power and cost of `seat`'s Leader and Characters as they are with `to` Life
+/// cards where `table` has them as they are with `from`, by the passives of `life_gift`. False when
+/// one of those cards has a passive on Life that isn't covered. The turn is the recorded table's.
+fn with_life_gifts(ctx: &MatchCtx, table: &mut Value, seat: usize, from: usize, to: usize) -> bool {
+    let owners_turn = ctx.recorded_table["turn_player"].as_u64() == Some(seat as u64);
+    let Some(player) = table["players"][seat].as_object_mut() else { return false };
+    let mut cards: Vec<&mut Value> = Vec::new();
+    for (key, card) in player.iter_mut() {
+        match key.as_str() {
+            "leader" => cards.push(card),
+            "characters" => cards.extend(card.as_array_mut().into_iter().flatten()),
+            _ => {}
+        }
+    }
+    for card in cards {
+        let Some(id) = card["id"].as_str().map(str::to_owned) else { continue };
+        let don = card["don"].as_u64().unwrap_or(0);
+        let negated = card["silenced"] == true;
+        let (Some(before), Some(after)) =
+            (life_gift(ctx, &id, owners_turn, don, negated, from), life_gift(ctx, &id, owners_turn, don, negated, to))
+        else {
+            return false;
+        };
+        for (key, delta) in [("power", after.0 - before.0), ("cost", after.1 - before.1)] {
+            if delta != 0 {
+                let Some(now) = card[key].as_i64() else { return false };
+                card[key] = serde_json::json!(now + delta);
+            }
+        }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------------------------
+// D047 Select pressed with nothing chosen ends the sim's effect, the engine goes on to the next step
+
+/// The move before pressed a Select button at a required step with no way out that asks for a
+/// target (Gum Gum Giant OP09-078's "up to 1 of your Leader or Character cards gains +4000"), later
+/// steps of the card only draw cards, the recording has the effect over with nothing drawn, and the
+/// engine has drawn those cards from the top of the deck: removing them from both tables, which
+/// still have them in the deck and the hand, leaves the tables equal. The replay stops there.
+fn d047(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::WholeDecision) || ctx.index == 0 || !ctx.recorded_table["effect"].is_null() {
+        return false;
+    }
+    let before = &ctx.rec.moves[ctx.index - 1];
+    let pressed_select = chosen_of(before)
+        .is_some_and(|a| kind_of(a) == "button" && a["button"].as_str().is_some_and(|b| b.starts_with("Select")));
+    if !pressed_select {
+        return false;
+    }
+    let before_table = normalize(&before.state, ctx.rec.version);
+    let (Some(uid), Some(step)) = (before_table["effect"]["card"].as_i64(), before_table["effect"]["step"].as_u64()) else {
+        return false;
+    };
+    let step = step as usize;
+    let Some(id) = find_card(&before_table, uid, &AREAS).and_then(|(_, _, c)| c["id"].as_str().map(str::to_owned)) else {
+        return false;
+    };
+    let draws = actions_of(ctx.db, &id).iter().find_map(|a| {
+        let asks = a.steps.get(step).is_some_and(|s| {
+            s.details.required
+                && s.details.no_cancel
+                && s.details.full_targets_required.is_empty()
+                && s.targets.first().is_some_and(|t| {
+                    t.target_count >= 1 && !t.auto_self && !t.auto_all_matching_targets && !t.auto_copy_previous_targets
+                })
+        });
+        let later = a.steps.get(step + 1..).filter(|l| !l.is_empty())?;
+        let only_draws = later.iter().all(|s| {
+            let mut e = s.effect.clone();
+            e.draw_cards = 0;
+            e == optcg_cards::v3::Effect::default()
+        });
+        (asks && only_draws).then(|| later.iter().map(|s| usize::from(s.effect.draw_cards)).sum::<usize>())
+    });
+    let Some(n) = draws.filter(|&n| n > 0) else { return false };
+    let actor = actor_of(&before_table);
+    let recorded_hand: Vec<i64> = list(ctx.recorded_table, actor, "hand").iter().filter_map(card_uid).collect();
+    let drawn: Vec<i64> =
+        list(ctx.engine_table, actor, "hand").iter().filter_map(card_uid).filter(|u| !recorded_hand.contains(u)).collect();
+    // The deck is listed bottom first: the cards drawn are its last `n`, the first drawn last of all.
+    let top: Vec<i64> = list(ctx.recorded_table, actor, "deck").iter().rev().take(n).filter_map(card_uid).collect();
+    drawn.len() == n
+        && drawn == top
+        && without_cards(ctx.recorded_table, &drawn) == without_cards(&engine_as_compared(ctx), &drawn)
+}
+
+// ---------------------------------------------------------------------------------------------
+// D048 An effect of the attacker's card that the sim starts one frame after the defender's [On Your Opponent's Attack] effect
+
+/// Whether recorded decision `i` is the Block Step's window the sim shows for one frame while an
+/// effect of the attacker's waits (`Attack_BeforeBlocker`): no effect, and every option a button the
+/// decision before listed too. D048 reads it, and the replay waits for the decision after next.
+pub fn block_window_leftover(rec: &RecordedGame, i: usize) -> bool {
+    let (Some(m), Some(before)) = (rec.moves.get(i), i.checked_sub(1).and_then(|p| rec.moves.get(p))) else {
+        return false;
+    };
+    m.state["phase"] == "Attack_BeforeBlocker"
+        && m.state["effect"].is_null()
+        && m.state["action_choices"].as_array().is_none_or(Vec::is_empty)
+        && !m.actions.is_empty()
+        && m.actions.iter().all(|a| kind_of(a) == "button" && before.actions.iter().any(|x| x["button"] == a["button"]))
+}
+
+/// The engine asks an effect of the attacking player's card, in the Block Step (`Attack_WaitOnBlocker`,
+/// or `Attack_BeforeBlocker` after a redirect), as soon as
+/// an [On Your Opponent's Attack] effect of the other seat has ended; the effect was waiting (a
+/// Character of the attacker's K.O.'d by that effect with an [On K.O.], or a DON!!-returned effect
+/// that the attacker's own price set off). The recording is in `Attack_BeforeBlocker` with no effect
+/// and shows a left-over button that the decision before listed too, and asks that card's effect at
+/// the very next decision. The sim hands the effect to its owner one frame later
+/// (`CheckPendingActions`, as in D040) while the bridge plays; the replay stops there. Needs the
+/// card to be one of the other seat's than the effect that ran at the decision before, and both
+/// players' tables to be equal: an engine that carried the defender's effect out wrongly is not this.
+fn d048(ctx: &MatchCtx) -> bool {
+    let (t, e) = (ctx.recorded_table, ctx.engine_table);
+    let (Site::WholeDecision, Some(effect)) = (&ctx.site, ctx.engine_effect) else { return false };
+    if ctx.index == 0 {
+        return false;
+    }
+    let uid = i64::from(effect.card);
+    let before_table = normalize(&ctx.rec.moves[ctx.index - 1].state, ctx.rec.version);
+    let on_opponent_attack_before = find_card(&before_table, uid, &AREAS).is_some()
+        && phase_of(&before_table) == "Attack_WaitOnBlocker"
+        && before_table["effect"]["card"].as_i64().is_some_and(|ev| {
+            (ev < 0) != (uid < 0)
+                && find_card(&before_table, ev, &AREAS)
+                    .and_then(|(_, _, c)| c["id"].as_str())
+                    .is_some_and(|id| actions_of(ctx.db, id).iter().any(|a| a.proc.on_opponent_attack))
+        });
+    let asked_next = ctx.rec.moves.get(ctx.index + 1).is_some_and(|m| m.state["effect"]["card"].as_i64() == Some(uid));
+    phase_of(t) == "Attack_BeforeBlocker"
+        && matches!(phase_of(e), "Attack_WaitOnBlocker" | "Attack_BeforeBlocker")
+        && t["effect"].is_null()
+        && block_window_leftover(ctx.rec, ctx.index)
+        && on_opponent_attack_before
+        && asked_next
+        && t["players"] == e["players"]
 }

@@ -94,3 +94,5 @@ pub fn move_of(g: &Game, step: u32, extra: &[Value], chosen: usize) -> RecordedM
 pub fn partial_game(first: Seat, moves: Vec<RecordedMove>) -> RecordedGame {
     RecordedGame::new("synthetic", first, ["rocks", "buggy_user"], moves)
 }
+
+pub mod old_shape;

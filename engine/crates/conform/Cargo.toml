@@ -13,7 +13,8 @@ flate2.workspace = true
 clap.workspace = true
 
 [features]
-# `ReplayOptions::panic_at_decision`, for the test that a panic is caught per game.
+# `ReplayOptions::panic_at_decision`, for the test that a panic is caught per game, and
+# `Follow::recorded`, for the test that a follow holds only the decisions it was given.
 testing = []
 
 [dev-dependencies]

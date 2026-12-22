@@ -9,11 +9,12 @@ use std::sync::OnceLock;
 
 use common::*;
 use optcg_conform::differences::{
-    DiffError, Differences, EngineEffect, LeftOut, MATCHERS, MatchCtx, Ordering, Site, d013_answer,
+    DiffError, Differences, EngineEffect, LeftOut, MATCHERS, MatchCtx, Ordering, Site, TriggerTrash, d013_answer,
+    note_trigger_trash,
 };
 use optcg_conform::load::RecordedGame;
 use optcg_core::effects::ORDER_BASE;
-use optcg_core::{Action, EndReason, Outcome, Seat};
+use optcg_core::{Action, EndReason, Event, Outcome, Seat, Uid, ZoneKind};
 use serde_json::{Value, json};
 
 fn db_ref() -> &'static optcg_cards::CardDb {
@@ -125,6 +126,7 @@ struct Case {
     outcome: Option<Outcome>,
     ordering: Option<Ordering>,
     boosts: Vec<(i32, i32)>,
+    triggers: Vec<TriggerTrash>,
 }
 
 impl Case {
@@ -142,6 +144,7 @@ impl Case {
             outcome: None,
             ordering: None,
             boosts: Vec::new(),
+            triggers: Vec::new(),
         }
     }
 
@@ -158,14 +161,21 @@ impl Case {
             outcome: self.outcome,
             ordering: self.ordering.as_ref(),
             battle_boosts: &self.boosts,
+            trigger_trash: &self.triggers,
+            sim_line: false,
+            names_line: false,
             site,
         }
     }
 
     fn who(&self, site: Site) -> Option<&'static str> {
-        let db = db();
+        self.who_in(&db(), site)
+    }
+
+    /// [`Case::who`] with cards of another set, as a replay of a recording of that sim has.
+    fn who_in(&self, db: &optcg_cards::CardDb, site: Site) -> Option<&'static str> {
         let ctx = MatchCtx {
-            db: &db,
+            db,
             rec: &self.rec,
             index: self.index,
             recorded_table: &self.recorded,
@@ -176,6 +186,9 @@ impl Case {
             outcome: self.outcome,
             ordering: self.ordering.as_ref(),
             battle_boosts: &self.boosts,
+            trigger_trash: &self.triggers,
+            sim_line: false,
+            names_line: false,
             site,
         };
         shared().excuse(&ctx)
@@ -196,6 +209,9 @@ impl Case {
             outcome: self.outcome,
             ordering: self.ordering.as_ref(),
             battle_boosts: &self.boosts,
+            trigger_trash: &self.triggers,
+            sim_line: false,
+            names_line: false,
             site: Site::LeftOut(what),
         };
         what.adjust(&ctx)
@@ -229,6 +245,21 @@ fn d001_excuses_buggys_ability_below_five_active_don() {
 }
 
 #[test]
+fn d050_excuses_carrots_ability_with_no_minks_character_and_no_other() {
+    let a = ability(1);
+    let mut c = buggy_main();
+    c.recorded["players"][0]["leader"]["id"] = json!("OP08-021");
+    c.recorded["players"][0]["characters"] = json!([card_json(5, "OP02-060", false)]);
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), Some("D050"));
+    assert_eq!(c.who(Site::Forbidden { action: &a }), Some("D050"));
+    c.recorded["players"][0]["characters"] = json!([card_json(5, "OP01-009", false)]);
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "Carrot OP01-009 is a {{Minks}} Character: the ability does something");
+    c.recorded["players"][0]["characters"] = json!([card_json(5, "OP02-060", false)]);
+    c.recorded["players"][0]["leader"]["id"] = json!("OP17-039");
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "another leader");
+}
+
+#[test]
 fn d001_refuses_five_active_don_another_leader_or_another_card() {
     let a = ability(1);
     let mut c = buggy_main();
@@ -249,6 +280,72 @@ fn d001_refuses_five_active_don_another_leader_or_another_card() {
     assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "only a main phase button");
     let not_an_ability = json!({"kind": "attack", "card": 1});
     assert_eq!(buggy_main().who(Site::RecordedExtra { action: &not_an_ability }), None);
+}
+
+/// Zach's main phase with Finger Pistol (EB01-051) in hand and a deck of `deck` cards.
+fn finger_pistol(deck: usize) -> Case {
+    let mut c = buggy_main();
+    let cards = vec![json!({"uid": 5000, "id": "EB01-051"})];
+    let rows: Vec<Value> = (0..deck).map(|i| json!({"uid": 6000 + i, "id": "OP02-060"})).collect();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["hand"] = json!(cards);
+        t["players"][0]["deck"] = json!(rows);
+    }
+    c
+}
+
+#[test]
+fn d025_excuses_a_main_effect_listed_with_a_deck_too_short_for_its_price() {
+    let a = ability(5000);
+    assert_eq!(finger_pistol(1).who(Site::RecordedExtra { action: &a }), Some("D025"));
+    assert_eq!(finger_pistol(0).who(Site::Forbidden { action: &a }), Some("D025"));
+}
+
+#[test]
+fn d025_refuses_a_deck_that_can_pay_another_card_or_another_phase() {
+    let a = ability(5000);
+    assert_eq!(finger_pistol(2).who(Site::RecordedExtra { action: &a }), None, "2 cards pay for 2");
+    assert_eq!(finger_pistol(30).who(Site::RecordedExtra { action: &a }), None);
+    let mut c = finger_pistol(1);
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["hand"][0]["id"] = json!("OP02-060");
+    }
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "a card with no such price");
+    let mut c = finger_pistol(1);
+    c.recorded["phase"] = json!("Attack_WaitOnBlocker");
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "only the main phase");
+    assert_eq!(finger_pistol(1).who(Site::RecordedExtra { action: &ability(9999) }), None, "no such card");
+    assert_eq!(finger_pistol(1).who(Site::NoEffectPick), None, "a pick is not excused");
+}
+
+/// Zach's main phase with `id` on his field and `kinds` as his trash (card ids).
+fn with_trash(id: &str, kinds: &[&str]) -> Case {
+    let mut c = buggy_main();
+    let trash: Vec<Value> = kinds.iter().enumerate().map(|(i, k)| json!({"uid": 7000 + i, "id": k})).collect();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["characters"] = json!([card_json(5100, id, false)]);
+        t["players"][0]["trash"] = json!(trash);
+    }
+    c
+}
+
+/// The look into the trash that is a price (D025, the widening of the second round of wave 4): OP10-092
+/// Perona takes 2 {Thriller Bark Pirates} cards, OP13-081 Koala and ST19-004 Hina 1 card of any kind.
+/// The recording lists the ability, the engine doesn't, and this entry counts the cards itself.
+#[test]
+fn d025_excuses_an_ability_listed_with_a_trash_too_short_for_its_look_and_refuses_what_can_pay() {
+    let set = set_146();
+    let (a, tb) = (ability(5100), "OP14-082");
+    let situation = |id: &str, kinds: &[&str]| with_trash(id, kinds).who_in(&set, Site::RecordedExtra { action: &a });
+    assert_eq!(situation("OP10-092", &[]), Some("D025"), "an empty trash");
+    assert_eq!(situation("OP10-092", &[tb, "OP02-060", "OP02-060"]), Some("D025"), "1 of the kind, 2 cards");
+    assert_eq!(situation("OP10-092", &[tb, tb]), None, "2 of the kind pay");
+    assert_eq!(situation("OP13-081", &[]), Some("D025"));
+    assert_eq!(situation("OP13-081", &["OP02-060"]), None, "1 card of any kind pays");
+    assert_eq!(situation("ST19-004", &[]), Some("D025"));
+    assert_eq!(situation("ST19-004", &["OP02-060"]), None);
+    assert_eq!(situation("OP07-083", &[]), None, "NoCancel: another shape, nothing is excused");
+    assert_eq!(situation("OP02-060", &[]), None, "a card with no such price");
 }
 
 /// Game 1000006: moves 7 and 8 hold the same board; a changed table follows from a real move.
@@ -308,6 +405,38 @@ fn d002_excuses_attack_by_a_rush_character_with_nothing_rested_to_hit() {
     assert_eq!(empty.who(Site::RecordedExtra { action: &a }), Some("D002"), "no Character at all");
 }
 
+/// Check 1.9 and review M1: D002 never excuses a missing attack when the attacker was marked this turn: a card of
+/// its owner's that lets a Character "also attack active Characters" had its effect running earlier in this turn
+/// (Hibari OP11-010's [When Attacking], an Event's [Main]). A marker that lies in the trash or in the hand from
+/// before, or an effect of the other player's, changes nothing.
+#[test]
+fn d002_never_excuses_a_missing_attack_after_a_marking_effect_of_this_turn() {
+    let a = json!({"kind": "attack", "card": 460});
+    let with_effect = |id: &str, uid: i64, owner_field: &str| {
+        let mut c = rush_table(true, false, "OP17-048");
+        let turn = c.rec.moves[c.index].state["turn"].clone();
+        let before = &mut c.rec.moves[c.index - 1].state;
+        before["turn"] = turn;
+        before["effect"] = json!({"card": uid, "step": 0, "targets": []});
+        before["players"][if owner_field == "mine" { 0 } else { 1 }]["trash"] = json!([card_json(uid, id, false)]);
+        c
+    };
+    assert_eq!(with_effect("EB04-050", 461, "mine").who(Site::RecordedExtra { action: &a }), None, "my Event marked it this turn");
+    assert_eq!(with_effect("OP11-010", -61, "theirs").who(Site::RecordedExtra { action: &a }), Some("D002"), "the other player's effect");
+    assert_eq!(with_effect("OP02-060", 461, "mine").who(Site::RecordedExtra { action: &a }), Some("D002"), "an ordinary effect");
+    let mut c = rush_table(true, false, "OP17-048");
+    c.recorded["players"][0]["trash"] = json!([card_json(461, "EB04-050", false)]);
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), Some("D002"), "a marker thrown away turns ago changes nothing");
+    let mut c = with_effect("OP11-119", 461, "mine");
+    let turn = c.rec.moves[c.index].state["turn"].as_i64().expect("a turn");
+    c.rec.moves[c.index - 1].state["turn"] = json!(turn - 1);
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), Some("D002"), "Koby marked a card last turn: it is gone");
+    let mut c = rush_table(true, false, "OP17-048");
+    c.recorded["players"][0]["hand"] = json!([card_json(461, "OP11-119", false)]);
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), Some("D002"), "a marker in the hand did nothing yet");
+    assert_eq!(rush_table(true, false, "OP17-048").who(Site::RecordedExtra { action: &a }), Some("D002"));
+}
+
 #[test]
 fn d002_refuses_a_target_a_played_before_attacker_or_another_card() {
     let a = json!({"kind": "attack", "card": 460});
@@ -345,8 +474,7 @@ fn ordering_case(card: &str) -> Case {
     c.rec.moves[7].actions = vec![finalize()];
     c.effect = Some(EngineEffect {
         card: 30,
-        card_id: card.to_owned(),
-    });
+        card_id: card.to_owned(), action: 0, step: 0, targets: Vec::new() });
     c
 }
 
@@ -493,7 +621,7 @@ fn finalize_action() -> Action {
 /// The engine asks the owner of two Characters Gravity Blade sent to the deck bottom to order them.
 fn owner_orders() -> Case {
     let mut c = Case::new(1000006, 7);
-    c.effect = Some(EngineEffect { card: -90, card_id: "OP06-058".to_owned() });
+    c.effect = Some(EngineEffect { card: -90, card_id: "OP06-058".to_owned(), action: 0, step: 0, targets: Vec::new() });
     c.options = vec![finalize_action(), Action::Pick(30), Action::Pick(40)];
     c
 }
@@ -527,7 +655,7 @@ fn d013_answers_with_the_order_the_next_recorded_table_shows() {
 #[test]
 fn d013_refuses_other_cards_and_other_decisions() {
     let mut c = owner_orders();
-    c.effect = Some(EngineEffect { card: 30, card_id: "OP09-056".to_owned() });
+    c.effect = Some(EngineEffect { card: 30, card_id: "OP09-056".to_owned(), action: 0, step: 0, targets: Vec::new() });
     assert_eq!(c.who(Site::EngineOnlyDecision), None, "Mr.3's ordering is in the recordings as Finalize");
     let mut c = owner_orders();
     c.effect = None;
@@ -733,7 +861,7 @@ fn d016_refuses_two_cards_in_hand_its_owners_own_effect_no_cancel_and_another_ca
     c.recorded["players"][1]["characters"][0]["id"] = json!("OP17-040");
     assert_eq!(c.who(Site::RecordedOnly), None, "not Kyo");
     let mut c = kyo_cant_pay(&["cancel"]);
-    c.effect = Some(EngineEffect { card: -80, card_id: "OP17-045".to_owned() });
+    c.effect = Some(EngineEffect { card: -80, card_id: "OP17-045".to_owned(), action: 0, step: 0, targets: Vec::new() });
     assert_eq!(c.who(Site::RecordedOnly), None, "the engine offers it too");
     let c = kyo_cant_pay_for(&["cancel"], &[30]);
     assert_eq!(c.who(Site::RecordedOnly), None, "Zach's Mr.3 waits: Kyo covers only Rocks' Characters");
@@ -776,6 +904,35 @@ fn d018_skips_a_second_replacement_for_a_removal_already_replaced() {
     assert_eq!(shared().skip_recorded(&c.ctx(Site::RecordedOnly)), Some(("D018", 1)));
 }
 
+/// Check 1.14: the pair of a card's own replacement and an ally's (Vista and Kyo, both blue). The first
+/// prompt is Vista's (his own comes first, CR 8-1-3-4-2), the second Kyo's; the matchers read any card that
+/// has a replacement, so they know the pair too.
+#[test]
+fn d018_and_d020_know_vista_and_kyo_as_a_pair() {
+    let pair = |first: &str, second: &str| {
+        let mut c = second_replacement(first, second);
+        for t in [&mut c.recorded, &mut c.engine] {
+            let chars = t["players"][1]["characters"].as_array_mut().expect("characters");
+            for ch in chars.iter_mut() {
+                if ch["uid"] == json!(-90) {
+                    ch["id"] = json!("OP13-046");
+                }
+            }
+        }
+        for k in [7usize, 8] {
+            let chars = c.rec.moves[k].state["players"][1]["characters"].as_array_mut().expect("characters");
+            for ch in chars.iter_mut() {
+                if ch["uid"] == json!(-90) {
+                    ch["id"] = json!("OP13-046");
+                }
+            }
+        }
+        c
+    };
+    assert_eq!(pair("pick", "cancel").who(Site::RecordedOnly), Some("D018"), "Vista used, Kyo declined");
+    assert_eq!(pair("pick", "pick").who(Site::RecordedOnly), Some("D020"), "both used");
+}
+
 /// The second Kyo is used, not declined: Rocks trashes 2 more cards, which changes the game, so the
 /// replay of it stops there.
 #[test]
@@ -812,7 +969,7 @@ fn a_replacement_after_a_declined_one_still_counts_the_one_that_ran() {
 fn d020_refuses_when_the_first_was_declined_or_the_engine_asks_it() {
     assert_eq!(second_replacement("cancel", "pick").who(Site::RecordedOnly), None, "nothing was replaced yet");
     let mut c = second_replacement("pick", "pick");
-    c.effect = Some(EngineEffect { card: -80, card_id: "OP17-045".to_owned() });
+    c.effect = Some(EngineEffect { card: -80, card_id: "OP17-045".to_owned(), action: 0, step: 0, targets: Vec::new() });
     assert_eq!(c.who(Site::RecordedOnly), None, "the engine asks it too");
     let c = second_replacement_waiting("pick", "pick", &[-80]);
     assert_eq!(c.who(Site::RecordedOnly), None, "a removal still waits: not the one already replaced");
@@ -827,7 +984,7 @@ fn d018_refuses_when_the_first_was_declined_not_a_replacement_or_the_engine_asks
     c.rec.moves[7].state["players"][1]["characters"][1]["id"] = json!("OP17-040");
     assert_eq!(c.who(Site::RecordedOnly), None, "the first prompt isn't a replacement");
     let mut c = second_replacement("pick", "cancel");
-    c.effect = Some(EngineEffect { card: -80, card_id: "OP17-045".to_owned() });
+    c.effect = Some(EngineEffect { card: -80, card_id: "OP17-045".to_owned(), action: 0, step: 0, targets: Vec::new() });
     assert_eq!(c.who(Site::RecordedOnly), None, "the engine asks it too");
 }
 
@@ -1110,6 +1267,74 @@ fn d008_refuses_other_cards_other_phases_and_other_differences() {
     assert_eq!(c.who(Site::Table), None, "an effect is running");
 }
 
+/// The [Trigger] prompt with the damaged player's Leader `leader` (power `engine` for the engine and
+/// `recorded` in the recording), which counts `engine_life` Life cards for the engine and one fewer in
+/// the sim, and its `don` given DON!!.
+fn trigger_prompt_with_leader(leader: &str, engine_life: usize, engine: i64, recorded: i64, don: u64) -> Case {
+    let mut c = trigger_prompt();
+    let w = c.recorded["actor"].as_u64().expect("actor") as usize;
+    let more = c.engine["players"][w]["life"].as_array().unwrap().len() - engine_life;
+    c.engine["players"][w]["life"].as_array_mut().unwrap().drain(..more);
+    c.recorded["players"][w]["life"].as_array_mut().unwrap().drain(..more);
+    for (t, power) in [(&mut c.engine, engine), (&mut c.recorded, recorded)] {
+        t["players"][w]["leader"]["id"] = json!(leader);
+        t["players"][w]["leader"]["power"] = json!(power);
+        t["players"][w]["leader"]["don"] = json!(don);
+    }
+    c
+}
+
+/// EB04-001 Jewelry Bonney (Leader): "[Opponent's Turn] If you have 1 or less Life cards, this Leader
+/// gains +2000 power." At a [Trigger] question the sim has the hit card in the hand, so 2 Life cards
+/// for the engine are 1 for the sim and the +2000 is already there (wave 5, check 1.8). Only that much.
+#[test]
+fn d008_excuses_a_leader_whose_life_condition_turns_on_with_the_hit_card_in_hand() {
+    let c = trigger_prompt_with_leader("EB04-001", 2, 5000, 7000, 0);
+    assert_eq!(c.who(Site::Table), Some("D008"));
+    for recorded in [6000, 8000] {
+        let c = trigger_prompt_with_leader("EB04-001", 2, 5000, recorded, 0);
+        assert_eq!(c.who(Site::Table), None, "recorded {recorded}: not exactly the passive");
+    }
+    let c = trigger_prompt_with_leader("EB04-001", 3, 5000, 7000, 0);
+    assert_eq!(c.who(Site::Table), None, "3 Life cards are 2 for the sim: the passive needs 1 or less");
+    let c = trigger_prompt_with_leader("EB04-001", 1, 7000, 7000, 0);
+    assert_eq!(c.who(Site::Table), Some("D008"), "1 and 0: nothing differs but the hit card");
+}
+
+/// ST09-001 Yamato (Leader): "[DON!! x1] [Opponent's Turn] If you have 2 or less Life cards, this
+/// Leader gains +1000 power." It needs its DON!!, and the count 3 for the engine and 2 for the sim.
+#[test]
+fn d008_excuses_a_leader_with_a_don_and_a_life_condition_and_nothing_else() {
+    let c = trigger_prompt_with_leader("ST09-001", 3, 5000, 6000, 1);
+    assert_eq!(c.who(Site::Table), Some("D008"));
+    let c = trigger_prompt_with_leader("ST09-001", 3, 5000, 6000, 0);
+    assert_eq!(c.who(Site::Table), None, "no DON!! given: the passive isn't on");
+    let c = trigger_prompt_with_leader("ST09-001", 4, 5000, 6000, 1);
+    assert_eq!(c.who(Site::Table), None, "4 and 3: not yet");
+}
+
+/// OP12-100 Sabo (Character): "If you have 3 or less Life cards, this Character gains [Blocker] and
+/// +3 cost." 4 for the engine, 3 for the sim: the cost shows +3 in the recording, and only whole.
+#[test]
+fn d008_excuses_a_cost_that_turns_on_with_the_hit_card_in_hand() {
+    let with_sabo = |recorded_cost: i64| {
+        let mut c = trigger_prompt();
+        let w = c.recorded["actor"].as_u64().unwrap() as usize;
+        let more = c.engine["players"][w]["life"].as_array().unwrap().len() - 4;
+        c.engine["players"][w]["life"].as_array_mut().unwrap().drain(..more);
+        c.recorded["players"][w]["life"].as_array_mut().unwrap().drain(..more);
+        for (t, cost) in [(&mut c.engine, 5), (&mut c.recorded, recorded_cost)] {
+            let mut sabo = card_json(77, "OP12-100", false);
+            sabo["cost"] = json!(cost);
+            t["players"][w]["characters"] = json!([sabo]);
+        }
+        c
+    };
+    assert_eq!(with_sabo(8).who(Site::Table), Some("D008"));
+    assert_eq!(with_sabo(7).who(Site::Table), None, "not exactly +3");
+    assert_eq!(with_sabo(5).who(Site::Table), None, "no gain in the recording: the sim's 3 Life should show it");
+}
+
 // D010 ---------------------------------------------------------------------------------------
 
 /// Game 1000005 move 11: a [Trigger] effect is deciding; the recording has the card in the trash.
@@ -1122,8 +1347,7 @@ fn trigger_effect() -> Case {
     assert_eq!(last["uid"], eff);
     c.effect = Some(EngineEffect {
         card: eff,
-        card_id: last["id"].as_str().unwrap().to_owned(),
-    });
+        card_id: last["id"].as_str().unwrap().to_owned(), action: 0, step: 0, targets: Vec::new() });
     c
 }
 
@@ -1151,13 +1375,206 @@ fn d010_refuses_other_cards_phases_and_differences() {
     assert_eq!(c.who(Site::Table), None, "a card with no [Trigger]");
 }
 
+/// Games 813 move 70 and 880 move 157 (1.46b): OP08-094 Imperial Flame's [Trigger] picks 3 cards of
+/// the trash, and the sim lists the card itself among them, as it is in its trash already.
+#[test]
+fn d010_excuses_the_pick_of_the_trigger_card_itself() {
+    let mut c = trigger_effect();
+    let eff = c.effect.as_ref().unwrap().card;
+    let listed = c.recorded["players"][if eff > 0 { 0 } else { 1 }]["trash"].as_array().unwrap().iter().find(|t| t["uid"] == eff).cloned().unwrap();
+    c.recorded["shown"] = json!([listed]);
+    let pick = |uid: i32| json!({"kind": "click", "card": uid});
+    assert_eq!(c.who(Site::RecordedExtra { action: &pick(eff) }), Some("D010"));
+    assert_eq!(c.who(Site::RecordedExtra { action: &pick(eff + 10) }), None, "another card");
+    let mut other = c.clone();
+    other.recorded["phase"] = json!("PlayerTurn_Action");
+    assert_eq!(other.who(Site::RecordedExtra { action: &pick(eff) }), None, "no [Trigger] is being used");
+    let mut other = c.clone();
+    other.effect = None;
+    assert_eq!(other.who(Site::RecordedExtra { action: &pick(eff) }), None, "the engine has no effect running");
+    let mut other = c.clone();
+    other.recorded["players"][if eff > 0 { 0 } else { 1 }]["trash"] = json!([]);
+    assert_eq!(other.who(Site::RecordedExtra { action: &pick(eff) }), None, "the recorded trash doesn't hold it");
+    let mut other = c.clone();
+    other.recorded["shown"] = json!([]);
+    assert_eq!(other.who(Site::RecordedExtra { action: &pick(eff) }), None, "the recorded list doesn't hold it");
+    let button = json!({"kind": "button", "button": "Cancel", "choice": -1});
+    assert_eq!(c.who(Site::RecordedExtra { action: &button }), None, "only a pick");
+}
+
+/// The same decisions: the list of trash cards the effect chooses from has the card too, where the
+/// recorded trash has it, and nothing else of the list may differ.
+#[test]
+fn d010_excuses_the_trigger_card_in_the_list_it_chooses_from() {
+    let mut c = trigger_effect();
+    let eff = c.effect.as_ref().unwrap().card;
+    let owner = if eff > 0 { 0 } else { 1 };
+    let card = c.recorded["players"][owner]["trash"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["uid"] == eff)
+        .cloned()
+        .expect("the card in the recorded trash");
+    c.recorded["shown"] = json!([card]);
+    c.engine["shown"] = json!([]);
+    assert_eq!(c.who(Site::Table), Some("D010"));
+    let mut other = c.clone();
+    other.engine["shown"] = c.recorded["players"][owner]["trash"].clone();
+    assert_eq!(other.who(Site::Table), None, "the engine lists something the recording doesn't");
+    let mut other = c;
+    other.recorded["shown"][0]["power"] = json!(9000);
+    assert_eq!(other.who(Site::Table), None, "the listed card differs");
+}
+
+/// Game 925 move 165 (1.46b): OP15-097's [Trigger] ("If you have 10 or more cards in your trash") with
+/// 9 cards besides itself. The sim has the card in the trash already and goes on; the engine has it
+/// in no area, so the effect ends. `trash` cards are in the recorded trash, the card last.
+fn trigger_needing_ten(trash: usize) -> Case {
+    let mut c = trigger_effect();
+    let eff = c.effect.take().expect("an effect").card;
+    let owner = if eff > 0 { 0 } else { 1 };
+    c.recorded["effect"]["step"] = json!(1);
+    let mut cards = c.recorded["players"][owner]["trash"].as_array().unwrap().clone();
+    let mut card = cards.pop().expect("the trigger card is last");
+    assert_eq!(card["uid"], eff);
+    card["id"] = json!("OP15-097");
+    let filler = cards.first().cloned().unwrap_or_else(|| card.clone());
+    cards.clear();
+    cards.extend(std::iter::repeat_n(filler, trash - 1));
+    cards.push(card);
+    c.recorded["players"][owner]["trash"] = json!(cards);
+    c.engine["players"] = c.recorded["players"].clone();
+    c
+}
+
+#[test]
+fn d010_excuses_a_trigger_that_counts_its_own_card_in_the_trash_and_stops_the_replay() {
+    let c = trigger_needing_ten(10);
+    assert_eq!(c.who(Site::WholeDecision), Some("D010"));
+    assert!(shared().stops_game("D010"));
+    assert_eq!(trigger_needing_ten(11).who(Site::WholeDecision), None, "10 without it: the effect runs in both");
+    assert_eq!(trigger_needing_ten(9).who(Site::WholeDecision), None, "9 with it: it can't run in the sim either");
+    let mut other = trigger_needing_ten(10);
+    other.effect = Some(EngineEffect { card: 12345, card_id: "OP17-045".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    assert_eq!(other.who(Site::WholeDecision), None, "the engine still runs an effect");
+    let mut other = trigger_needing_ten(10);
+    other.recorded["effect"]["step"] = json!(0);
+    assert_eq!(other.who(Site::WholeDecision), None, "the first step asks no count");
+    let mut other = trigger_needing_ten(10);
+    other.recorded["phase"] = json!("PlayerTurn_Action");
+    assert_eq!(other.who(Site::WholeDecision), None, "not a [Trigger] decision");
+}
+
+/// The count is excused only when the engine's table is the recorded one once the card is trashed:
+/// a mistake elsewhere in the engine's players is not the sim counting the card.
+#[test]
+fn d010_refuses_the_count_when_the_players_differ_in_anything_else() {
+    let owner = {
+        let c = trigger_needing_ten(10);
+        usize::from(c.recorded["effect"]["card"].as_i64().unwrap() < 0)
+    };
+    let mut other = trigger_needing_ten(10);
+    other.engine["players"][owner]["trash"] = json!([]);
+    assert_eq!(other.who(Site::WholeDecision), None, "the engine's trash is empty");
+    let mut other = trigger_needing_ten(10);
+    other.engine["players"][owner]["hand"] = json!([]);
+    assert_eq!(other.who(Site::WholeDecision), None, "the engine's hand is empty");
+    let mut other = trigger_needing_ten(10);
+    other.engine["players"][1 - owner]["life"] = json!([]);
+    assert_eq!(other.who(Site::WholeDecision), None, "the other player lost all Life in the engine");
+    let mut other = trigger_needing_ten(10);
+    other.engine["turn"] = json!(99);
+    assert_eq!(other.who(Site::WholeDecision), None, "another turn");
+}
+
+// D026 ---------------------------------------------------------------------------------------
+
+/// Game 954 move 131 (1.46b): OP13-053 Teach attacked, trashed himself for his own [When Attacking]
+/// effect, and the sim's battle goes on with him in the trash, as the table's attacker. The engine
+/// has ended the battle.
+fn teach_trashed_himself() -> Case {
+    let mut c = Case::new(1000005, 11);
+    let teach = json!({"uid": 420, "id": "OP13-053", "power": 5000, "cost": 4, "rested": true, "face_up": true, "don": 0, "sick": false, "silenced": false});
+    c.recorded["attacker"] = json!(420);
+    c.recorded["players"][0]["trash"].as_array_mut().unwrap().push(teach.clone());
+    c.recorded["players"][0]["characters"] = json!([]);
+    c.engine["players"] = c.recorded["players"].clone();
+    c.engine["attacker"] = json!(null);
+    c
+}
+
+#[test]
+fn d026_excuses_a_battle_that_goes_on_with_its_attacker_in_the_trash_and_stops_the_replay() {
+    assert_eq!(teach_trashed_himself().who(Site::WholeDecision), Some("D026"));
+    assert!(shared().stops_game("D026"));
+}
+
+#[test]
+fn d026_refuses_every_other_way_an_attacker_is_gone() {
+    let mut c = teach_trashed_himself();
+    c.engine["attacker"] = json!(420);
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine has the battle on too");
+    let mut c = teach_trashed_himself();
+    c.recorded["players"][0]["trash"].as_array_mut().unwrap().last_mut().unwrap()["id"] = json!("OP17-045");
+    assert_eq!(c.who(Site::WholeDecision), None, "a card whose [When Attacking] trashes nothing");
+    let mut c = teach_trashed_himself();
+    let teach = c.recorded["players"][0]["trash"].as_array_mut().unwrap().pop().unwrap();
+    c.recorded["players"][0]["hand"].as_array_mut().unwrap().push(teach);
+    assert_eq!(c.who(Site::WholeDecision), None, "bounced to the hand");
+    let mut c = teach_trashed_himself();
+    c.recorded["attacker"] = json!(null);
+    assert_eq!(c.who(Site::WholeDecision), None, "no battle");
+    assert_eq!(teach_trashed_himself().who(Site::Table), None, "only a whole decision");
+}
+
+/// Tables that are almost the case: each is Teach's case with one thing changed, and the entry says
+/// nothing of it.
+#[test]
+fn d026_refuses_a_table_that_is_almost_the_case() {
+    let teach = teach_trashed_himself().recorded["players"][0]["trash"].as_array().unwrap().last().unwrap().clone();
+    let mut c = teach_trashed_himself();
+    c.engine["players"][0]["trash"].as_array_mut().unwrap().pop();
+    c.engine["players"][0]["characters"] = json!([teach.clone()]);
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine still has him on the field");
+    let mut c = teach_trashed_himself();
+    c.engine["players"][0]["trash"].as_array_mut().unwrap().pop();
+    c.engine["players"][0]["hand"].as_array_mut().unwrap().push(teach);
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine has him in the hand");
+    let mut c = teach_trashed_himself();
+    c.engine["players"][1]["life"] = json!([]);
+    c.engine["players"][1]["hand"] = json!([]);
+    assert_eq!(c.who(Site::WholeDecision), None, "the other player lost all Life and the hand in the engine");
+    let mut c = teach_trashed_himself();
+    c.engine["turn"] = json!(99);
+    assert_eq!(c.who(Site::WholeDecision), None, "another turn");
+}
+
+/// Of the cards whose [When Attacking] trashes a card, only OP13-053 is the case, whoever the
+/// trashed attacker is in the recorded table.
+#[test]
+fn d026_takes_no_card_but_teach() {
+    let mut taken = Vec::new();
+    for i in 0..db_ref().len() {
+        let d = db_ref().def(optcg_cards::CardIdx(i as u16));
+        let mut c = teach_trashed_himself();
+        for t in [&mut c.recorded, &mut c.engine] {
+            t["players"][0]["trash"].as_array_mut().unwrap().last_mut().unwrap()["id"] = json!(d.id);
+        }
+        if c.who(Site::WholeDecision) == Some("D026") {
+            taken.push(d.id.clone());
+        }
+    }
+    assert_eq!(taken, ["OP13-053"]);
+}
+
 /// Game 66 move 137: Gravity Blade's [Trigger] puts Linlin at the bottom of the deck, and Kyo's
 /// replacement asks first. The [Trigger] is still being used, so its card is still in no area.
 #[test]
 fn d010_excuses_the_trigger_card_while_a_replacement_interrupts_its_effect() {
     let mut c = trigger_effect();
     c.trigger = c.effect.take();
-    c.effect = Some(EngineEffect { card: 60, card_id: "OP17-045".to_owned() });
+    c.effect = Some(EngineEffect { card: 60, card_id: "OP17-045".to_owned(), action: 0, step: 0, targets: Vec::new() });
     c.recorded["effect"]["card"] = json!(60);
     c.engine["effect"]["card"] = json!(60);
     assert_eq!(c.who(Site::Table), Some("D010"));
@@ -1184,6 +1601,474 @@ fn d010_excuses_the_trigger_card_at_an_order_question_during_its_effect() {
     assert_eq!(c.who(Site::Table), None, "no [Trigger] is being used");
 }
 
+/// Game 1000005 move 11 with a trash the way the sim has it after an OP09-096-like [Trigger] used by
+/// seat 0: the card (`T`) is the engine's last, the sim's before the cards its effect trashed.
+const T: i64 = 470;
+
+fn trash_of(uids: &[i64]) -> Value {
+    Value::Array(uids.iter().map(|&u| card_json(u, "OP02-060", false)).collect())
+}
+
+fn trigger_trash_case(engine: &[i64], recorded: &[i64], with: &[i64]) -> Case {
+    let mut c = Case::new(1000005, 11);
+    c.engine["players"][0]["trash"] = trash_of(engine);
+    c.recorded["players"][0]["trash"] = trash_of(recorded);
+    c.triggers = vec![TriggerTrash { card: T as i32, with: with.iter().map(|&u| u as i32).collect(), done: true, left: false }];
+    c
+}
+
+#[test]
+fn d010_puts_a_used_trigger_card_before_the_cards_its_effect_trashed() {
+    let c = trigger_trash_case(&[1, 2, 3, 4, T, 5], &[1, T, 2, 3, 4, 5], &[2, 3, 4]);
+    let site = Site::LeftOut(LeftOut::TriggerTrashOrder);
+    assert_eq!(c.who(site), Some("D010"));
+    assert_eq!(c.adjusted(LeftOut::TriggerTrashOrder)["players"][0]["trash"], c.recorded["players"][0]["trash"]);
+}
+
+#[test]
+fn d010_puts_the_card_in_a_list_of_trash_cards_to_choose_from_the_same_way() {
+    let mut c = trigger_trash_case(&[1, 2, 3, 4, T, 5], &[1, T, 2, 3, 4, 5], &[2, 3, 4]);
+    c.engine["shown"] = trash_of(&[3, 4, T, 5]);
+    c.recorded["shown"] = trash_of(&[T, 3, 4, 5]);
+    assert_eq!(c.adjusted(LeftOut::TriggerTrashOrder)["shown"], c.recorded["shown"]);
+    c.recorded["shown"] = trash_of(&[3, T, 4, 5]);
+    assert_ne!(c.adjusted(LeftOut::TriggerTrashOrder)["shown"], c.recorded["shown"], "one place off");
+}
+
+#[test]
+fn d010_goes_before_the_first_of_those_cards_still_there_and_leaves_the_rest_alone() {
+    // One of the effect's cards left the trash since: the card goes before the first one still there.
+    let c = trigger_trash_case(&[1, 3, 4, T, 5], &[1, T, 3, 4, 5], &[2, 3, 4]);
+    assert_eq!(c.adjusted(LeftOut::TriggerTrashOrder)["players"][0]["trash"], c.recorded["players"][0]["trash"]);
+    // All of them left: where it is stays.
+    let c = trigger_trash_case(&[1, T, 5], &[1, T, 5], &[2, 3, 4]);
+    assert_eq!(c.who(Site::LeftOut(LeftOut::TriggerTrashOrder)), None, "nothing to move");
+    // The card goes after what an earlier card of the effect's trashed again later.
+    let c = trigger_trash_case(&[1, T, 2], &[1, T, 2], &[2]);
+    assert_eq!(c.who(Site::LeftOut(LeftOut::TriggerTrashOrder)), None, "a card trashed after the card");
+}
+
+/// Any other order still differs from the recording after the card is placed, so the table check
+/// fails: the sim's order is exactly the card before the cards its effect trashed.
+#[test]
+fn d010_refuses_every_other_order_of_the_trash() {
+    let placed = |c: &Case| c.adjusted(LeftOut::TriggerTrashOrder)["players"][0]["trash"].clone();
+    let engine = [1, 2, 3, 4, T, 5];
+    for recorded in [
+        [1, 2, T, 3, 4, 5],    // one place off
+        [1, 2, 3, 4, T, 5],    // where the engine has it
+        [T, 1, 2, 3, 4, 5],    // first
+        [1, T, 3, 2, 4, 5],    // the effect's cards in another order
+        [1, T, 2, 3, 5, 4],    // another card moved
+    ] {
+        let c = trigger_trash_case(&engine, &recorded, &[2, 3, 4]);
+        assert_ne!(placed(&c), c.recorded["players"][0]["trash"], "{recorded:?}");
+    }
+    let c = trigger_trash_case(&engine, &[1, T, 2, 3, 4, 5], &[]);
+    assert_eq!(c.who(Site::LeftOut(LeftOut::TriggerTrashOrder)), None, "the effect trashed nothing");
+    let mut c = trigger_trash_case(&engine, &[1, T, 2, 3, 4, 5], &[2, 3, 4]);
+    c.triggers[0].done = false;
+    assert_eq!(c.who(Site::LeftOut(LeftOut::TriggerTrashOrder)), None, "still being used");
+}
+
+/// Games 808 move 139 and 992 move 296: the card is in the sim's trash while its effect asks, so a
+/// card that counts the trash (OP09-086, +1000 for every 4 cards) is 1000 higher there.
+fn burgess_at_a_trigger(trash: usize, engine_power: i64, recorded_power: i64) -> Case {
+    let mut c = trigger_effect();
+    let owner = 0;
+    let burgess = card_json(77, "OP09-086", false);
+    for (t, power) in [(&mut c.engine, engine_power), (&mut c.recorded, recorded_power)] {
+        let mut b = burgess.clone();
+        b["power"] = json!(power);
+        t["players"][owner]["characters"] = json!([b]);
+        t["players"][owner]["leader"]["id"] = json!("OP09-081");
+    }
+    let others: Vec<i64> = (1..=trash as i64).collect();
+    c.engine["players"][owner]["trash"] = trash_of(&others);
+    let mut with_trigger = others;
+    with_trigger.push(c.effect.as_ref().unwrap().card.into());
+    c.recorded["players"][owner]["trash"] = Value::Array(
+        with_trigger.iter().map(|&u| card_json(u, if u == i64::from(c.effect.as_ref().unwrap().card) { &c.effect.as_ref().unwrap().card_id } else { "OP02-060" }, false)).collect(),
+    );
+    c
+}
+
+#[test]
+fn d010_counts_the_trigger_card_in_the_trash_for_a_card_that_counts_the_trash() {
+    assert_eq!(burgess_at_a_trigger(11, 7000, 8000).who(Site::Table), Some("D010"), "11 cards: 12 is another 4");
+}
+
+/// Burgess at a [Trigger] with seat 0's Leader `leader`, and negated or not.
+fn burgess_under(leader: &str, negated: bool) -> Case {
+    let mut c = burgess_at_a_trigger(11, 7000, 8000);
+    for t in [&mut c.engine, &mut c.recorded] {
+        t["players"][0]["leader"]["id"] = json!(leader);
+        t["players"][0]["characters"][0]["silenced"] = json!(negated);
+    }
+    c
+}
+
+#[test]
+fn d010_counts_the_trash_for_a_burgess_whose_ability_is_in_force() {
+    assert_eq!(burgess_under("OP09-081", false).who(Site::Table), Some("D010"), "a {{Blackbeard Pirates}} Leader, not negated");
+}
+
+#[test]
+fn d010_refuses_the_extra_power_of_a_negated_burgess() {
+    assert_eq!(burgess_under("OP09-081", true).who(Site::Table), None);
+}
+
+#[test]
+fn d010_refuses_the_extra_power_of_a_burgess_under_a_leader_without_the_type() {
+    assert_eq!(burgess_under("OP09-042", false).who(Site::Table), None, "Buggy has no {{Blackbeard Pirates}} type");
+}
+
+#[test]
+fn d010_refuses_a_power_that_differs_by_anything_else() {
+    assert_eq!(burgess_at_a_trigger(11, 7000, 9000).who(Site::Table), None, "2000 more");
+    assert_eq!(burgess_at_a_trigger(10, 7000, 8000).who(Site::Table), None, "10 to 11 cards adds nothing");
+    assert_eq!(burgess_at_a_trigger(11, 7000, 6000).who(Site::Table), None, "less");
+}
+
+fn set_146() -> std::sync::Arc<optcg_cards::CardDb> {
+    optcg_cards::testing::set_db("1.46b")
+}
+
+/// OP14-086 Zala ("If you have 7 or more cards in your trash, this Character gains +1000 power, and
+/// all of your Characters with a type including "Baroque Works" gain +2 cost") and a second
+/// Character `other` of the same owner, at a [Trigger]: the engine has `trash` cards in the trash,
+/// the sim one more. The tables hold what each of them counts.
+fn zala_at_a_trigger(trash: usize, engine: (i64, i64), recorded: (i64, i64), other: &str) -> Case {
+    let mut c = trigger_effect();
+    let owner = 0;
+    let with = |t: &mut Value, (power, cost): (i64, i64)| {
+        let mut zala = card_json(77, "OP14-086", false);
+        zala["power"] = json!(power);
+        zala["cost"] = json!(cost);
+        let mut o = card_json(78, other, false);
+        o["cost"] = json!(if other == "OP14-086" { cost } else { 2 + (cost - 5).max(0) });
+        t["players"][owner]["characters"] = json!([zala, o]);
+    };
+    with(&mut c.engine, engine);
+    with(&mut c.recorded, recorded);
+    let others: Vec<i64> = (1..=trash as i64).collect();
+    c.engine["players"][owner]["trash"] = trash_of(&others);
+    let card = c.effect.as_ref().unwrap();
+    let mut recorded_trash: Vec<Value> = others.iter().map(|&u| card_json(u, "OP02-060", false)).collect();
+    recorded_trash.push(card_json(i64::from(card.card), &card.card_id, false));
+    c.recorded["players"][owner]["trash"] = Value::Array(recorded_trash);
+    c
+}
+
+/// A passive that needs N cards in the trash turns on in the sim one card early, while a [Trigger]
+/// effect runs: the card is in its trash already. Zala at 6 cards for the engine is 7 for the sim, so
+/// she has +1000 power and her Baroque Works Characters +2 cost there (check 1.12).
+#[test]
+fn d010_counts_the_trigger_card_for_a_passive_that_turns_on_with_it() {
+    let c = zala_at_a_trigger(6, (6000, 5), (7000, 7), "ST38-009");
+    assert_eq!(c.who_in(&set_146(), Site::Table), Some("D010"));
+}
+
+#[test]
+fn d010_refuses_a_trash_passive_that_does_not_turn_on_with_the_card() {
+    assert_eq!(zala_at_a_trigger(5, (6000, 5), (7000, 7), "ST38-009").who_in(&set_146(), Site::Table), None, "5 and the card are 6: not yet");
+    assert_eq!(zala_at_a_trigger(6, (6000, 5), (8000, 7), "ST38-009").who_in(&set_146(), Site::Table), None, "2000 more");
+    assert_eq!(zala_at_a_trigger(6, (6000, 5), (7000, 8), "ST38-009").who_in(&set_146(), Site::Table), None, "3 more cost");
+    assert_eq!(zala_at_a_trigger(6, (6000, 5), (7000, 6), "ST38-009").who_in(&set_146(), Site::Table), None, "1 more cost");
+    assert_eq!(zala_at_a_trigger(6, (6000, 5), (6000, 7), "ST38-009").who_in(&set_146(), Site::Table), None, "the power is missing");
+    let mut negated = zala_at_a_trigger(6, (6000, 5), (7000, 7), "ST38-009");
+    for t in [&mut negated.engine, &mut negated.recorded] {
+        t["players"][0]["characters"][0]["silenced"] = json!(true);
+    }
+    assert_eq!(negated.who_in(&set_146(), Site::Table), None, "a negated Zala has none of it");
+    assert_eq!(
+        zala_at_a_trigger(6, (6000, 5), (7000, 7), "OP01-004").who_in(&set_146(), Site::Table),
+        None,
+        "a Character that isn't Baroque Works gets no cost: the table with 2 more for it is not the recording's"
+    );
+}
+
+/// A Kouzuki Momonosuke (OP06-107) of the player whose turn it isn't, in the engine's table with
+/// `engine_cost` and in the recording's with `recorded_cost`. In the owner's turn before, the game
+/// shows `used` (card ids) taking effect for the owner, or for the other player when `by_other`.
+fn momonosuke_case(engine_cost: i64, recorded_cost: i64, used: &[&str], by_other: bool) -> Case {
+    let mut c = Case::new(1000005, 11);
+    let turn_player = c.recorded["turn_player"].as_u64().expect("a turn player") as usize;
+    let owner = 1 - turn_player;
+    for (t, cost) in [(&mut c.engine, engine_cost), (&mut c.recorded, recorded_cost)] {
+        let mut m = card_json(91, "OP06-107", false);
+        m["cost"] = json!(cost);
+        t["players"][owner]["characters"] = json!([m]);
+    }
+    let turn = c.recorded["turn"].as_i64().expect("a turn");
+    for (k, id) in used.iter().enumerate() {
+        let at = c.index - 1 - k;
+        let seat = if by_other { turn_player } else { owner };
+        let uid: i64 = if seat == 0 { 900 + k as i64 } else { -(900 + k as i64) };
+        let state = &mut c.rec.moves[at].state;
+        state["turn"] = json!(turn - 1);
+        state["turn_player"] = json!(owner);
+        state["players"][seat]["trash"] = json!([card_json(uid, id, false)]);
+        state["effect"]["card"] = json!(uid);
+    }
+    c
+}
+
+/// OP16-087 Shinobu's "+20 cost during this turn" on a [Kouzuki Momonosuke] that already has a gift
+/// until the end of the opponent's next turn (OP08-088 Duval's +1): the sim drops both at the end of
+/// the turn, the engine only the first (D045). The Momonosuke of 5 with +1 is 6 for the engine and 5
+/// for the sim. Only the gift the owner gave in that turn is what the sim lost.
+#[test]
+fn d045_excuses_the_gift_the_sim_dropped_with_shinobus_cost() {
+    let site = || Site::Table;
+    assert_eq!(momonosuke_case(6, 5, &["OP16-087", "OP08-088"], false).who_in(&set_146(), site()), Some("D045"));
+    assert_eq!(momonosuke_case(7, 5, &["OP16-087", "OP08-088", "OP10-093"], false).who_in(&set_146(), site()), None, "+1 and +3 are not 2");
+    assert_eq!(momonosuke_case(9, 5, &["OP16-087", "OP08-088", "OP10-093"], false).who_in(&set_146(), site()), Some("D045"), "+1 and +3 are 4, 9 is 5 and 4");
+}
+
+/// Shinobu's question answered with Cancel: her +20 never came, so the sim had nothing to drop, and
+/// a gift whose question was cancelled never came either.
+#[test]
+fn d045_refuses_an_ability_that_was_asked_for_and_cancelled() {
+    for (cancelled, ids) in [(0usize, ["OP16-087", "OP08-088"]), (1, ["OP16-087", "OP08-088"])] {
+        let mut c = momonosuke_case(6, 5, &ids, false);
+        let at = c.index - 1 - cancelled;
+        c.rec.moves[at].actions = vec![json!({"kind": "button", "button": "Cancel", "choice": -1})];
+        c.rec.moves[at].chosen = 0;
+        assert_eq!(c.who_in(&set_146(), Site::Table), None, "the question of move {at} was cancelled");
+    }
+}
+
+#[test]
+fn d045_refuses_every_other_cost_difference() {
+    let site = || Site::Table;
+    let both = ["OP16-087", "OP08-088"];
+    assert_eq!(momonosuke_case(6, 5, &["OP08-088"], false).who_in(&set_146(), site()), None, "no Shinobu in the game");
+    assert_eq!(momonosuke_case(6, 5, &["OP16-087"], false).who_in(&set_146(), site()), None, "no gift given");
+    assert_eq!(momonosuke_case(6, 5, &both, true).who_in(&set_146(), site()), None, "the other player's cards");
+    assert_eq!(momonosuke_case(5, 6, &both, false).who_in(&set_146(), site()), None, "the engine lower: not a dropped gift");
+    // The likeliest engine fault: Shinobu's 20 not ending with the turn, or any cost the gifts don't make.
+    assert_eq!(momonosuke_case(25, 5, &both, false).who_in(&set_146(), site()), None, "20 more is not +1");
+    assert_eq!(momonosuke_case(99, 1, &both, false).who_in(&set_146(), site()), None, "98 more");
+    assert_eq!(momonosuke_case(7, 5, &both, false).who_in(&set_146(), site()), None, "2 more is not +1");
+    let mut other = momonosuke_case(6, 5, &both, false);
+    for t in [&mut other.engine, &mut other.recorded] {
+        t["players"].as_array_mut().expect("players").iter_mut().for_each(|p| {
+            if let Some(cs) = p["characters"].as_array_mut() {
+                cs.iter_mut().for_each(|c| c["id"] = json!("OP01-004"));
+            }
+        });
+    }
+    assert_eq!(other.who_in(&set_146(), site()), None, "a card of another name");
+    let mut turn = momonosuke_case(6, 5, &both, false);
+    turn.recorded["turn"] = json!(99);
+    assert_eq!(turn.who_in(&set_146(), site()), None, "another turn in the tables");
+    let mut also = momonosuke_case(6, 5, &both, false);
+    also.recorded["players"][0]["don_active"] = json!(11);
+    assert_eq!(also.who_in(&set_146(), site()), None, "a second difference");
+    let mut long_ago = momonosuke_case(6, 5, &both, false);
+    for m in long_ago.rec.moves.iter_mut() {
+        m.state["turn"] = json!(1);
+    }
+    long_ago.recorded["turn"] = json!(9);
+    long_ago.engine["turn"] = json!(9);
+    assert_eq!(long_ago.who_in(&set_146(), site()), None, "not in the owner's turn before this one");
+}
+
+/// D010 follows a used [Trigger] card only until it leaves the trash. Zoro's price (3 cards from the
+/// trash to the deck) can take it out, and Kuzan's can bring it back: it is then last for the sim
+/// and for the engine, so equal tables stay equal and a wrong order is a failure.
+#[test]
+fn d010_says_nothing_of_a_trigger_card_that_left_the_trash() {
+    let site = || Site::LeftOut(LeftOut::TriggerTrashOrder);
+    let mut equal = trigger_trash_case(&[1, 2, 3, 5, T], &[1, 2, 3, 5, T], &[2, 3]);
+    equal.triggers[0].left = true;
+    assert_eq!(equal.adjusted(LeftOut::TriggerTrashOrder), equal.engine, "two equal tables stay equal");
+    assert_eq!(equal.who(site()), None);
+    let mut wrong = trigger_trash_case(&[1, 2, 3, 5, T], &[1, T, 2, 3, 5], &[2, 3]);
+    assert_eq!(wrong.who(Site::LeftOut(LeftOut::TriggerTrashOrder)), Some("D010"), "before it left");
+    wrong.triggers[0].left = true;
+    assert_eq!(wrong.who(site()), None, "after it left, a wrong order isn't excused");
+    assert_ne!(wrong.adjusted(LeftOut::TriggerTrashOrder), wrong.recorded);
+}
+
+fn moved(uid: Uid, from: ZoneKind, to: ZoneKind) -> Event {
+    Event::Moved { uid, from, to, visible_to: [true, true] }
+}
+
+#[test]
+fn d010_notes_when_the_trigger_card_leaves_the_trash_and_only_then() {
+    let mut list = Vec::new();
+    // The effect trashes cards 2 and 3, then the card itself (470) is trashed.
+    note_trigger_trash(&mut list, Some(470), &[moved(2, ZoneKind::Deck, ZoneKind::Trash), moved(3, ZoneKind::Hand, ZoneKind::Trash)]);
+    assert_eq!(list.len(), 1);
+    assert!(!list[0].done && !list[0].left);
+    note_trigger_trash(&mut list, None, &[moved(470, ZoneKind::Life, ZoneKind::Trash)]);
+    assert!((list[0].done, list[0].left) == (true, false));
+    assert_eq!(list[0].with, [2, 3]);
+    // Another card leaving the trash, and the card moving between other areas: nothing.
+    note_trigger_trash(&mut list, None, &[moved(2, ZoneKind::Trash, ZoneKind::Deck), moved(470, ZoneKind::Hand, ZoneKind::Deck)]);
+    assert!(!list[0].left);
+    // The card leaves the trash, and comes back: it stays left.
+    note_trigger_trash(&mut list, None, &[moved(470, ZoneKind::Trash, ZoneKind::Deck), moved(470, ZoneKind::Deck, ZoneKind::Trash)]);
+    assert!(list[0].left);
+    assert_eq!(list[0].with, [2, 3], "what came later isn't added");
+}
+
+/// A [Trigger] card that plays itself (OP15-103 Genbo: trash this card, draw, play this card) never
+/// goes to the trash for the engine: the entry that waits for it would stay open and take every
+/// card trashed later as one of the effect's own (game 10 of the mixed sample, decision 117: Genbo
+/// was K.O.'d in battle later and the engine put it before cards it had nothing to do with).
+#[test]
+fn d010_closes_the_entry_of_a_trigger_card_that_plays_itself() {
+    let mut list = Vec::new();
+    note_trigger_trash(&mut list, Some(310), &[moved(5, ZoneKind::Deck, ZoneKind::Hand)]);
+    note_trigger_trash(&mut list, None, &[Event::Played { uid: 310, from: ZoneKind::Life }]);
+    assert!((list[0].done, list[0].left) == (true, true), "it left the trash at once: {:?}", list[0]);
+    // What is trashed later is no part of its effect, and the card's own trashing later changes nothing.
+    note_trigger_trash(&mut list, None, &[moved(140, ZoneKind::Hand, ZoneKind::Trash), moved(310, ZoneKind::Characters, ZoneKind::Trash)]);
+    assert!(list[0].with.is_empty(), "{:?}", list[0]);
+    let placed = optcg_conform::differences::with_trigger_cards_placed(&json!({"players": [{"trash": []}, {"trash": []}]}), &list);
+    assert_eq!(placed["players"][1]["trash"], json!([]), "nothing to place");
+}
+
+/// M4: a [Trigger] card that goes to the hand or the deck (ST09-009's "add this card to your hand")
+/// never goes to the trash for the engine either: the record closes when it moves there, and the
+/// cards trashed later are not taken for its effect's (trash 5, 140, 310 must stay as it is).
+#[test]
+fn d010_closes_the_entry_of_a_trigger_card_that_goes_to_the_hand_or_the_deck() {
+    for to in [ZoneKind::Hand, ZoneKind::Deck] {
+        let mut list = Vec::new();
+        note_trigger_trash(&mut list, Some(310), &[moved(5, ZoneKind::Deck, ZoneKind::Trash)]);
+        note_trigger_trash(&mut list, None, &[moved(310, ZoneKind::Life, to)]);
+        assert!((list[0].done, list[0].left) == (true, true), "{to:?}: {:?}", list[0]);
+        note_trigger_trash(&mut list, None, &[moved(140, ZoneKind::Hand, ZoneKind::Trash), moved(310, ZoneKind::Characters, ZoneKind::Trash)]);
+        assert_eq!(list[0].with, [5], "{to:?}: what was trashed later is no part of its effect");
+        let table = json!({"players": [{"trash": []}, {"trash": [{"uid": -5}, {"uid": -140}, {"uid": -310}]}]});
+        assert_eq!(optcg_conform::differences::with_trigger_cards_placed(&table, &list), table, "{to:?}: nothing is moved");
+    }
+}
+
+#[test]
+fn d016_also_skips_crocodile_and_mihawks_prompt_with_no_card_to_trash() {
+    let mut c = kyo_cant_pay(&["cancel"]);
+    c.recorded["players"][1]["characters"][0]["id"] = json!("ST25-003");
+    c.recorded["players"][1]["hand"] = json!([]);
+    assert_eq!(c.who(Site::RecordedOnly), Some("D016"));
+    let mut one = c.clone();
+    one.recorded["players"][1]["hand"] = optcg_simfmt::normalize(&one.rec.moves[6].state, one.rec.version)["players"][1]["hand"]
+        .as_array()
+        .unwrap()[..1]
+        .to_vec()
+        .into();
+    assert_eq!(one.who(Site::RecordedOnly), None, "1 card pays for it");
+}
+
+/// Wave 6, check 1.7: Vista's prompt with an empty hand ends in Cancel only; with a card in the hand (whatever
+/// it is) the engine asks it too, so the prompt isn't skipped.
+#[test]
+fn d016_also_skips_vistas_prompt_with_an_empty_hand_and_no_other() {
+    let mut c = kyo_cant_pay(&["cancel"]);
+    c.recorded["players"][1]["characters"][0]["id"] = json!("OP13-046");
+    c.recorded["players"][1]["hand"] = json!([]);
+    assert_eq!(c.who(Site::RecordedOnly), Some("D016"));
+    let mut one = c.clone();
+    one.recorded["players"][1]["hand"] = optcg_simfmt::normalize(&one.rec.moves[6].state, one.rec.version)["players"][1]["hand"]
+        .as_array()
+        .unwrap()[..1]
+        .to_vec()
+        .into();
+    assert_eq!(one.who(Site::RecordedOnly), None, "one card, whatever it is, is asked by both");
+}
+
+/// Review I2: the sim's save queue holds a card only for an ally's replacement, so the prompt of a card's OWN
+/// replacement lists no waiting Character (`effect.targets` is empty, as the bridge writes it). Vista with no card
+/// in hand, and every other own replacement with a hand price, are excused all the same.
+fn own_prompt(id: &str, hand: usize) -> Case {
+    let mut c = kyo_cant_pay_for(&["cancel"], &[]);
+    c.recorded["players"][1]["characters"][0]["id"] = json!(id);
+    let cards = c.recorded["players"][1]["hand"].as_array().unwrap().clone();
+    c.recorded["players"][1]["hand"] = Value::Array(cards.into_iter().cycle().take(hand).collect());
+    c
+}
+
+#[test]
+fn d016_skips_the_prompt_of_an_own_replacement_with_a_hand_price_as_the_bridge_records_it() {
+    for id in ["OP13-046", "OP12-053", "EB01-008", "OP15-003", "OP17-043"] {
+        let need = if id == "OP17-043" { 1 } else { 0 };
+        assert_eq!(own_prompt(id, need).who(Site::RecordedOnly), Some("D016"), "{id} can't pay");
+    }
+    assert_eq!(own_prompt("OP13-046", 1).who(Site::RecordedOnly), None, "Vista with 1 card is asked by both");
+    assert_eq!(own_prompt("OP12-053", 1).who(Site::RecordedOnly), None, "Borsalino with 1 card");
+    assert_eq!(own_prompt("OP17-043", 2).who(Site::RecordedOnly), None, "Ganzui trashes 2: he can");
+    assert_eq!(own_prompt("EB04-030", 0).who(Site::RecordedOnly), None, "Kaido's price isn't cards");
+    assert_eq!(own_prompt("OP02-060", 0).who(Site::RecordedOnly), None, "a card with no replacement");
+    let mut c = own_prompt("OP13-046", 0);
+    c.rec.moves[8].chosen = 1;
+    assert_eq!(c.who(Site::RecordedOnly), None, "the owner picks a card: not a Cancel");
+}
+
+/// The line that reads a battle's remover: with no effect running before the prompt the remover is the turn
+/// player. Vista is K.O.'d in P0's turn (P1 owns her): excused; in P1's own turn the owner isn't asked by an
+/// opponent, so it is not.
+#[test]
+fn d016_reads_the_remover_of_a_battle_from_the_turn_player() {
+    let battle = |turn_player: u64| {
+        let mut c = own_prompt("OP13-046", 0);
+        c.rec.moves[7].state["effect"] = Value::Null;
+        c.rec.moves[7].state["turn_player"] = json!(turn_player);
+        c
+    };
+    assert_eq!(battle(0).who(Site::RecordedOnly), Some("D016"), "the opponent attacks");
+    assert_eq!(battle(1).who(Site::RecordedOnly), None, "the owner's own turn");
+}
+
+// D024 ---------------------------------------------------------------------------------------
+
+/// A choice list of `n` trash cards of seat 0 whose cards from the eleventh on are face down in the
+/// recording: recording 804 move 184.
+fn trash_choice(n: usize) -> Case {
+    let mut c = Case::new(1000005, 11);
+    let cards = |face_up: &dyn Fn(usize) -> bool| -> Value {
+        Value::Array((0..n).map(|i| {
+            let mut x = card_json(100 + i as i64, "OP02-060", false);
+            x["face_up"] = json!(face_up(i));
+            x
+        }).collect())
+    };
+    c.engine["players"][0]["trash"] = cards(&|_| true);
+    c.engine["shown"] = cards(&|_| true);
+    c.recorded["players"][0]["trash"] = cards(&|i| i < 10);
+    c.recorded["shown"] = cards(&|i| i < 10);
+    c
+}
+
+#[test]
+fn d024_takes_the_cards_past_the_tenth_of_a_choice_list_as_face_down() {
+    let c = trash_choice(13);
+    assert_eq!(c.who(Site::LeftOut(LeftOut::TrashOverflow)), Some("D024"));
+    assert_eq!(c.adjusted(LeftOut::TrashOverflow)["players"][0]["trash"], c.recorded["players"][0]["trash"]);
+    assert_eq!(c.adjusted(LeftOut::TrashOverflow)["shown"], c.recorded["shown"]);
+}
+
+#[test]
+fn d024_refuses_a_list_of_ten_other_cards_face_down_and_other_faces() {
+    assert_eq!(trash_choice(10).who(Site::LeftOut(LeftOut::TrashOverflow)), None, "10 cards fit a page");
+    let mut c = trash_choice(13);
+    c.recorded["players"][0]["trash"][3]["face_up"] = json!(false);
+    assert_ne!(c.adjusted(LeftOut::TrashOverflow)["players"][0]["trash"], c.recorded["players"][0]["trash"], "the fourth card");
+    let mut c = trash_choice(13);
+    c.recorded["players"][0]["trash"][11]["face_up"] = json!(true);
+    assert_eq!(c.who(Site::LeftOut(LeftOut::TrashOverflow)), None, "the twelfth is face up in the recording");
+    let mut c = trash_choice(13);
+    c.recorded["shown"][12]["face_up"] = json!(true);
+    assert_eq!(c.who(Site::LeftOut(LeftOut::TrashOverflow)), None, "the list shows it face up");
+    let mut c = trash_choice(13);
+    c.recorded["players"][0]["trash"] = trash_of(&(100..113).collect::<Vec<_>>());
+    c.recorded["shown"] = c.recorded["players"][0]["trash"].clone();
+    assert_eq!(c.who(Site::LeftOut(LeftOut::TrashOverflow)), None, "all face up: nothing to excuse");
+}
+
 // D022 ---------------------------------------------------------------------------------------
 
 /// Game 1000005 move 11, doctored like recording 543 move 129: the [Trigger] (470) removes a
@@ -1193,7 +2078,7 @@ fn d010_excuses_the_trigger_card_at_an_order_question_during_its_effect() {
 fn replacement_after_the_battle() -> Case {
     let mut c = trigger_effect();
     c.trigger = c.effect.take();
-    c.effect = Some(EngineEffect { card: 60, card_id: "OP17-045".to_owned() });
+    c.effect = Some(EngineEffect { card: 60, card_id: "OP17-045".to_owned(), action: 0, step: 0, targets: Vec::new() });
     let mut kyo = card_json(60, "OP17-045", false);
     kyo["power"] = json!(4000);
     for t in [&mut c.recorded, &mut c.engine] {
@@ -1283,6 +2168,8 @@ fn attacker_gone() -> Case {
                       "face_up": true, "don": 0, "sick": false, "silenced": false});
     c.recorded["players"][1]["trash"].as_array_mut().unwrap().push(card);
     c.recorded["effect"] = json!({"card": 777, "step": 0, "targets": []});
+    c.engine["players"] = c.recorded["players"].clone();
+    c.engine["effect"] = json!(null);
     c
 }
 
@@ -1308,15 +2195,1772 @@ fn d012_refuses_cards_on_the_field_other_effects_and_no_effect() {
     assert_eq!(c.who(Site::WholeDecision), None, "no such card anywhere");
 }
 
+/// The engine's table has what the recording's has for the card that left, and the effect gone.
 #[test]
-fn only_d012_and_the_left_rules_entries_stop_a_game() {
+fn d012_refuses_a_table_that_is_almost_the_case() {
+    let mut c = attacker_gone();
+    c.engine["effect"] = c.recorded["effect"].clone();
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine runs the effect too");
+    let mut c = attacker_gone();
+    let card = c.engine["players"][1]["trash"].as_array_mut().unwrap().pop().unwrap();
+    c.engine["players"][1]["characters"].as_array_mut().unwrap().push(card);
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine has it on the field");
+    let mut c = attacker_gone();
+    c.engine["players"][1]["trash"].as_array_mut().unwrap().pop();
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine has it nowhere");
+    let mut c = attacker_gone();
+    c.engine["players"][0]["hand"] = json!([]);
+    assert_eq!(c.who(Site::WholeDecision), None, "the players differ");
+}
+
+#[test]
+fn only_d010_d012_d053_and_the_left_rules_entries_stop_a_game() {
     let stopping: Vec<&str> = shared()
         .entries()
         .iter()
         .filter(|e| shared().stops_game(&e.id))
         .map(|e| e.id.as_str())
         .collect();
-    let mut expected = vec!["D012"];
-    expected.extend(shared().entries().iter().filter(|e| e.kind == "left_rules").map(|e| e.id.as_str()));
+    let expected: Vec<&str> = shared()
+        .entries()
+        .iter()
+        .filter(|e| ["D010", "D012", "D053"].contains(&e.id.as_str()) || e.kind == "left_rules")
+        .map(|e| e.id.as_str())
+        .collect();
     assert_eq!(stopping, expected);
+}
+
+// D027 ---------------------------------------------------------------------------------------
+
+/// Game 961 move 100 (1.46b): OP12-046 Zephyr's "Trash 2 cards from your hand" with one other card
+/// in the hand. The sim goes on with the card in the hand. The engine has trashed it.
+fn zephyr_with_one_card() -> Case {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../recordings-1.46b/961.json.gz");
+    let loaded = optcg_conform::load::load_games(&[path]);
+    assert!(loaded.unreadable.is_empty(), "{:?}", loaded.unreadable);
+    let rec = loaded.games.into_iter().next().expect("game 961");
+    let index = 101;
+    let table = optcg_simfmt::normalize(&rec.moves[index].state, rec.version);
+    let mut engine = table.clone();
+    let card = engine["players"][0]["hand"].as_array_mut().unwrap().pop().expect("the card left in the hand");
+    assert_eq!(card["uid"], 340);
+    engine["players"][0]["trash"].as_array_mut().unwrap().push(card);
+    Case {
+        rec,
+        index,
+        recorded: table,
+        engine,
+        options: Vec::new(),
+        effect: None,
+        trigger: None,
+        outcome: None,
+        ordering: None,
+        boosts: Vec::new(),
+        triggers: Vec::new(),
+    }
+}
+
+#[test]
+fn d027_excuses_a_step_that_trashed_the_one_card_there_was_and_stops_the_replay() {
+    let c = zephyr_with_one_card();
+    assert_eq!(c.who(Site::WholeDecision), Some("D027"));
+    assert!(shared().stops_game("D027"));
+}
+
+#[test]
+fn d027_refuses_a_table_that_is_almost_the_case() {
+    let mut c = zephyr_with_one_card();
+    c.engine = c.recorded.clone();
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine left the card in the hand too");
+    let mut c = zephyr_with_one_card();
+    c.engine["turn"] = json!(99);
+    assert_eq!(c.who(Site::WholeDecision), None, "another turn");
+    let mut c = zephyr_with_one_card();
+    c.engine["players"][1]["hand"] = json!([]);
+    assert_eq!(c.who(Site::WholeDecision), None, "the other player's hand differs");
+    let mut c = zephyr_with_one_card();
+    let card = c.engine["players"][0]["trash"].as_array_mut().unwrap().pop().unwrap();
+    c.engine["players"][0]["deck"].as_array_mut().unwrap().insert(0, card);
+    assert_eq!(c.who(Site::WholeDecision), Some("D027"), "a card placed at the bottom of the deck is the same case");
+    let mut c = zephyr_with_one_card();
+    c.engine["players"][0]["trash"].as_array_mut().unwrap().pop();
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine lost the card: it is in neither its trash nor its deck");
+}
+
+#[test]
+fn d027_refuses_a_move_or_a_step_that_isnt_the_case() {
+    let mut c = zephyr_with_one_card();
+    c.rec.moves[100].actions[0] = json!({"kind": "click", "card": 340});
+    assert_eq!(c.who(Site::WholeDecision), None, "the move before was a pick");
+    let mut c = zephyr_with_one_card();
+    c.rec.moves[100].state["effect"]["targets"] = json!([]);
+    assert_eq!(c.who(Site::WholeDecision), None, "the card was not chosen");
+    let mut c = zephyr_with_one_card();
+    for player in c.rec.moves[100].state["players"].as_array_mut().unwrap() {
+        for zone in ["characters", "hand", "trash"] {
+            for card in player[zone].as_array_mut().unwrap() {
+                if card["uid"] == 50 {
+                    card["id"] = json!("OP17-045");
+                }
+            }
+        }
+    }
+    assert_eq!(c.who(Site::WholeDecision), None, "a card whose step takes one card");
+    let mut c = zephyr_with_one_card();
+    c.index = 0;
+    assert_eq!(c.who(Site::WholeDecision), None, "no move before");
+    assert_eq!(zephyr_with_one_card().who(Site::Table), None, "only a whole decision");
+}
+
+/// A step after the action's "use this?" is a price, which stays all or nothing (OP17-078:
+/// "You may rest 2 of your DON!! cards and trash 2 cards from your hand: ...").
+#[test]
+fn d027_refuses_a_price() {
+    let mut c = zephyr_with_one_card();
+    for player in c.rec.moves[100].state["players"].as_array_mut().unwrap() {
+        for zone in ["characters", "hand", "trash", "leader", "stage"] {
+            match &mut player[zone] {
+                Value::Array(cards) => cards.iter_mut().filter(|c| c["uid"] == 50).for_each(|c| c["id"] = json!("OP17-078")),
+                one if one["uid"] == 50 => one["id"] = json!("OP17-078"),
+                _ => {}
+            }
+        }
+    }
+    c.rec.moves[100].state["effect"]["step"] = json!(2);
+    assert_eq!(c.who(Site::WholeDecision), None);
+    c.rec.moves[100].state["effect"]["step"] = json!(0);
+    assert_eq!(c.who(Site::WholeDecision), None, "the step before it asks nothing of 2 cards");
+}
+
+// D025 widened to DON!! prices, D028 and D029 --------------------------------------------------
+
+/// Zach's main phase with Sengoku (OP16-060: "return 8 of your active DON!!") as his Leader and
+/// the given DON!! in the cost area.
+fn sengoku(active: u64, rested: u64) -> Case {
+    let mut c = buggy_main();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["leader"]["id"] = json!("OP16-060");
+        t["players"][0]["don_active"] = json!(active);
+        t["players"][0]["don_rested"] = json!(rested);
+    }
+    c
+}
+
+#[test]
+fn d025_excuses_a_don_price_with_too_few_active_don_and_refuses_what_can_pay() {
+    let a = ability(1);
+    assert_eq!(sengoku(7, 3).who(Site::RecordedExtra { action: &a }), Some("D025"), "3 rested don't pay for 8 active");
+    assert_eq!(sengoku(0, 10).who(Site::Forbidden { action: &a }), Some("D025"));
+    assert_eq!(sengoku(8, 2).who(Site::RecordedExtra { action: &a }), None, "8 active pay");
+    let mut c = sengoku(7, 3);
+    c.recorded["phase"] = json!("Attack_WaitOnBlocker");
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "only the main phase");
+}
+
+/// OP08-057 King, Leader of seat 0, in the middle of its "DON!! -2" step (step 0).
+fn king_paying() -> Case {
+    let mut c = buggy_main();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["leader"]["id"] = json!("OP08-057");
+        t["effect"] = json!({"card": 1, "step": 0, "targets": []});
+    }
+    let i = c.index;
+    c.rec.moves[i].state["effect"] = json!({"card": 1, "step": 0, "targets": []});
+    c
+}
+
+/// King after one of his two DON!! was returned (the pick is in the recorded state, which keeps
+/// the DON!! numbers the table leaves out), with `active` DON!! left in the cost area.
+fn king_paid(active: u64) -> Case {
+    let mut c = king_paying();
+    let i = c.index;
+    c.rec.moves[i].state["effect"]["targets"] = json!([10000]);
+    set_active_don(&mut c, active);
+    c.recorded["players"][0]["don_rested"] = json!(0);
+    c.engine["players"][0]["don_rested"] = json!(0);
+    c
+}
+
+fn select_button() -> Value {
+    json!({"kind": "button", "button": "SelectAttachedDon", "choice": 0})
+}
+
+#[test]
+fn d028_excuses_the_select_button_of_a_don_price_and_stops_the_game() {
+    let c = king_paid(0);
+    assert_eq!(c.who(Site::RecordedExtra { action: &select_button() }), Some("D028"));
+    assert!(shared().stops_game("D028"));
+    assert_eq!(king_paid(2).who(Site::RecordedExtra { action: &select_button() }), None, "2 active DON!! are still there to pick");
+}
+
+#[test]
+fn d028_refuses_a_table_or_a_step_that_isnt_the_case() {
+    let mut c = king_paid(0);
+    c.engine["effect"]["step"] = json!(1);
+    assert_eq!(c.who(Site::RecordedExtra { action: &select_button() }), None, "the engine is at another step");
+    let mut c = king_paid(0);
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["effect"]["step"] = json!(1);
+    }
+    assert_eq!(c.who(Site::RecordedExtra { action: &select_button() }), None, "step 1 is a choice, not a price");
+    let other = json!({"kind": "button", "button": "Cancel", "choice": -1});
+    assert_eq!(king_paid(0).who(Site::RecordedExtra { action: &other }), None, "another button");
+}
+
+/// Viola (OP10-062, "DON!! -1" with no side named) of seat 0, paying, and a DON!! of seat 1's.
+fn viola_paying() -> Case {
+    let mut c = buggy_main();
+    let viola = json!({"uid": 5000, "id": "OP10-062"});
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["characters"] = json!([viola]);
+        t["effect"] = json!({"card": 5000, "step": 1, "targets": []});
+    }
+    c.rec.moves[c.index].state["don_cards"] = json!([
+        [{"uid": 10001, "rested": false, "held": false, "on": null}],
+        [{"uid": -10001, "rested": false, "held": false, "on": null}]
+    ]);
+    c
+}
+
+#[test]
+fn d029_excuses_a_click_on_the_opponents_don_in_a_price_and_stops_the_game() {
+    let c = viola_paying();
+    let theirs = json!({"kind": "click", "card": -10001});
+    assert_eq!(c.who(Site::RecordedExtra { action: &theirs }), Some("D029"));
+    assert!(shared().stops_game("D029"));
+}
+
+#[test]
+fn d029_refuses_ones_own_don_and_a_card_that_says_whose() {
+    let c = viola_paying();
+    let mine = json!({"kind": "click", "card": 10001});
+    assert_eq!(c.who(Site::RecordedExtra { action: &mine }), None, "the player's own DON!!");
+    let mut c = viola_paying();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["characters"][0]["id"] = json!("OP06-075");
+    }
+    let theirs = json!({"kind": "click", "card": -10001});
+    assert_eq!(c.who(Site::RecordedExtra { action: &theirs }), None, "OP06-075 says \"your\": its target names the side");
+}
+
+// M1: the entries are as narrow as their texts (the review's five almost-the-case tables)
+#[test]
+fn m1_d028_refuses_the_button_before_any_don_was_returned() {
+    // The worker's own case has no target picked yet: the sim shows Cancel there, never Select.
+    let c = king_paying();
+    assert_eq!(c.recorded["effect"]["targets"], json!([]));
+    assert_eq!(c.who(Site::RecordedExtra { action: &select_button() }), None);
+}
+#[test]
+fn m1_d028_refuses_the_button_while_the_cost_area_still_has_don() {
+    // King needs full targets: 33152 shows the button only when nothing it scans is left.
+    let mut c = king_paying();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["effect"]["targets"] = json!([10003]);
+        t["players"][0]["don_active"] = json!(5);
+    }
+    assert_eq!(c.who(Site::RecordedExtra { action: &select_button() }), None);
+}
+#[test]
+fn m1_d029_refuses_a_click_while_the_engine_is_at_another_step() {
+    let mut c = viola_paying();
+    c.engine["effect"]["step"] = json!(2);
+    let theirs = json!({"kind": "click", "card": -10001});
+    assert_eq!(c.who(Site::RecordedExtra { action: &theirs }), None);
+}
+#[test]
+fn m1_d025_refuses_a_short_table_that_the_engine_doesnt_share() {
+    let mut c = sengoku(7, 3);
+    c.engine["players"][0]["don_active"] = json!(8);
+    let a = ability(1);
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "the engine counts 8 active and still doesn't offer it: ours to explain");
+}
+#[test]
+fn m1_d029_refuses_a_rested_don_for_a_step_that_sets_active() {
+    // OP13-037 takes rested DON!! only: an active one of the other player's isn't what the sim lists.
+    let mut c = viola_paying();
+    for t in [&mut c.recorded, &mut c.engine] { t["players"][0]["characters"][0]["id"] = json!("OP13-037"); t["effect"]["step"] = json!(0); }
+    let theirs = json!({"kind": "click", "card": -10001});
+    assert_eq!(c.who(Site::RecordedExtra { action: &theirs }), None);
+}
+
+// D032 and D025's new cases ---------------------------------------------------------------------
+
+/// Game 1000006 moves 7 to 9 as a run of the left-over button: the decision before (6) lists it
+/// too, 7 is the dead decision, and 8 says the press changed nothing.
+fn dead_run() -> Case {
+    let mut c = Case::new(1000006, 7);
+    let button = json!({"kind": "button", "button": "SelectFriendlyTargets", "choice": 0});
+    c.rec.moves[6].actions = vec![button.clone(), json!({"kind": "click", "card": -10009})];
+    for (n, phase) in [(7, "PlayerTurn_Start"), (8, "PlayerTurn_StartWait")] {
+        let m = &mut c.rec.moves[n];
+        m.state["effect"] = Value::Null;
+        m.state["action_choices"] = json!([]);
+        m.state["phase"] = json!(phase);
+        m.actions = vec![button.clone()];
+        m.chosen = 0;
+        m.forced = true;
+    }
+    c.rec.moves[8].last_noop = Some(true);
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[7].state, c.rec.version);
+    c
+}
+
+#[test]
+fn d032_skips_the_left_over_button_and_says_how_many_decisions() {
+    let c = dead_run();
+    assert_eq!(c.who(Site::RecordedOnly), Some("D032"));
+    let ctx = c.ctx(Site::RecordedOnly);
+    assert_eq!(shared().skip_recorded(&ctx), Some(("D032", 1)));
+    assert_eq!(shared().skip_recorded_needs(&ctx), Some(9), "the next decision must be known: it says whether the press did anything");
+}
+
+#[test]
+fn d032_skips_the_choice_and_the_use_this_buttons_too() {
+    for names in [&["V3Choice", "V3Choice"][..], &["Cancel", "UseV3OnPlay"][..], &["Cancel"][..]] {
+        let mut c = dead_run();
+        let buttons: Vec<Value> = names.iter().map(|b| json!({"kind": "button", "button": b, "choice": -1})).collect();
+        c.rec.moves[6].actions = buttons.clone();
+        c.rec.moves[7].actions = buttons;
+        c.rec.moves[7].forced = false;
+        c.rec.moves[7].chosen = names.len() - 1;
+        assert_eq!(c.who(Site::RecordedOnly), Some("D032"), "{names:?}");
+    }
+}
+
+#[test]
+fn d032_refuses_a_decision_that_is_almost_the_case() {
+    let none = |c: &Case| c.who(Site::RecordedOnly);
+    let mut c = dead_run();
+    c.rec.moves[8].last_noop = Some(false);
+    assert_eq!(none(&c), None, "the press changed something");
+    let mut c = dead_run();
+    c.rec.moves[8].last_noop = None;
+    assert_eq!(none(&c), None, "the recording doesn't say it changed nothing");
+    let mut c = dead_run();
+    c.rec.moves[6].actions = vec![json!({"kind": "click", "card": -10009})];
+    assert_eq!(none(&c), None, "the decision before didn't list the button");
+    let mut c = dead_run();
+    c.rec.moves[7].state["phase"] = json!("PlayerTurn_Action");
+    assert_eq!(none(&c), None, "a Main Phase decision is a real one");
+    let mut c = dead_run();
+    c.rec.moves[7].state["effect"] = json!({"card": 1, "step": 1, "targets": []});
+    assert_eq!(none(&c), None, "an effect is asking");
+    let mut c = dead_run();
+    c.rec.moves[7].actions.push(json!({"kind": "end_turn"}));
+    assert_eq!(none(&c), None, "another option is listed");
+    let mut c = dead_run();
+    c.rec.moves[7].actions = vec![json!({"kind": "button", "button": "Cancel", "choice": -1})];
+    assert_eq!(none(&c), None, "a button the decision before didn't list");
+    let mut c = dead_run();
+    c.rec.moves[7].actions = vec![json!({"kind": "button", "button": "NoBlocker", "choice": -1})];
+    let extra = c.rec.moves[7].actions[0].clone();
+    c.rec.moves[6].actions.push(extra);
+    assert_eq!(none(&c), None, "a button that is no question of an effect");
+    let mut c = dead_run();
+    c.effect = Some(EngineEffect { card: 1, card_id: "OP09-042".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    assert_eq!(none(&c), None, "the engine is resolving an effect");
+    let mut c = dead_run();
+    c.rec.moves.truncate(8);
+    assert_eq!(none(&c), None, "no decision after it to say the press changed nothing");
+}
+
+/// Sengoku (OP16-060) is Zach's Leader, `active` DON!! are active and `rested` rested, and the
+/// recording shows the ability picked (move 7), the effect opened with only Cancel (8), Cancel
+/// pressed, and the table as it was (9).
+fn sengoku_opened_and_cancelled(active: u64, rested: u64) -> Case {
+    let mut c = sengoku(active, rested);
+    let before = c.recorded.clone();
+    let mut opened = before.clone();
+    opened["effect"] = json!({"card": 1, "step": 0, "targets": []});
+    c.rec.moves[7].state = before.clone();
+    c.rec.moves[7].actions = vec![ability(1)];
+    c.rec.moves[7].chosen = 0;
+    c.rec.moves[8].state = opened;
+    c.rec.moves[8].actions = vec![cancel()];
+    c.rec.moves[8].chosen = 0;
+    c.rec.moves[9].state = before;
+    c
+}
+
+#[test]
+fn d025_skips_an_ability_the_sim_opens_and_the_player_cancels() {
+    let c = sengoku_opened_and_cancelled(7, 3);
+    assert_eq!(c.who(Site::NoEffectPick), Some("D025"));
+    let ctx = c.ctx(Site::NoEffectPick);
+    assert_eq!(shared().skip_pick(&ctx), Some(("D025", 2)), "the pick and its Cancel");
+}
+
+#[test]
+fn d025_does_not_skip_what_isnt_a_cancelled_opening() {
+    let mut c = sengoku_opened_and_cancelled(7, 3);
+    c.rec.moves[8].actions = vec![cancel(), json!({"kind": "click", "card": 10000})];
+    assert_eq!(c.who(Site::NoEffectPick), None, "a DON!! can be picked, so it isn't only Cancel");
+    let mut c = sengoku_opened_and_cancelled(7, 3);
+    c.rec.moves[8].actions = vec![json!({"kind": "click", "card": 10000})];
+    assert_eq!(c.who(Site::NoEffectPick), None, "something was picked");
+    let mut c = sengoku_opened_and_cancelled(7, 3);
+    c.rec.moves[9].state["players"][0]["don_active"] = json!(6);
+    assert_eq!(c.who(Site::NoEffectPick), None, "a DON!! went back");
+    assert_eq!(sengoku_opened_and_cancelled(8, 2).who(Site::NoEffectPick), None, "8 active pay: it's a real pick");
+    let mut c = sengoku_opened_and_cancelled(7, 3);
+    c.engine["players"][0]["don_active"] = json!(8);
+    assert_eq!(c.who(Site::NoEffectPick), None, "the engine counts 8 active");
+    let mut c = sengoku_opened_and_cancelled(7, 3);
+    c.rec.moves[9].state["players"][0]["trash"] = json!([{"uid": 1234, "id": "OP09-079"}]);
+    assert_eq!(c.who(Site::NoEffectPick), None, "a card was spent");
+}
+
+/// OP09-078 Gum Gum Giant in Zach's hand in the Counter Step, with `don` DON!! in all (the Event
+/// asks for "DON!! -2").
+fn counter_event(active: u64, rested: u64) -> Case {
+    let mut c = buggy_main();
+    let giant = json!({"uid": 260, "id": "OP09-078", "power": 0, "cost": 1, "rested": false, "face_up": true, "don": 0, "sick": false, "silenced": false, "counter": 0});
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["phase"] = json!("Attack_WaitOnCounters");
+        t["players"][0]["hand"] = json!([giant, card_json(261, "OP17-071", false)]);
+        t["players"][0]["don_active"] = json!(active);
+        t["players"][0]["don_rested"] = json!(rested);
+    }
+    c
+}
+
+#[test]
+fn d025_excuses_a_counter_event_of_the_hand_whose_don_price_cant_be_paid() {
+    let click = json!({"kind": "click", "card": 260});
+    assert_eq!(counter_event(1, 0).who(Site::RecordedExtra { action: &click }), Some("D025"));
+    assert_eq!(counter_event(0, 1).who(Site::RecordedExtra { action: &click }), Some("D025"));
+    assert_eq!(counter_event(1, 1).who(Site::RecordedExtra { action: &click }), None, "2 DON!! pay for DON!! -2");
+    assert_eq!(counter_event(2, 0).who(Site::RecordedExtra { action: &click }), None);
+    let mut alone = counter_event(2, 0);
+    for t in [&mut alone.recorded, &mut alone.engine] {
+        t["players"][0]["hand"] = json!([t["players"][0]["hand"][0].clone()]);
+    }
+    assert_eq!(alone.who(Site::RecordedExtra { action: &click }), Some("D025"), "the Event is the only card of the hand: nothing to trash for its price (games 13 and 15)");
+    let mut c = counter_event(1, 0);
+    c.recorded["players"][0]["hand"][0]["id"] = json!("OP17-071");
+    assert_eq!(c.who(Site::RecordedExtra { action: &click }), None, "a card with no DON!! price");
+    let mut c = counter_event(1, 0);
+    c.recorded["phase"] = json!("Attack_WaitOnBlocker");
+    assert_eq!(c.who(Site::RecordedExtra { action: &click }), None, "not the Counter Step");
+    let mut c = counter_event(1, 0);
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["effect"] = json!({"card": 5000, "step": 2, "targets": []});
+    }
+    assert_eq!(c.who(Site::RecordedExtra { action: &click }), None, "an effect is asking for a card of the hand: the click is its pick (game 4 decision 34)");
+}
+
+#[test]
+fn d025_waits_for_the_decision_after_next_before_it_skips_or_stops() {
+    let mut c = sengoku_opened_and_cancelled(7, 3);
+    assert!(!shared().skip_pick_waits(&c.ctx(Site::NoEffectPick)), "the recording holds the decision after next");
+    c.rec.moves.truncate(9);
+    assert!(shared().skip_pick_waits(&c.ctx(Site::NoEffectPick)), "the table after the Cancel isn't known yet");
+    let mut paying = sengoku_opened_and_cancelled(7, 3);
+    paying.rec.moves[8].actions = vec![cancel(), json!({"kind": "click", "card": 10000})];
+    paying.rec.moves.truncate(9);
+    assert!(!shared().skip_pick_waits(&paying.ctx(Site::NoEffectPick)), "a pick that pays needs no wait: it ends the replay");
+    let mut d007 = attack_then_cancel();
+    d007.rec.moves.truncate(9);
+    assert!(!shared().skip_pick_waits(&d007.ctx(Site::NoEffectPick)), "D007 has its own undo");
+}
+
+// ---- Round 2 of the repair ----------------------------------------------------------------------
+
+fn rv_card(uid: i64, id: &str) -> Value {
+    json!({"uid": uid, "id": id, "power": 0, "cost": 1, "rested": false, "face_up": true, "don": 0, "sick": false, "silenced": false, "counter": 0})
+}
+
+/// M3: King's price is DON!! -2. With both returned the price is paid, and the engine is right not
+/// to ask for more.
+#[test]
+fn d028_refuses_a_price_that_is_fully_paid() {
+    let mut c = king_paid(0);
+    let i = c.index;
+    c.rec.moves[i].state["effect"]["targets"] = json!([10000, 10002]);
+    assert_eq!(c.who(Site::RecordedExtra { action: &select_button() }), None, "2 of 2 are back");
+    assert_eq!(king_paid(0).who(Site::RecordedExtra { action: &select_button() }), Some("D028"), "1 of 2 is the case");
+}
+
+/// M2: Hotori's "[Activate: Main] DON!! -2" is an ability of the field. Playing him from the hand
+/// for his cost of 1 has no price in DON!! to return.
+#[test]
+fn d025_says_nothing_about_playing_a_character() {
+    let mut c = buggy_main();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["hand"] = json!([rv_card(260, "OP15-064")]);
+        t["players"][0]["characters"] = json!([]);
+        t["players"][0]["don_active"] = json!(1);
+        t["players"][0]["don_rested"] = json!(0);
+    }
+    let deploy = json!({"kind": "deploy", "card": 260});
+    assert_eq!(c.who(Site::RecordedExtra { action: &deploy }), None);
+    assert_eq!(c.who(Site::Forbidden { action: &deploy }), None);
+}
+
+/// M4: a DON!! of the other player's that is given to a card, at a step that takes the cost
+/// area's.
+#[test]
+fn d029_refuses_a_given_don_where_the_step_takes_the_cost_areas_only() {
+    let mut c = viola_paying();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["characters"][0]["id"] = json!("OP13-037");
+        t["effect"]["step"] = json!(0);
+    }
+    let i = c.index;
+    c.rec.moves[i].state["don_cards"][1][0] = json!({"uid": -10001, "rested": true, "held": false, "on": -1});
+    let theirs = json!({"kind": "click", "card": -10001});
+    assert_eq!(c.who(Site::RecordedExtra { action: &theirs }), None);
+}
+
+/// I1: the count of D025 is its own. With a table that can pay, a refusal is the engine's to
+/// explain, whatever rule it refuses by: a [Counter] with a hand price and DON!!, and a [Main] with
+/// a DON!! price, each with the cards it needs and with one card less.
+#[test]
+fn d025_counts_its_price_itself_and_excuses_only_what_cant_be_paid() {
+    let click = json!({"kind": "click", "card": 260});
+    for (others, want) in [(0, Some("D025")), (1, None), (2, None)] {
+        let mut c = counter_event(2, 0);
+        let hand: Vec<Value> = std::iter::once(rv_card(260, "OP09-078"))
+            .chain((0..others).map(|k| rv_card(300 + k, "OP17-071")))
+            .collect();
+        for t in [&mut c.recorded, &mut c.engine] {
+            t["players"][0]["hand"] = json!(hand);
+        }
+        assert_eq!(c.who(Site::RecordedExtra { action: &click }), want, "{others} other cards in hand for a price of 1");
+        assert_eq!(c.who(Site::Forbidden { action: &click }), want);
+    }
+    // [Main]: OP09-079 returns 2 DON!! (and trashes itself).
+    let jump = ability(260);
+    for (active, rested, want) in [(1, 0, Some("D025")), (1, 1, None), (0, 2, None), (2, 0, None)] {
+        let mut c = buggy_main();
+        for t in [&mut c.recorded, &mut c.engine] {
+            t["players"][0]["hand"] = json!([rv_card(260, "OP09-079")]);
+            t["players"][0]["don_active"] = json!(active);
+            t["players"][0]["don_rested"] = json!(rested);
+        }
+        assert_eq!(c.who(Site::RecordedExtra { action: &jump }), want, "{active} active and {rested} rested for DON!! -2");
+    }
+}
+
+/// B3: OP07-058 Isle of Women rests itself as a price and its data asks no active card: the sim
+/// lists it again when it is rested.
+fn isle(rested: bool) -> Case {
+    let mut c = buggy_main();
+    let mut stage = rv_card(5000, "OP07-058");
+    stage["rested"] = json!(rested);
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["stage"] = json!([stage.clone()]);
+        t["players"][0]["hand"] = json!([rv_card(300, "OP17-071")]);
+    }
+    c
+}
+
+#[test]
+fn d025_excuses_the_ability_of_a_rested_card_that_rests_itself_as_its_price() {
+    let a = ability(5000);
+    assert_eq!(isle(true).who(Site::RecordedExtra { action: &a }), Some("D025"));
+    assert_eq!(isle(true).who(Site::Forbidden { action: &a }), Some("D025"));
+    assert_eq!(isle(false).who(Site::RecordedExtra { action: &a }), None, "an active Stage can pay");
+    let mut c = isle(true);
+    c.engine["players"][0]["stage"][0]["rested"] = json!(false);
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "the engine's table has it active: ours to explain");
+    let mut c = isle(true);
+    c.recorded["phase"] = json!("Attack_WaitOnBlocker");
+    assert_eq!(c.who(Site::RecordedExtra { action: &a }), None, "only the main phase");
+}
+
+/// I2: D033's own table, made from a recorded Main Phase: both sides ask Kid & Killer's question.
+fn kid() -> Case {
+    let mut c = buggy_main();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["characters"] = json!([rv_card(5000, "ST24-002")]);
+        t["effect"] = json!({"card": 5000, "step": 0, "targets": []});
+        t["attacker"] = Value::Null;
+        t["defender"] = Value::Null;
+    }
+    c.engine["phase"] = json!("Attack_BeforeBlocker");
+    c.engine["attacker"] = json!(-1);
+    c.engine["defender"] = json!(4999);
+    c
+}
+
+#[test]
+fn d033_takes_its_case_and_refuses_the_near_ones() {
+    assert_eq!(kid().who(Site::Table), Some("D033"), "the case");
+    type Change = fn(&mut Case);
+    let near: [(&str, Change); 10] = [
+        ("both cards of the attack on the field", |c| c.engine["defender"] = json!(1)),
+        ("another step", |c| c.engine["effect"]["step"] = json!(1)),
+        ("one DON!! more", |c| c.engine["players"][0]["don_active"] = json!(4)),
+        ("a card's power apart", |c| c.engine["players"][1]["leader"]["power"] = json!(6000)),
+        ("the recording still names the attacker", |c| c.recorded["attacker"] = json!(-1)),
+        ("the engine is in the Counter Step", |c| c.engine["phase"] = json!("Attack_WaitOnCounters")),
+        ("another question", |c| {
+            for t in [&mut c.recorded, &mut c.engine] {
+                t["players"][0]["characters"][0]["id"] = json!("OP08-069");
+            }
+        }),
+        ("nobody asks", |c| {
+            for t in [&mut c.recorded, &mut c.engine] {
+                t["effect"] = Value::Null;
+            }
+        }),
+        ("counter power apart", |c| c.engine["counter_amount"] = json!(1000)),
+        ("turn player apart", |c| c.engine["turn_player"] = json!(1 - c.engine["turn_player"].as_i64().unwrap_or(0))),
+    ];
+    for (what, f) in near {
+        let mut c = kid();
+        f(&mut c);
+        assert_eq!(c.who(Site::Table), None, "{what}");
+    }
+}
+
+/// M1: the sim ignores the press of a waiting effect that can't go first ("wrong stack order", 22314).
+fn order_press(noop: Option<bool>) -> Case {
+    let mut c = order_prompt();
+    let i = c.index;
+    let handle = json!(ORDER_BASE + 1);
+    c.rec.moves[i].chosen = c.rec.moves[i].actions.iter().position(|a| a["card"] == handle).expect("the click is listed");
+    let table = c.rec.moves[i].state.clone();
+    c.rec.moves[i + 1].state = table;
+    c.rec.moves[i + 1].last_noop = noop;
+    c
+}
+
+#[test]
+fn d011_skips_the_press_of_a_pick_the_sim_ignores_and_nothing_else() {
+    assert_eq!(order_press(Some(true)).who(Site::NoEffectPick), Some("D011"));
+    assert_eq!(order_press(Some(false)).who(Site::NoEffectPick), None, "the sim says it changed something");
+    assert_eq!(order_press(None).who(Site::NoEffectPick), None, "the recording doesn't say");
+    let mut c = order_press(Some(true));
+    let i = c.index;
+    c.rec.moves[i + 1].state["turn"] = json!(99);
+    assert_eq!(c.who(Site::NoEffectPick), None, "the table after it is another");
+    let mut c = order_press(Some(true));
+    c.options = vec![Action::Pick(ORDER_BASE), Action::Pick(ORDER_BASE + 1)];
+    assert_eq!(c.who(Site::NoEffectPick), None, "the engine lists the pick too");
+    let mut c = order_press(Some(true));
+    let i = c.index;
+    let first = c.rec.moves[i].actions.iter().position(|a| a["card"] == json!(ORDER_BASE)).expect("listed");
+    c.rec.moves[i].chosen = first;
+    assert_eq!(c.who(Site::NoEffectPick), None, "the engine lists this pick");
+}
+
+/// D032 asks that the engine is between the End Phase and the next Main Phase, not in a battle.
+#[test]
+fn d032_needs_the_engine_past_the_end_phase_and_in_no_battle() {
+    let mut c = dead_run();
+    c.engine["phase"] = json!("Attack_WaitOnBlocker");
+    c.engine["action_choices"] = json!([{"uid": 1000000}, {"uid": 1000001}]);
+    assert_eq!(c.who(Site::RecordedOnly), None, "a Block Step with effects to order");
+    let mut c = dead_run();
+    c.engine["attacker"] = json!(-1);
+    assert_eq!(c.who(Site::RecordedOnly), None, "a battle");
+    let mut c = dead_run();
+    c.engine["turn"] = json!(c.engine["turn"].as_i64().unwrap_or(0) + 1);
+    assert_eq!(c.who(Site::RecordedOnly), None, "a turn on while the recording is at the start of this one");
+    assert_eq!(dead_run().who(Site::RecordedOnly), Some("D032"));
+    let mut c = dead_run();
+    c.rec.moves[7].state["phase"] = json!("EndingTurn");
+    assert_eq!(c.who(Site::RecordedOnly), None, "the engine is still with the player whose turn ends");
+    c.engine["turn_player"] = json!(1 - c.engine["turn_player"].as_i64().unwrap_or(0));
+    assert_eq!(c.who(Site::RecordedOnly), Some("D032"), "the other player's Main Phase in the same round");
+    c.engine["turn"] = json!(c.engine["turn"].as_i64().unwrap_or(0) + 1);
+    assert_eq!(c.who(Site::RecordedOnly), Some("D032"), "or in the next round");
+    c.engine["turn"] = json!(c.engine["turn"].as_i64().unwrap_or(0) + 1);
+    assert_eq!(c.who(Site::RecordedOnly), None, "two rounds on");
+}
+
+// D034, D035 and D015's place, from the 300 games of 2026-12-20 ------------------------------------
+
+/// Game 235 decision 202: Rosinante (OP09-032, [Blocker]) is attacked and has set himself active.
+/// The sim lists him as a Blocker against his own attack; he was pressed, and nothing changed.
+fn own_block() -> Case {
+    let mut c = Case::new(1000006, 7);
+    for n in [7, 8] {
+        let m = &mut c.rec.moves[n];
+        let mut card = m.state["players"][0]["characters"][0].clone();
+        card["uid"] = json!(460);
+        card["id"] = json!("OP09-032");
+        card["rested"] = json!(false);
+        m.state["players"][0]["characters"] = json!([card]);
+        m.state["effect"] = Value::Null;
+        m.state["action_choices"] = json!([]);
+        m.state["phase"] = json!("Attack_WaitOnBlocker");
+        m.state["attacker"] = json!(-1);
+        m.state["defender"] = json!(460);
+        m.actor = Seat::P0;
+        m.actions = vec![json!({"kind": "button", "button": "NoBlocker", "choice": -1}), json!({"kind": "click", "card": 460})];
+        m.chosen = 1;
+    }
+    let state = c.rec.moves[7].state.clone();
+    c.rec.moves[8].state = state;
+    c.rec.moves[8].last_noop = Some(true);
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[7].state, c.rec.version);
+    c.engine = c.recorded.clone();
+    c.options = vec![Action::Button { kind: optcg_core::ButtonKind::NoBlocker, choice: -1 }];
+    c
+}
+
+#[test]
+fn d034_excuses_the_attacked_card_listed_as_its_own_blocker_and_its_press() {
+    let click = json!({"kind": "click", "card": 460});
+    let c = own_block();
+    assert_eq!(c.who(Site::RecordedExtra { action: &click }), Some("D034"));
+    assert_eq!(c.who(Site::NoEffectPick), Some("D034"), "the press changed nothing");
+}
+
+#[test]
+fn d034_refuses_a_table_that_is_almost_the_case() {
+    let click = json!({"kind": "click", "card": 460});
+    let listed = |c: &Case| c.who(Site::RecordedExtra { action: &click });
+    type Change = fn(&mut Case);
+    let near: [(&str, Change); 9] = [
+        ("its effects are negated", |c| { for t in [&mut c.recorded, &mut c.engine] { t["players"][0]["characters"][0]["silenced"] = json!(true); } }),
+        ("the engine has it rested", |c| c.engine["players"][0]["characters"][0]["rested"] = json!(true)),
+        ("the engine doesn't have it", |c| c.engine["players"][0]["characters"] = json!([])),
+        ("another card is attacked", |c| { for t in [&mut c.recorded, &mut c.engine] { t["defender"] = json!(1); } }),
+        ("the engine has another target", |c| c.engine["defender"] = json!(1)),
+        ("it is rested", |c| { for t in [&mut c.recorded, &mut c.engine] { t["players"][0]["characters"][0]["rested"] = json!(true); } }),
+        ("it has no [Blocker]", |c| { for t in [&mut c.recorded, &mut c.engine] { t["players"][0]["characters"][0]["id"] = json!("OP17-040"); } }),
+        ("the Counter Step", |c| { for t in [&mut c.recorded, &mut c.engine] { t["phase"] = json!("Attack_WaitOnCounters"); } }),
+        ("the engine is past the Block Step", |c| c.engine["phase"] = json!("Attack_WaitOnCounters")),
+    ];
+    for (what, f) in near {
+        let mut c = own_block();
+        f(&mut c);
+        assert_eq!(listed(&c), None, "{what}");
+    }
+    let other = json!({"kind": "click", "card": 470});
+    assert_eq!(own_block().who(Site::RecordedExtra { action: &other }), None, "another Blocker");
+    for noop in [Some(false), None] {
+        let mut c = own_block();
+        c.rec.moves[8].last_noop = noop;
+        assert_eq!(c.who(Site::NoEffectPick), None, "{noop:?}: the sim doesn't say that nothing changed");
+    }
+    let mut c = own_block();
+    c.rec.moves[8].state["defender"] = json!(1);
+    assert_eq!(c.who(Site::NoEffectPick), None, "the table after it is another");
+    let mut c = own_block();
+    c.rec.moves[7].chosen = 0;
+    assert_eq!(c.who(Site::NoEffectPick), None, "\"no block\" is a move");
+}
+
+/// Game 152 decision 149: the defender's [Counter] Event would K.O. Newgate, and Dragon (OP13-017)
+/// may replace that. Before the sim asks it, it shows the attacker the defender's counter window.
+fn attackers_counter_window() -> Case {
+    let mut c = Case::new(1000006, 7);
+    for n in [7, 8] {
+        let m = &mut c.rec.moves[n];
+        let mut card = m.state["players"][0]["characters"][0].clone();
+        card["uid"] = json!(230);
+        card["id"] = json!("OP13-017");
+        m.state["players"][0]["characters"] = json!([card]);
+        m.state["effect"] = Value::Null;
+        m.state["action_choices"] = json!([]);
+        m.state["phase"] = json!("Attack_WaitOnCounters");
+        m.state["attacker"] = json!(230);
+        m.state["defender"] = json!(-1);
+        m.actor = Seat::P0;
+        m.actions = vec![json!({"kind": "button", "button": "ResolveAttack", "choice": -1}), json!({"kind": "click", "card": 380})];
+        m.chosen = 1;
+    }
+    // The next decision is the same moment of the game, with the question asked.
+    let state = c.rec.moves[7].state.clone();
+    c.rec.moves[8].state = state;
+    c.rec.moves[8].state["effect"] = json!({"card": 230, "step": 0, "targets": [230]});
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[7].state, c.rec.version);
+    c.engine = optcg_simfmt::normalize(&c.rec.moves[8].state, c.rec.version);
+    c.effect = Some(EngineEffect { card: 230, card_id: "OP13-017".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    c.options = [optcg_core::ButtonKind::Cancel, optcg_core::ButtonKind::UseV3OnPlay].map(|kind| Action::Button { kind, choice: -1 }).to_vec();
+    c
+}
+
+#[test]
+fn d035_stops_at_the_defenders_counter_window_shown_to_the_attacker() {
+    let c = attackers_counter_window();
+    assert_eq!(c.who(Site::RecordedOnly), Some("D035"));
+    assert!(shared().stops_game("D035"), "a counter played there is a move the rules don't have");
+    let ctx = c.ctx(Site::RecordedOnly);
+    assert_eq!(shared().skip_recorded_needs(&ctx), Some(9), "the next decision says what the sim asks after it");
+    assert_eq!(shared().skip_recorded(&ctx), Some(("D035", 1)));
+}
+
+#[test]
+fn d035_refuses_the_defenders_own_window_and_any_other_question() {
+    type Change = fn(&mut Case);
+    let near: [(&str, Change); 8] = [
+        ("the engine asks a card that replaces nothing", |c| c.effect = Some(EngineEffect { card: 230, card_id: "OP02-060".to_owned(), action: 0, step: 0, targets: Vec::new() })),
+        ("the engine has no battle", |c| c.engine["attacker"] = Value::Null),
+        ("the players differ", |c| c.engine["players"][0]["don_active"] = json!(9)),
+        ("the defender's own window", |c| c.rec.moves[7].actor = Seat::P1),
+        ("the engine asks nothing", |c| c.effect = None),
+        ("the engine asks the defender", |c| c.effect = Some(EngineEffect { card: -230, card_id: "OP13-017".to_owned(), action: 0, step: 0, targets: Vec::new() })),
+        ("the sim asks something else next", |c| c.rec.moves[8].state["effect"]["card"] = json!(1)),
+        ("the engine asks for a card", |c| c.options = vec![Action::Pick(380)]),
+    ];
+    for (what, f) in near {
+        let mut c = attackers_counter_window();
+        f(&mut c);
+        assert_eq!(c.who(Site::RecordedOnly), None, "{what}");
+    }
+}
+
+/// Game 228 decision 146: the card trashed by a [Trigger] effect carries the old mark, and the used
+/// [Trigger] card lies before it in the sim's trash and after it in the engine's (D010). The mark
+/// isn't compared off the field, wherever in its area the card lies.
+#[test]
+fn d015_leaves_the_mark_out_wherever_the_card_lies_in_its_area() {
+    let mut c = Case::new(1000006, 7);
+    c.recorded["players"][1]["trash"] = json!([card_json(-400, "OP12-057", false), card_json(-360, "OP16-045", true)]);
+    c.engine["players"][1]["trash"] = json!([card_json(-360, "OP16-045", false), card_json(-400, "OP12-057", false)]);
+    assert_eq!(c.who(Site::LeftOut(LeftOut::OffFieldSick)), Some("D015"));
+    let left = c.adjusted(LeftOut::OffFieldSick);
+    assert_eq!(left["players"][1]["trash"], json!([card_json(-360, "OP16-045", true), card_json(-400, "OP12-057", false)]), "only the mark, not the place");
+}
+
+// D032's left-over Select button of an enemy pick, and D038 ---------------------------------------
+
+/// Game 182 of the 1,200 of 2026-12-20: OP16-073's [End of Your Turn] leaves `SelectEnemyCharacters`
+/// up through the next turn's Start phases.
+#[test]
+fn d032_skips_the_left_over_select_enemy_characters_button() {
+    let mut c = dead_run();
+    let button = json!({"kind": "button", "button": "SelectEnemyCharacters", "choice": 0});
+    c.rec.moves[6].actions = vec![button.clone(), json!({"kind": "click", "card": -10009})];
+    c.rec.moves[7].actions = vec![button.clone()];
+    c.rec.moves[8].actions = vec![button];
+    assert_eq!(c.who(Site::RecordedOnly), Some("D032"));
+    c.rec.moves[6].actions = vec![json!({"kind": "click", "card": -10009})];
+    assert_eq!(c.who(Site::RecordedOnly), None, "the decision before didn't list the button");
+}
+
+/// Vinsmoke Judge as Leader of seat 0, at the step that trashes 2 cards from the hand, right after
+/// "DON!! -1".
+fn judge_trashing() -> Case {
+    let mut c = buggy_main();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["leader"]["id"] = json!("OP06-062");
+        t["effect"] = json!({"card": 1, "step": 1, "targets": [10003]});
+        t["players"][0]["hand"] = json!([card_json(410, "OP02-060", false), card_json(250, "OP02-060", false)]);
+    }
+    let i = c.index;
+    c.rec.moves[i].actions = vec![cancel_button(), json!({"kind": "click", "card": 410}), json!({"kind": "click", "card": 250})];
+    c.options = vec![Action::Pick(410), Action::Pick(250)];
+    c
+}
+
+fn cancel_button() -> Value {
+    json!({"kind": "button", "button": "Cancel", "choice": -1})
+}
+
+#[test]
+fn d038_excuses_the_cancel_of_judges_hand_step_and_stops_a_game_that_presses_it() {
+    let c = judge_trashing();
+    assert_eq!(c.who(Site::RecordedExtra { action: &cancel_button() }), Some("D038"));
+    assert_eq!(c.who(Site::Forbidden { action: &cancel_button() }), Some("D038"), "the engine must not offer it");
+    assert!(shared().stops_game("D038"));
+}
+
+#[test]
+fn d038_refuses_what_is_almost_the_case() {
+    let cancel = cancel_button();
+    let mut c = judge_trashing();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["effect"]["step"] = json!(0);
+    }
+    assert_eq!(c.who(Site::RecordedExtra { action: &cancel }), None, "the DON!! step has its own Cancel");
+    let mut c = judge_trashing();
+    c.engine["effect"]["step"] = json!(0);
+    assert_eq!(c.who(Site::RecordedExtra { action: &cancel }), None, "the engine is at another step");
+    let mut c = judge_trashing();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["leader"]["id"] = json!("OP09-072");
+        t["effect"]["step"] = json!(2);
+    }
+    assert_eq!(c.who(Site::RecordedExtra { action: &cancel }), None, "OP09-072's data says NoCancel");
+    let c = judge_trashing();
+    let pick = json!({"kind": "click", "card": 410});
+    assert_eq!(c.who(Site::RecordedExtra { action: &pick }), None, "only Cancel");
+    // Judge's [Activate: Main] has a step 1 too ("rest up to 1 of the opponent's DON!!"): the table
+    // holds the card and the step, so what is listed says which ability it is.
+    let mut c = judge_trashing();
+    let i = c.index;
+    c.rec.moves[i].actions = vec![cancel.clone(), json!({"kind": "click", "card": 10005})];
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["hand"] = json!([]);
+    }
+    c.options = vec![];
+    assert_eq!(c.who(Site::RecordedExtra { action: &cancel }), None, "no hand card is listed: not the hand step");
+    assert_eq!(c.who(Site::Forbidden { action: &cancel }), None, "the engine lists no hand card either");
+}
+
+/// Seat `actor`'s order question of two Nico Robins (P-111: "rest 1 of your DON!! instead") with no
+/// active DON!!, whose click starts nothing (game 137 at 138).
+fn order_of_nicos() -> Case {
+    let mut c = Case::new(1000006, 7);
+    let i = c.index;
+    let m = &mut c.rec.moves[i];
+    m.state["effect"] = Value::Null;
+    m.state["action_choices"] = json!([{"id": "P-111"}, {"id": "P-111"}]);
+    m.actions = vec![json!({"kind": "click", "card": 1000000}), json!({"kind": "click", "card": 1000001})];
+    m.chosen = 0;
+    c.rec.moves[i + 1].state["effect"] = Value::Null;
+    let actor = c.recorded["actor"].as_u64().expect("an actor") as usize;
+    c.recorded["players"][actor]["don_active"] = json!(0);
+    c
+}
+
+#[test]
+fn d039_skips_an_order_question_of_replacements_that_can_not_pay_and_says_how_many_decisions() {
+    let c = order_of_nicos();
+    assert_eq!(c.who(Site::RecordedOnly), Some("D039"));
+    let ctx = c.ctx(Site::RecordedOnly);
+    assert_eq!(shared().skip_recorded(&ctx), Some(("D039", 1)));
+}
+
+#[test]
+fn d039_refuses_what_is_almost_the_case() {
+    let none = |c: &Case| c.who(Site::RecordedOnly);
+    let mut c = order_of_nicos();
+    let actor = c.recorded["actor"].as_u64().expect("an actor") as usize;
+    c.recorded["players"][actor]["don_active"] = json!(1);
+    assert_eq!(none(&c), None, "1 active DON!! pays");
+    let mut c = order_of_nicos();
+    let i = c.index;
+    c.rec.moves[i].state["action_choices"] = json!([{"id": "P-111"}, {"id": "OP17-045"}]);
+    assert_eq!(none(&c), None, "Kyo's price is cards");
+    let mut c = order_of_nicos();
+    let i = c.index;
+    c.rec.moves[i + 1].state["players"][0]["leader"]["id"] = json!("P-111");
+    c.rec.moves[i + 1].state["effect"] = json!({"card": 1, "step": 0, "targets": []});
+    assert_eq!(none(&c), None, "the click started the Nico Robin's own effect");
+    assert_eq!(order_of_nicos().who(Site::WholeDecision), None, "only a question the engine never asks");
+}
+
+/// The same order question for replacements whose price is in the open (wave 6): Kaido with no DON!! on
+/// the field at all, Mr.3 with 2 cards in the trash, Cracker with no Life, Fukaboshi with his Leader rested.
+#[test]
+fn d039_also_skips_the_order_question_of_replacements_whose_open_price_cannot_be_paid() {
+    let with = |ids: [&str; 2], f: &dyn Fn(&mut Value, usize)| {
+        let mut c = order_of_nicos();
+        let i = c.index;
+        c.rec.moves[i].state["action_choices"] = json!([{"id": ids[0]}, {"id": ids[1]}]);
+        let actor = c.recorded["actor"].as_u64().expect("an actor") as usize;
+        f(&mut c.recorded, actor);
+        c
+    };
+    let no_don = |t: &mut Value, a: usize| {
+        t["players"][a]["don_active"] = json!(0);
+        t["players"][a]["don_rested"] = json!(0);
+        for z in ["leader", "characters"] {
+            if let Some(cards) = t["players"][a][z].as_array_mut() {
+                cards.iter_mut().for_each(|c| c["don"] = json!(0));
+            } else if !t["players"][a][z].is_null() {
+                t["players"][a][z]["don"] = json!(0);
+            }
+        }
+    };
+    let c = with(["EB04-030", "EB04-031"], &no_don);
+    assert_eq!(c.who(Site::RecordedOnly), Some("D039"), "Kaido and King with no DON!! to return");
+    let c = with(["EB04-030", "EB04-031"], &|t, a| {
+        no_don(t, a);
+        t["players"][a]["don_rested"] = json!(1);
+    });
+    assert_eq!(c.who(Site::RecordedOnly), None, "a rested DON!! can be returned");
+    let c = with(["OP14-092", "OP14-092"], &|t, a| t["players"][a]["trash"] = json!([card_json(5, "OP02-060", false), card_json(6, "OP02-060", false)]));
+    assert_eq!(c.who(Site::RecordedOnly), Some("D039"), "Mr.3 with 2 cards in the trash");
+    let c = with(["ST20-002", "ST20-002"], &|t, a| t["players"][a]["life"] = json!([]));
+    assert_eq!(c.who(Site::RecordedOnly), Some("D039"), "Cracker with no Life");
+    let c = with(["ST20-002", "ST20-002"], &|t, a| t["players"][a]["life"] = json!([card_json(7, "OP02-061", false)]));
+    assert_eq!(c.who(Site::RecordedOnly), None, "Cracker with a Life card");
+}
+
+// D040 -------------------------------------------------------------------------------------------
+
+/// The Counter Step with no effect in the recording, and the engine asking the [On K.O.] of `id`,
+/// a card that is in seat 1's trash in the recorded table.
+fn counter_ko(id: &str) -> Case {
+    let mut c = buggy_main();
+    c.recorded["phase"] = json!("Attack_WaitOnCounters");
+    c.engine["phase"] = json!("Attack_WaitOnCounters");
+    c.recorded["effect"] = Value::Null;
+    c.recorded["players"][1]["trash"] = json!([card_json(-350, id, false)]);
+    c.effect = Some(EngineEffect { card: -350, card_id: id.to_owned(), action: 0, step: 0, targets: Vec::new() });
+    let i = c.index;
+    c.rec.moves[i + 1].state["effect"] = json!({"card": -350, "step": 0, "targets": []});
+    c.rec.moves[i - 1].state["players"][1]["characters"] = json!([card_json(-350, id, false)]);
+    // The decision before: seat 0's [Counter] Event ST10-015 (uid 350, step 1) is running. This one:
+    // the attacker (seat 1) is shown the Counter Step with ResolveAttack, as in the four games.
+    let before = &mut c.rec.moves[i - 1].state;
+    before["phase"] = json!("Attack_WaitOnCounters");
+    before["effect"] = json!({"card": 350, "step": 1, "targets": []});
+    before["players"][0]["trash"] = json!([card_json(350, "ST10-015", false)]);
+    let now = &mut c.rec.moves[i];
+    now.state["phase"] = json!("Attack_WaitOnCounters");
+    now.state["effect"] = Value::Null;
+    now.state["action_choices"] = json!([]);
+    now.state["attacker"] = json!(-250);
+    now.actions = vec![json!({"kind": "button", "button": "ResolveAttack", "choice": -1})];
+    now.actor = Seat::P1;
+    c
+}
+
+#[test]
+fn d040_stops_a_game_where_the_sim_starts_an_on_ko_effect_one_frame_late() {
+    let c = counter_ko("P-146");
+    assert_eq!(c.who(Site::WholeDecision), Some("D040"));
+    assert!(shared().stops_game("D040"));
+}
+
+#[test]
+fn d040_refuses_what_is_almost_the_case() {
+    let none = |c: &Case| c.who(Site::WholeDecision);
+    assert_eq!(none(&counter_ko("OP02-060")), None, "a card with no [On K.O.]");
+    let mut c = counter_ko("P-146");
+    c.recorded["phase"] = json!("Attack_WaitOnBlocker");
+    c.engine["phase"] = json!("Attack_WaitOnBlocker");
+    assert_eq!(none(&c), None, "another step of the battle");
+    let mut c = counter_ko("P-146");
+    c.recorded["effect"] = json!({"card": -350, "step": 0, "targets": []});
+    assert_eq!(none(&c), None, "the recording asks it too");
+    let mut c = counter_ko("P-146");
+    c.recorded["players"][1]["trash"] = json!([]);
+    assert_eq!(none(&c), None, "the card is not in a trash");
+    let mut c = counter_ko("P-146");
+    c.effect = None;
+    assert_eq!(none(&c), None, "the engine asks no effect");
+    let mut c = counter_ko("P-146");
+    let i = c.index;
+    c.rec.moves[i - 1].state["players"][1]["characters"] = json!([]);
+    c.rec.moves[i - 1].state["players"][1]["trash"] = json!([card_json(-350, "P-146", false)]);
+    assert_eq!(none(&c), None, "the card was in the trash at the decision before: not K.O.'d just now");
+    let mut c = counter_ko("P-146");
+    let i = c.index;
+    c.rec.moves[i + 1].state["effect"] = Value::Null;
+    assert_eq!(none(&c), None, "the recording never asks the effect of that card later");
+    let mut c = counter_ko("P-146");
+    let i = c.index;
+    c.rec.moves[i + 1].state["effect"] = json!({"card": -360, "step": 0, "targets": []});
+    assert_eq!(none(&c), None, "another card's effect is asked later");
+    let mut c = counter_ko("P-146");
+    let i = c.index;
+    c.rec.moves[i - 1].state["effect"] = Value::Null;
+    assert_eq!(none(&c), None, "no Event was resolving at the decision before");
+    let mut c = counter_ko("P-146");
+    let i = c.index;
+    c.rec.moves[i - 1].state["players"][0]["trash"] = json!([card_json(350, "OP06-062", false)]);
+    assert_eq!(none(&c), None, "a Character's effect was resolving, not a [Counter] Event's");
+    let mut c = counter_ko("P-146");
+    let i = c.index;
+    c.rec.moves[i - 1].state["players"][0]["trash"] = json!([card_json(-360, "ST10-015", false)]);
+    c.rec.moves[i - 1].state["effect"]["card"] = json!(-360);
+    assert_eq!(none(&c), None, "the Event is the K.O.'d card's owner's own");
+    let mut c = counter_ko("P-146");
+    let i = c.index;
+    c.rec.moves[i + 1].state["effect"] = Value::Null;
+    let n = c.rec.moves.len();
+    c.rec.moves[n - 1].state["effect"] = json!({"card": -350, "step": 0, "targets": []});
+    assert!(n > i + 2);
+    assert_eq!(none(&c), None, "the effect comes up only many decisions later");
+    let mut c = counter_ko("P-146");
+    let i = c.index;
+    c.rec.moves[i].actor = Seat::P0;
+    assert_eq!(none(&c), None, "not the attacker's window");
+}
+
+// D041 ----------------------------------------------------------------------------------------
+
+/// Vinsmoke Judge's [On Play] at its "DON!! -1" step (step 0) with nothing chosen, its owner
+/// holding `hand` cards and the engine running no effect (game 94 at 55).
+fn judge_opened(hand: usize) -> Case {
+    let mut c = Case::new(1000006, 7);
+    let i = c.index;
+    c.recorded["players"][0]["leader"]["id"] = json!("OP06-062");
+    c.recorded["actor"] = json!(0);
+    c.recorded["effect"] = json!({"card": 1, "step": 0, "targets": []});
+    c.recorded["players"][0]["hand"] = json!((0..hand).map(|k| card_json(100 + k as i64, "OP02-060", false)).collect::<Vec<_>>());
+    c.rec.moves[i].state["effect"] = c.recorded["effect"].clone();
+    c.effect = None;
+    c
+}
+
+#[test]
+fn d041_stops_a_game_where_the_sim_opens_an_on_play_the_hand_cant_pay() {
+    let c = judge_opened(1);
+    assert_eq!(c.who(Site::RecordedOnly), Some("D041"));
+    assert!(shared().stops_game("D041"));
+    let ctx = c.ctx(Site::RecordedOnly);
+    assert_eq!(shared().skip_recorded(&ctx), Some(("D041", 1)));
+    assert_eq!(shared().skip_recorded_needs(&ctx), Some(8));
+}
+
+#[test]
+fn d041_refuses_what_is_almost_the_case() {
+    assert_eq!(judge_opened(2).who(Site::RecordedOnly), None, "2 cards pay");
+    let mut c = judge_opened(1);
+    c.recorded["effect"]["targets"] = json!([10005]);
+    assert_eq!(c.who(Site::RecordedOnly), None, "a DON!! is chosen already: the engine's own question");
+    let mut c = judge_opened(1);
+    c.effect = Some(EngineEffect { card: 1, card_id: "OP06-062".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    assert_eq!(c.who(Site::RecordedOnly), None, "the engine runs it too");
+    let mut c = judge_opened(1);
+    c.recorded["effect"]["step"] = json!(1);
+    assert_eq!(c.who(Site::RecordedOnly), None, "the hand step is not the opening");
+    let mut c = judge_opened(1);
+    c.recorded["players"][0]["leader"]["id"] = json!("OP09-072");
+    assert_eq!(c.who(Site::RecordedOnly), None, "OP09-072 is stopped by the sim itself (HandXOrMore)");
+    assert_eq!(judge_opened(1).who(Site::WholeDecision), None, "only a decision the engine never asks");
+}
+
+// D042: the Select button of a redirect with nothing chosen ---------------------------------------
+
+/// OP14-060 Doflamingo as Leader of seat 0, at the redirect's choice (step 1) after the DON!! was
+/// returned (games 1, 5, 8 and 314 more of the 900 of 2026-12-21).
+fn redirect_choice(id: &str, step: u64) -> Case {
+    let mut c = buggy_main();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["leader"]["id"] = json!(id);
+        t["effect"] = json!({"card": 1, "step": step, "targets": [10003]});
+    }
+    c.options = vec![Action::Pick(1)];
+    c
+}
+
+fn select_friendly() -> Value {
+    json!({"kind": "button", "button": "SelectFriendlyTargets", "choice": 0})
+}
+
+#[test]
+fn d042_excuses_the_select_button_of_a_redirect_with_nothing_chosen_and_stops_a_game_that_presses_it() {
+    for (id, step) in [("OP14-060", 1), ("OP16-080", 1), ("EB01-038", 3)] {
+        let c = redirect_choice(id, step);
+        assert_eq!(c.who(Site::RecordedExtra { action: &select_friendly() }), Some("D042"), "{id}");
+        assert_eq!(c.who(Site::Forbidden { action: &select_friendly() }), Some("D042"), "{id}: the engine must not list it with a card to pick");
+    }
+    assert!(!shared().stops_game("D042"), "the listing is excused, only a press of it ends a game (follow.rs)");
+}
+
+#[test]
+fn d042_refuses_what_is_almost_the_case() {
+    let sel = select_friendly();
+    let c = redirect_choice("OP14-060", 1);
+    assert_eq!(c.who(Site::RecordedExtra { action: &json!({"kind": "button", "button": "Cancel", "choice": -1}) }), None, "another button");
+    assert_eq!(c.who(Site::RecordedExtra { action: &json!({"kind": "button", "button": "SelectEnemyCharacters", "choice": 0}) }), None, "another Select");
+    assert_eq!(redirect_choice("OP14-060", 0).who(Site::RecordedExtra { action: &sel }), None, "the DON!! step has no redirect");
+    assert_eq!(redirect_choice("ST37-012", 1).who(Site::RecordedExtra { action: &sel }), None, "Chaka & Pell picks itself and has a way out");
+    assert_eq!(redirect_choice("OP02-060", 1).who(Site::RecordedExtra { action: &sel }), None, "no redirect at all");
+    let mut c = redirect_choice("OP14-060", 1);
+    c.engine["effect"]["step"] = json!(0);
+    assert_eq!(c.who(Site::RecordedExtra { action: &sel }), None, "the engine is at another step");
+    let mut c = redirect_choice("OP14-060", 1);
+    c.options = vec![select_button_action()];
+    assert_eq!(c.who(Site::Forbidden { action: &sel }), None, "Select alone is what the engine shows when no card can be chosen");
+}
+
+fn select_button_action() -> Action {
+    Action::Button { kind: optcg_core::actions::ButtonKind::SelectFriendlyTargets, choice: 0 }
+}
+
+// D004 and D008 widened for passives that count Life ----------------------------------------------
+
+/// `second_mulligan()` with the first player's Leader `id`, whose passive counts Life: the engine
+/// has no Life yet (power `engine_power`), the recording has the 5 placed (power `power`).
+fn mulligan_with_leader(id: &str, engine_power: i64, power: i64) -> Case {
+    let mut c = second_mulligan();
+    let first = c.rec.first.index();
+    for (t, p) in [(&mut c.recorded, power), (&mut c.engine, engine_power)] {
+        t["players"][first]["leader"]["id"] = json!(id);
+        t["players"][first]["leader"]["power"] = json!(p);
+        t["turn_player"] = json!(first);
+    }
+    c
+}
+
+#[test]
+fn d004_counts_the_life_a_leaders_passive_reads() {
+    // ST10-003 Kid, OP13-004 Sabo: "if you have 4 or more Life, this Leader gets -1000" (5 are placed).
+    for id in ["ST10-003", "OP13-004"] {
+        assert_eq!(mulligan_with_leader(id, 5000, 4000).who(Site::Table), Some("D004"), "{id}");
+    }
+    // Their power is only the count's: a Leader with no passive on Life still has to be equal.
+    assert_eq!(mulligan_with_leader("OP09-042", 5000, 5000).who(Site::Table), Some("D004"));
+}
+
+#[test]
+fn d004_refuses_a_power_the_count_does_not_give() {
+    assert_eq!(mulligan_with_leader("ST10-003", 5000, 3000).who(Site::Table), None, "-2000 is not what 5 Life give");
+    assert_eq!(mulligan_with_leader("ST10-003", 5000, 5000).who(Site::Table), None, "the 5 Life give -1000");
+    assert_eq!(mulligan_with_leader("OP09-042", 5000, 4000).who(Site::Table), None, "no passive on Life: the power must be equal");
+    assert_eq!(mulligan_with_leader("OP02-024", 5000, 4000).who(Site::Table), None, "a passive on Life the engine doesn't read: the power must be equal");
+    // "Your turn" is the first player's at turn 0: with the other seat's turn the passive is off on both sides.
+    let mut c = mulligan_with_leader("ST10-003", 5000, 5000);
+    let first = c.rec.first.index();
+    c.recorded["turn_player"] = json!(1 - first);
+    c.engine["turn_player"] = json!(1 - first);
+    assert_eq!(c.who(Site::Table), Some("D004"), "ST10-003's passive is [Your Turn]");
+    let mut c = mulligan_with_leader("ST10-003", 5000, 4000);
+    c.recorded["turn_player"] = json!(1 - first);
+    c.engine["turn_player"] = json!(1 - first);
+    assert_eq!(c.who(Site::Table), None, "not the owner's turn, so no -1000");
+}
+
+#[test]
+fn d004_counts_the_power_of_a_character_that_reads_life_too() {
+    // OP13-004 as a Character of the first player's (synthetic): -1000 with the 5 placed Life.
+    let mut c = second_mulligan();
+    let first = c.rec.first.index();
+    for (t, power) in [(&mut c.recorded, 4000), (&mut c.engine, 5000)] {
+        t["players"][first]["characters"] = json!([card_json(110, "OP13-004", false)]);
+        t["players"][first]["characters"][0]["power"] = json!(power);
+    }
+    assert_eq!(c.who(Site::Table), Some("D004"));
+    c.engine["players"][first]["characters"][0]["power"] = json!(6000);
+    assert_eq!(c.who(Site::Table), None, "+2000 is not the count's");
+}
+
+/// OP12-100 Sabo as a Character of the first player's (synthetic): "If you have 3 or less Life cards,
+/// this Character gains [Blocker] and +3 cost". The engine has no Life yet (cost 8), the recording the
+/// 5 placed (cost 5): only that whole change is the count's (wave 5, `LifeXOrLess`).
+#[test]
+fn d004_counts_a_passive_that_turns_off_with_the_life_placed() {
+    let sabo = |engine: i64, recorded: i64| {
+        let mut c = second_mulligan();
+        let first = c.rec.first.index();
+        for (t, cost) in [(&mut c.recorded, recorded), (&mut c.engine, engine)] {
+            t["players"][first]["characters"] = json!([card_json(110, "OP12-100", false)]);
+            t["players"][first]["characters"][0]["cost"] = json!(cost);
+        }
+        c
+    };
+    assert_eq!(sabo(8, 5).who(Site::Table), Some("D004"));
+    assert_eq!(sabo(8, 6).who(Site::Table), None, "-2 is not the count's");
+    assert_eq!(sabo(8, 8).who(Site::Table), None, "the 5 placed Life take the +3 away");
+}
+
+/// `trigger_prompt()` with `id` as the hit player's only Character, the hit player having `engine_life`
+/// Life cards for the engine and one fewer for the recording; the Character's cost is `engine` for the
+/// engine and `recorded` in the recording, and it is negated when `silenced`.
+fn trigger_with_character(id: &str, engine_life: usize, engine: i64, recorded: i64, silenced: bool) -> Case {
+    let mut c = trigger_prompt();
+    let w = c.recorded["actor"].as_u64().unwrap() as usize;
+    let more = c.engine["players"][w]["life"].as_array().unwrap().len() - engine_life;
+    c.engine["players"][w]["life"].as_array_mut().unwrap().drain(..more);
+    c.recorded["players"][w]["life"].as_array_mut().unwrap().drain(..more);
+    for (t, cost) in [(&mut c.engine, engine), (&mut c.recorded, recorded)] {
+        let mut card = card_json(77, id, false);
+        card["cost"] = json!(cost);
+        card["silenced"] = json!(silenced);
+        t["players"][w]["characters"] = json!([card]);
+    }
+    c
+}
+
+/// EB04-061 Monkey.D.Luffy: "If you have 1 or less Life cards, give this card in your hand -1 cost."
+/// It shows in a hand, which a table lists at the printed cost, so it is invisible there like [Blocker]
+/// (review I3): the first recording with him on the hit player's field must not stop. Another cost
+/// on the field is still refused.
+#[test]
+fn d008_does_not_stop_for_a_passive_that_only_changes_a_cost_in_the_hand() {
+    assert_eq!(trigger_with_character("EB04-061", 2, 10, 10, false).who(Site::Table), Some("D008"));
+    assert_eq!(trigger_with_character("EB04-061", 4, 10, 10, false).who(Site::Table), Some("D008"), "at any count");
+    assert_eq!(trigger_with_character("EB04-061", 2, 10, 9, false).who(Site::Table), None, "a field cost that moved is not the hand's");
+    assert_eq!(trigger_with_character("EB04-061", 2, 10, 8, false).who(Site::Table), None);
+}
+
+/// A negated card has none of its passives, so the Life count gives it nothing (review M7): OP12-100's
+/// +3 cost is not there negated, in the recording or after a hit.
+#[test]
+fn d008_and_d004_respect_a_negated_card() {
+    assert_eq!(trigger_with_character("OP12-100", 4, 5, 5, true).who(Site::Table), Some("D008"), "negated: no +3 at 3 Life");
+    assert_eq!(trigger_with_character("OP12-100", 4, 5, 8, true).who(Site::Table), None, "a +3 on a negated card is something else");
+    assert_eq!(trigger_with_character("OP12-100", 4, 5, 8, false).who(Site::Table), Some("D008"), "not negated: +3");
+    let mulligan = |engine: i64, recorded: i64| {
+        let mut c = second_mulligan();
+        let first = c.rec.first.index();
+        for (t, cost) in [(&mut c.recorded, recorded), (&mut c.engine, engine)] {
+            let mut card = card_json(110, "OP12-100", false);
+            card["cost"] = json!(cost);
+            card["silenced"] = json!(true);
+            t["players"][first]["characters"] = json!([card]);
+        }
+        c
+    };
+    assert_eq!(mulligan(5, 5).who(Site::Table), Some("D004"), "negated: the same at 0 and 5 Life");
+    assert_eq!(mulligan(8, 5).who(Site::Table), None, "the engine's +3 on a negated card is not the count's");
+}
+
+/// `trigger_prompt()` with the hit player's Leader `id` and 4 Life on the engine's side, 3 on the
+/// recording's (the hit card is in the hand there).
+fn trigger_with_leader(id: &str, engine_power: i64, power: i64) -> Case {
+    let mut c = trigger_prompt();
+    let who = c.recorded["actor"].as_u64().expect("actor") as usize;
+    let mut life = c.engine["players"][who]["life"].as_array().expect("life").clone();
+    life.drain(..life.len() - 4);
+    c.recorded["players"][who]["life"] = json!(life[..3]);
+    c.engine["players"][who]["life"] = json!(life);
+    for (t, p) in [(&mut c.recorded, power), (&mut c.engine, engine_power)] {
+        t["players"][who]["leader"]["id"] = json!(id);
+        t["players"][who]["leader"]["power"] = json!(p);
+    }
+    c
+}
+
+#[test]
+fn d008_counts_the_life_a_leaders_passive_reads() {
+    // OP13-004 Sabo: with 4 or more Life -1000. The hit card is in the hand for the recording: 3 Life.
+    assert_eq!(trigger_with_leader("OP13-004", 4000, 5000).who(Site::Table), Some("D008"));
+    assert_eq!(trigger_with_leader("ST10-003", 4000, 5000).who(Site::Table), None, "ST10-003's passive is [Your Turn] and the hit seat isn't on turn");
+    assert_eq!(trigger_with_leader("OP13-004", 4000, 4000).who(Site::Table), None, "the 3 Life don't give the -1000 any more");
+    assert_eq!(trigger_with_leader("OP13-004", 4000, 6000).who(Site::Table), None, "+2000 is not the count's");
+    assert_eq!(trigger_with_leader("OP09-042", 4000, 5000).who(Site::Table), None, "no passive on Life");
+    assert_eq!(trigger_with_leader("OP09-042", 4000, 4000).who(Site::Table), Some("D008"), "equal tables, as before");
+}
+
+// D047: Select pressed with nothing chosen at a required step ends the sim's effect ---------------
+
+/// Gum Gum Giant (OP09-078, here as seat 0's Leader card) at its step 3, "up to 1 of your Leader or
+/// Character cards gains +4000", where the player pressed Select with nothing chosen (games 93, 133,
+/// 186 and 213 of the 900 of 2026-12-21): the sim ends the effect, the engine goes on to "draw 2
+/// cards", which the recording's deck still holds.
+fn select_with_nothing_chosen() -> Case {
+    let mut c = buggy_main();
+    let i = c.index;
+    let select = json!({"kind": "button", "button": "SelectFriendlyTargets", "choice": 0});
+    let before = &mut c.rec.moves[i - 1];
+    before.state["effect"] = json!({"card": 1, "step": 3, "targets": [60]});
+    before.state["players"][0]["leader"]["id"] = json!("OP09-078");
+    before.state["actor"] = json!(0);
+    before.actions = vec![select, json!({"kind": "click", "card": 1})];
+    before.chosen = 0;
+    let drawn = [card_json(900, "OP02-060", false), card_json(901, "OP02-060", false)];
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["leader"]["id"] = json!("OP09-078");
+    }
+    // The deck is listed bottom first, so the first card drawn (900) is the last in it.
+    for d in drawn.iter().rev() {
+        c.recorded["players"][0]["deck"].as_array_mut().unwrap().push(d.clone());
+    }
+    for d in &drawn {
+        c.engine["players"][0]["hand"].as_array_mut().unwrap().push(d.clone());
+    }
+    c
+}
+
+#[test]
+fn d047_stops_a_game_where_the_sim_ended_the_effect_at_a_select_with_nothing_chosen() {
+    let c = select_with_nothing_chosen();
+    assert_eq!(c.who(Site::WholeDecision), Some("D047"));
+    assert!(shared().stops_game("D047"));
+}
+
+#[test]
+fn d047_refuses_what_is_almost_the_case() {
+    let none = |c: &Case| c.who(Site::WholeDecision);
+    let mut c = select_with_nothing_chosen();
+    c.engine["players"][0]["hand"].as_array_mut().unwrap().push(card_json(902, "OP02-060", false));
+    assert_eq!(none(&c), None, "the engine drew a third card the card never asks");
+    let mut c = select_with_nothing_chosen();
+    c.recorded["players"][0]["deck"].as_array_mut().unwrap().pop();
+    assert_eq!(none(&c), None, "a drawn card the recording's deck doesn't hold");
+    let mut c = select_with_nothing_chosen();
+    c.engine["players"][1]["don_active"] = json!(99);
+    assert_eq!(none(&c), None, "something else differs");
+    let mut c = select_with_nothing_chosen();
+    let i = c.index;
+    c.rec.moves[i - 1].actions[0] = json!({"kind": "click", "card": 1});
+    assert_eq!(none(&c), None, "the move before was not a button");
+    let mut c = select_with_nothing_chosen();
+    let i = c.index;
+    c.rec.moves[i - 1].state["effect"]["step"] = json!(2);
+    assert_eq!(none(&c), None, "step 2 is no required step of targets");
+    let mut c = select_with_nothing_chosen();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["effect"] = json!({"card": 1, "step": 4, "targets": []});
+    }
+    assert_eq!(none(&c), None, "the recording still runs the effect");
+    let mut c = select_with_nothing_chosen();
+    let i = c.index;
+    c.rec.moves[i - 1].state["players"][0]["leader"]["id"] = json!("OP02-060");
+    assert_eq!(none(&c), None, "a card with no such steps");
+}
+
+// D048: an [On K.O.] of the attacker's card, started in the Block Step's window -------------------
+
+/// The recording at game 251 decision 51 of the 900 of 2026-12-21: the defender's Mr. 9
+/// (EB01-037, [On Your Opponent's Attack]) has K.O.'d the attacker's OP17-012 (uid 160, seat 0), the
+/// recording shows the attacker the leftover `SelectEnemyCharacters` button in `Attack_BeforeBlocker`,
+/// and asks the [On K.O.] at the next decision. The engine asks it at once, in `Attack_WaitOnBlocker`.
+fn block_step_window() -> Case {
+    let mut c = counter_ko("OP06-027");
+    let i = c.index;
+    let select = json!({"kind": "button", "button": "SelectEnemyCharacters", "choice": 0});
+    // The card is seat 0's now (K.O.'d by seat 1's effect), and the card that K.O.'d it is Mr. 9 (-500).
+    c.rec.moves[i - 1].state["players"][1]["characters"] = json!([]);
+    c.rec.moves[i - 1].state["players"][0]["characters"] = json!([card_json(160, "OP06-027", false)]);
+    c.rec.moves[i - 1].state["players"][1]["trash"] = json!([card_json(-500, "EB01-037", false)]);
+    c.rec.moves[i - 1].state["phase"] = json!("Attack_WaitOnBlocker");
+    c.rec.moves[i - 1].state["effect"] = json!({"card": -500, "step": 1, "targets": []});
+    c.rec.moves[i - 1].actions = vec![select.clone(), json!({"kind": "click", "card": 160})];
+    c.rec.moves[i - 1].chosen = 1;
+    let now = &mut c.rec.moves[i];
+    now.state["phase"] = json!("Attack_BeforeBlocker");
+    now.state["effect"] = Value::Null;
+    now.state["action_choices"] = json!([]);
+    now.actions = vec![select];
+    now.chosen = 0;
+    now.actor = Seat::P0;
+    c.rec.moves[i + 1].state["effect"] = json!({"card": 160, "step": 0, "targets": []});
+    c.recorded["phase"] = json!("Attack_BeforeBlocker");
+    c.recorded["effect"] = Value::Null;
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["trash"] = json!([card_json(160, "OP06-027", false)]);
+    }
+    c.engine["phase"] = json!("Attack_WaitOnBlocker");
+    c.engine["players"] = c.recorded["players"].clone();
+    c.effect = Some(EngineEffect { card: 160, card_id: "OP06-027".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    c
+}
+
+#[test]
+fn d048_stops_a_game_where_the_sim_starts_an_on_ko_effect_in_the_block_steps_window() {
+    let c = block_step_window();
+    assert_eq!(c.who(Site::WholeDecision), Some("D048"));
+    assert!(shared().stops_game("D048"));
+}
+
+#[test]
+fn d048_refuses_what_is_almost_the_case() {
+    let none = |c: &Case| c.who(Site::WholeDecision);
+    let mut c = block_step_window();
+    let i = c.index;
+    c.rec.moves[i - 1].state["effect"] = Value::Null;
+    assert_eq!(none(&c), None, "no [On Your Opponent's Attack] effect ran at the decision before");
+    let mut c = block_step_window();
+    let i = c.index;
+    c.rec.moves[i - 1].state["players"][1]["trash"] = json!([card_json(-500, "OP02-060", false)]);
+    assert_eq!(none(&c), None, "the effect that ran has no [On Your Opponent's Attack]");
+    let mut c = block_step_window();
+    let i = c.index;
+    c.rec.moves[i + 1].state["effect"] = Value::Null;
+    assert_eq!(none(&c), None, "the recording never asks the effect next");
+    let mut c = block_step_window();
+    let i = c.index;
+    c.rec.moves[i].actions = vec![json!({"kind": "click", "card": 1})];
+    assert_eq!(none(&c), None, "the recorded decision isn't a leftover button");
+    let mut c = block_step_window();
+    c.recorded["phase"] = json!("Attack_WaitOnBlocker");
+    assert_eq!(none(&c), None, "the recording is in the same step as the engine");
+    let mut c = block_step_window();
+    c.engine["phase"] = json!("Attack_WaitOnCounters");
+    assert_eq!(none(&c), None, "the engine is not in the Block Step");
+    let mut c = block_step_window();
+    let i = c.index;
+    for p in 0..2 {
+        for z in ["characters", "hand", "trash", "deck", "life", "stage"] {
+            if let Some(list) = c.rec.moves[i - 1].state["players"][p][z].as_array_mut() {
+                list.retain(|card| card["uid"] != json!(160));
+            }
+        }
+    }
+    assert_eq!(none(&c), None, "the card isn't anywhere in the table before");
+    let mut c = block_step_window();
+    let i = c.index;
+    c.rec.moves[i - 1].state["players"][1]["characters"] = json!([card_json(-160, "OP06-027", false)]);
+    c.rec.moves[i - 1].state["players"][0]["characters"] = json!([]);
+    c.rec.moves[i - 1].state["effect"] = json!({"card": -500, "step": 1, "targets": []});
+    c.effect = Some(EngineEffect { card: -160, card_id: "OP06-027".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    c.rec.moves[i + 1].state["effect"] = json!({"card": -160, "step": 0, "targets": []});
+    assert_eq!(none(&c), None, "the waiting effect is the resolving effect owner's own, not the other seat's");
+}
+
+#[test]
+fn d048_is_any_effect_of_the_attackers_that_was_waiting() {
+    // Game 169: EB04-035's effect, set off by the attacker's own DON!! return, is asked a frame late.
+    let mut c = block_step_window();
+    let i = c.index;
+    c.effect = Some(EngineEffect { card: 160, card_id: "OP02-060".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    assert_eq!(c.who(Site::WholeDecision), Some("D048"), "{i}");
+}
+
+#[test]
+fn d048_asks_for_equal_tables_of_both_players() {
+    let mut c = block_step_window();
+    assert_eq!(c.who(Site::WholeDecision), Some("D048"));
+    c.engine["players"][1]["don_active"] = json!(99);
+    assert_eq!(c.who(Site::WholeDecision), None, "the DON!! differ: the engine carried the defender's effect out wrongly");
+    let mut c = block_step_window();
+    c.recorded["players"][0]["characters"] = json!([card_json(170, "OP02-060", false)]);
+    c.engine["players"][0]["characters"] = json!([]);
+    assert_eq!(c.who(Site::WholeDecision), None, "the engine K.O.'d another Character too");
+}
+
+#[test]
+fn d047_takes_only_the_top_cards_and_no_price_step() {
+    let mut c = select_with_nothing_chosen();
+    let deck = c.recorded["players"][0]["deck"].as_array_mut().unwrap();
+    let last = deck.pop().unwrap();
+    deck.insert(0, last);
+    assert_eq!(c.who(Site::WholeDecision), None, "one drawn card is from the bottom of the deck");
+    // OP09-072's [On Play] step 2 trashes a hand card, the second part of a price, and a Select
+    // there is offered only with no card left to pick: an engine that draws without the trash is wrong.
+    let mut c = select_with_nothing_chosen();
+    let i = c.index;
+    c.rec.moves[i - 1].state["players"][0]["leader"]["id"] = json!("OP09-072");
+    c.rec.moves[i - 1].state["effect"]["step"] = json!(2);
+    c.rec.moves[i - 1].actions[0]["button"] = json!("SelectTrashTargets");
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["leader"]["id"] = json!("OP09-072");
+    }
+    assert_eq!(c.who(Site::WholeDecision), None, "a price step");
+}
+
+// ---------------------------------------------------------------------------------------------
+// rec-fix 6 (the 1,200 games of 2026-12-21)
+
+/// OP07-106 Fuza: "[DON!! x1] [When Attacking] If you have 1 or less Life cards, K.O. ...". The Life count
+/// in the condition of an ability that is no passive changes nothing a table shows, so it must not stop
+/// D008 from reading the passives that do (48 of the 1,200 games stopped here).
+#[test]
+fn d008_ignores_a_life_condition_of_an_ability_that_is_no_passive() {
+    let with_fuza = || {
+        let mut c = trigger_prompt();
+        let w = c.recorded["actor"].as_u64().unwrap() as usize;
+        for t in [&mut c.engine, &mut c.recorded] {
+            t["players"][w]["characters"] = json!([card_json(77, "OP07-106", false)]);
+        }
+        (c, w)
+    };
+    let (c, _) = with_fuza();
+    assert_eq!(c.who(Site::Table), Some("D008"));
+    let (mut c, w) = with_fuza();
+    c.engine["players"][w]["don_active"] = json!(99);
+    assert_eq!(c.who(Site::Table), None, "another difference beside the hit card");
+}
+
+/// OP11-110 Fukaboshi: "If this Character would be K.O.'d, you may rest 1 of your [Fish-Man Island] or your
+/// [Shirahoshi] Leader instead." The sim asks the replacement whatever the owner's Leader and Stage are; the
+/// engine asks it only with an active card of one of the two names to rest (D016).
+#[test]
+fn d016_skips_fukaboshis_prompt_with_no_leader_or_stage_to_rest() {
+    assert_eq!(own_prompt("OP11-110", 5).who(Site::RecordedOnly), Some("D016"), "Rocks' Leader is neither");
+    let mut c = own_prompt("OP11-110", 5);
+    c.recorded["players"][1]["leader"]["id"] = json!("OP11-022");
+    assert_eq!(c.who(Site::RecordedOnly), None, "an active [Shirahoshi] Leader to rest: both ask");
+    c.recorded["players"][1]["leader"]["rested"] = json!(true);
+    assert_eq!(c.who(Site::RecordedOnly), Some("D016"), "a rested Leader can't be rested again");
+    let mut c = own_prompt("OP11-110", 5);
+    c.recorded["players"][1]["stage"] = json!([card_json(60, "OP11-117", false)]);
+    assert_eq!(c.who(Site::RecordedOnly), None, "an active [Fish-Man Island] Stage to rest");
+    c.recorded["players"][1]["stage"][0]["rested"] = json!(true);
+    assert_eq!(c.who(Site::RecordedOnly), Some("D016"), "a rested Stage can't be rested again");
+    let mut c = own_prompt("OP11-110", 5);
+    c.rec.moves[8].chosen = 1;
+    assert_eq!(c.who(Site::RecordedOnly), None, "the owner picks a card: not a Cancel");
+}
+
+/// Seat 0 holds `id` in its hand at the main phase with `don` active DON!!, as the recording of game
+/// 1000006 move 7 has the table.
+fn event_in_hand(id: &str, don: u64) -> Case {
+    let mut c = buggy_main();
+    set_active_don(&mut c, don);
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["hand"] = json!([card_json(5, id, false)]);
+    }
+    c
+}
+
+/// EB04-060: cost 0 in the data, and its [Main] rests 2 DON!! in the first step. Listed with fewer active
+/// DON!! than that (D070); with 2 the engine offers it too, and no other Event is excused.
+#[test]
+fn d070_excuses_an_event_listed_with_too_few_don_and_no_other_case() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let a = ability(5);
+    for don in [0, 1] {
+        let c = event_in_hand("EB04-060", don);
+        assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &a }), Some("D070"), "{don} DON!!");
+        assert_eq!(c.who_in(&db, Site::Forbidden { action: &a }), Some("D070"), "{don} DON!!");
+    }
+    let c = event_in_hand("EB04-060", 2);
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &a }), None, "2 DON!! pay for it");
+    let c = event_in_hand("EB01-020", 0);
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &a }), None, "an Event whose cost is its DON!! step: the sim asks the cost");
+    let c = event_in_hand("OP02-060", 0);
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &a }), None, "a Character");
+    let mut c = event_in_hand("EB04-060", 1);
+    c.recorded["phase"] = json!("Attack_WaitOnCounters");
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &a }), None, "not the main phase");
+    let mut c = event_in_hand("EB04-060", 1);
+    c.recorded["effect"] = json!({"card": 5, "step": 0, "targets": []});
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &a }), None, "an effect is running");
+    let c = event_in_hand("EB04-060", 1);
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &ability(77) }), None, "a card that is not in the hand");
+}
+
+/// Game 1000006 move 8, doctored: the second seat's Leader is Foxy (OP07-059, "[When Attacking] DON!! -3")
+/// and the sim asks "use this?" for step 0 with `don` DON!! in its cost area.
+fn foxy_prompt(don: u64) -> Case {
+    let mut c = Case::new(1000006, 8);
+    let t = &mut c.recorded;
+    t["actor"] = json!(1);
+    t["phase"] = json!("Attack_WaitOnBlocker");
+    t["effect"] = json!({"card": -1, "step": 0, "targets": []});
+    t["players"][1]["leader"]["id"] = json!("OP07-059");
+    t["players"][1]["don_active"] = json!(don);
+    t["players"][1]["don_rested"] = json!(0);
+    t["players"][1]["leader"]["don"] = json!(0);
+    for ch in t["players"][1]["characters"].as_array_mut().unwrap() {
+        ch["don"] = json!(0);
+    }
+    let cancel = json!({"kind": "button", "button": "Cancel", "choice": -1});
+    let ask = json!({"kind": "button", "button": "UseV3OnPlay", "choice": -1});
+    c.rec.moves[8].actions = vec![cancel, ask];
+    c.rec.moves[8].chosen = 1;
+    c
+}
+
+#[test]
+fn d071_skips_the_question_of_an_effect_whose_don_price_the_field_cannot_pay() {
+    for don in [0, 1, 2] {
+        assert_eq!(foxy_prompt(don).who(Site::RecordedOnly), Some("D071"), "{don} DON!! for DON!! -3");
+    }
+    assert_eq!(foxy_prompt(3).who(Site::RecordedOnly), None, "3 DON!! can pay");
+    let mut c = foxy_prompt(2);
+    c.recorded["players"][1]["leader"]["don"] = json!(1);
+    assert_eq!(c.who(Site::RecordedOnly), None, "a DON!! given to the Leader is on the field too: 3");
+    let mut c = foxy_prompt(2);
+    c.recorded["players"][1]["don_rested"] = json!(1);
+    assert_eq!(c.who(Site::RecordedOnly), None, "a rested DON!! is on the field too");
+    let mut c = foxy_prompt(2);
+    c.recorded["players"][1]["leader"]["id"] = json!("OP02-001");
+    assert_eq!(c.who(Site::RecordedOnly), None, "a Leader with no such price");
+    let mut c = foxy_prompt(2);
+    c.recorded["effect"]["step"] = json!(1);
+    assert_eq!(c.who(Site::RecordedOnly), None, "not the question of step 0");
+    let mut c = foxy_prompt(2);
+    c.rec.moves[8].actions.push(json!({"kind": "click", "card": 10}));
+    assert_eq!(c.who(Site::RecordedOnly), None, "a prompt that offers more than the two buttons");
+    let mut c = foxy_prompt(2);
+    c.recorded["actor"] = json!(0);
+    assert_eq!(c.who(Site::RecordedOnly), None, "asked of the other player");
+    // OP10-071 has the shape in its [On Play] and a "use this?" with another price in its [On Your Opponent's
+    // Attack]: which ability the table's question is, only the phase says.
+    let mut c = foxy_prompt(0);
+    c.recorded["players"][1]["leader"]["id"] = json!("OP10-071");
+    assert_eq!(c.who(Site::RecordedOnly), None, "in a battle the question isn't its [On Play]");
+    c.recorded["phase"] = json!("PlayerTurn_Action");
+    assert_eq!(c.who(Site::RecordedOnly), Some("D071"), "in the main phase it is");
+    let mut c = foxy_prompt(2);
+    c.recorded["phase"] = json!("PlayerTurn_Action");
+    assert_eq!(c.who(Site::RecordedOnly), None, "Foxy's [When Attacking] isn't asked in the main phase");
+    let mut c = foxy_prompt(2);
+    c.effect = Some(EngineEffect { card: -1, card_id: "OP07-059".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    assert_eq!(c.who(Site::RecordedOnly), None, "the engine asks it too");
+}
+
+/// D033 in the Counter Step: the attacked card (OP14-111 here) was K.O.'d by a Counter Event, lies in the
+/// trash, and both tables ask its [On K.O.]; the engine's battle still stands, the sim's is over.
+fn on_ko_after_a_counter_event() -> Case {
+    let mut c = kid();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["players"][0]["characters"] = json!([]);
+        t["players"][0]["trash"] = json!([rv_card(4999, "OP14-111")]);
+        t["effect"] = json!({"card": 4999, "step": 0, "targets": []});
+    }
+    c.engine["phase"] = json!("Attack_WaitOnCounters");
+    c
+}
+
+#[test]
+fn d033_takes_the_on_ko_of_a_card_a_counter_event_removed_and_no_other_case() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let c = on_ko_after_a_counter_event();
+    assert_eq!(c.who_in(&db, Site::Table), Some("D033"));
+    type Change = fn(&mut Case);
+    let near: [(&str, Change); 5] = [
+        ("the card isn't in the trash", |c| {
+            for t in [&mut c.recorded, &mut c.engine] {
+                t["players"][0]["trash"] = json!([]);
+                t["players"][0]["hand"] = json!([rv_card(4999, "OP14-111")]);
+            }
+        }),
+        ("a card with no [On K.O.]", |c| {
+            for t in [&mut c.recorded, &mut c.engine] {
+                t["players"][0]["trash"][0]["id"] = json!("OP02-060");
+            }
+        }),
+        ("the question is another card's", |c| {
+            for t in [&mut c.recorded, &mut c.engine] {
+                t["effect"]["card"] = json!(4998);
+                t["players"][0]["trash"][0]["uid"] = json!(4998);
+            }
+        }),
+        ("the engine's table has more differences", |c| c.engine["players"][0]["don_active"] = json!(9)),
+        ("the engine's attacker is still on the field", |c| c.engine["defender"] = json!(1)),
+    ];
+    for (what, f) in near {
+        let mut c = on_ko_after_a_counter_event();
+        f(&mut c);
+        assert_eq!(c.who_in(&db, Site::Table), None, "{what}");
+    }
+}
+
+// D062: the two limits of its matcher. The cases are games of the trial with the recorded table changed by one card.
+
+fn old_game(name: &str) -> RecordedGame {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+    optcg_conform::load::load_games(&[path]).games.into_iter().next().expect("one game")
+}
+
+/// Whether D062 excuses the engine listing `card`'s first ability at decision `index` of `game`, as its table is.
+fn d062_excuses(game: &RecordedGame, index: usize, table: &Value, card: i64) -> bool {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let action = json!({ "kind": "ability", "choice": 0, "card": card });
+    let engine = table.clone();
+    let ctx = MatchCtx {
+        db: &db,
+        rec: game,
+        index,
+        recorded_table: table,
+        engine_table: &engine,
+        engine_options: &[],
+        engine_effect: None,
+        resolving_trigger: None,
+        outcome: None,
+        ordering: None,
+        battle_boosts: &[],
+        trigger_trash: &[],
+        sim_line: false,
+        names_line: false,
+        site: Site::EngineExtra { action: &action },
+    };
+    shared().excuse(&ctx) == Some("D062")
+}
+
+/// Trial 1 game 0, decision 64: OP01-055 ("rest 2 of your Characters") with 1 untapped Character is listed by
+/// the engine only. With exactly 2 untapped the sim lists it too, so nothing is excused.
+#[test]
+fn d062_price_of_characters_is_excused_below_the_count_and_not_at_it() {
+    let game = old_game("trial1-0.json.gz");
+    let mut table = optcg_simfmt::normalize(&game.moves[64].state, game.version);
+    assert!(d062_excuses(&game, 64, &table, -110), "1 untapped of 2 needed");
+    let first = table["players"][1]["characters"][0].clone();
+    let mut second = first.clone();
+    second["uid"] = json!(-7777);
+    table["players"][1]["characters"].as_array_mut().unwrap().push(second);
+    assert!(!d062_excuses(&game, 64, &table, -110), "exactly 2 untapped: the sim lists it");
+}
+
+/// Trial 2 game 8, decision 216: OP05-028 ("K.O. up to 1 ... cost 2 or less") with no opponent Character of cost
+/// 2 or less. An opponent Character of exactly cost 2 is in reach, so nothing is excused; cost 3 is not.
+#[test]
+fn d062_ko_with_no_target_is_excused_above_the_cost_and_not_at_it() {
+    let game = old_game("trial2-8.json.gz");
+    let mut table = optcg_simfmt::normalize(&game.moves[216].state, game.version);
+    assert!(d062_excuses(&game, 216, &table, 90), "no opponent Character of cost 2 or less");
+    table["players"][1]["characters"][2]["cost"] = json!(3);
+    assert!(d062_excuses(&game, 216, &table, 90), "cost 3 is out of reach of cost 2 or less");
+    table["players"][1]["characters"][2]["cost"] = json!(2);
+    assert!(!d062_excuses(&game, 216, &table, 90), "exactly cost 2: the sim lists it");
 }

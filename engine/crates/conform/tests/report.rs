@@ -152,6 +152,7 @@ fn config(dir: &std::path::Path, games: Vec<String>) -> Config {
         out: dir.join("conform-test").display().to_string(),
         allow_unsupported: true,
         threads: 2,
+        set: Some("1.44a".to_owned()),
         ..Config::default()
     }
 }
@@ -179,4 +180,17 @@ fn the_run_writes_both_files_and_exits_1_only_for_an_unexplained_failure() {
 fn a_run_with_no_games_is_an_error_not_a_pass() {
     let dir = temp_dir("run-empty");
     assert!(run(&config(&dir, vec![dir.join("none-*.json").display().to_string()])).is_err());
+}
+
+#[test]
+fn a_run_names_its_card_set_and_an_unknown_set_is_an_error() {
+    let dir = temp_dir("run-set");
+    let good = write_game(&dir, "good.json", &good_game());
+    let named = Config { set: Some("1.44a".to_owned()), ..config(&dir, vec![good.clone()]) };
+    assert_eq!(run(&named).expect("the set 1.44a is the current one"), 0);
+    let unknown = Config { set: Some("9.9z".to_owned()), ..config(&dir, vec![good.clone()]) };
+    let why = run(&unknown).expect_err("no such set");
+    assert!(why.contains("9.9z"), "{why}");
+    let old_folder = Config { set: None, data_dir: Some(optcg_cards::repo_path("data")), ..config(&dir, vec![good]) };
+    assert_eq!(run(&old_folder).expect("--data-dir still reads the old pair of files"), 0);
 }

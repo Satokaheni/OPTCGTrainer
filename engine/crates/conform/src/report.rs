@@ -12,6 +12,9 @@ pub struct Report {
     pub stamp: String,
     pub games: Vec<GameReport>,
     pub entries: Vec<Entry>,
+    /// Recordings the run skipped because the sim's own changes made them unreplayable, each with
+    /// the reason `retired_recordings.json` gives.
+    pub retired: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -31,6 +34,7 @@ impl Report {
             stamp: stamp.to_owned(),
             games,
             entries,
+            retired: Vec::new(),
         }
     }
 
@@ -87,7 +91,9 @@ impl Report {
                 "matched": t.matched,
                 "not_compared": t.not_compared,
                 "excused": t.excused,
+                "retired": self.retired.len(),
             },
+            "retired": self.retired.iter().map(|(file, reason)| json!({"file": file, "reason": reason})).collect::<Vec<_>>(),
             "causes": self.causes().into_iter().map(|(cause, what, games)| json!({
                 "cause": cause, "what": format!("{what:?}"), "count": games.len(), "games": games,
             })).collect::<Vec<_>>(),
@@ -135,7 +141,15 @@ impl Report {
             t.matched, t.decisions, t.not_compared
         );
         let used: u32 = t.excused.values().sum();
-        let _ = writeln!(md, "- Known differences were used {used} times (the last section counts them by entry).\n");
+        let _ = writeln!(md, "- Known differences were used {used} times (the last section counts them by entry).");
+        if !self.retired.is_empty() {
+            let _ = writeln!(
+                md,
+                "- {} retired recordings were skipped: the sim itself changed what they show. They are listed at the end.",
+                self.retired.len()
+            );
+        }
+        let _ = writeln!(md);
         let unsupported = self.unsupported_cards();
         if !unsupported.is_empty() {
             let _ = writeln!(
@@ -204,6 +218,12 @@ impl Report {
                 t.excused.get(&e.id).copied().unwrap_or(0).to_string()
             };
             let _ = writeln!(md, "| {} | {} | {} | {} | {} |", e.id, cell(&e.title), e.kind, e.status, count);
+        }
+        if !self.retired.is_empty() {
+            let _ = writeln!(md, "\n## Retired recordings\n");
+            for (file, reason) in &self.retired {
+                let _ = writeln!(md, "- {file}: {}", reason.trim());
+            }
         }
         md
     }

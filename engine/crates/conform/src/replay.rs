@@ -1,40 +1,28 @@
 //! Plays one recorded game through the engine, decision by decision, and holds the engine to the
 //! recording: the options it offers, the table it reaches, and the cards it has revealed. A
 //! difference is excused only by an entry of `known_differences.json` whose matcher accepts it.
-//! Anything else stops that game and becomes its first mismatch.
+//! Anything else stops that game and becomes its first mismatch. The recording is fed to a
+//! [`Follow`] one decision at a time, as a live game would come.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{Arc, Once};
 
 use optcg_cards::repo_path;
-use optcg_cards::{CardDb, Unsupported, check_deck, load_deck};
+use optcg_cards::{CardDb, Unsupported, check_pieces, parse_deck};
 use optcg_core::effects::ORDER_BASE;
-use optcg_core::import::card_db;
-use optcg_core::{Action, ButtonKind, Event, Game, Seat, Uid, ZoneKind};
-use optcg_simfmt::{
-    LogMemory, RecordVersion, SeatRules, TranslateError, export_state, from_sim_action,
-    import_start, import_table, log_lines_tracked, normalize, resync_after_redraw,
-    resync_deck_order, to_sim_action,
-};
+use optcg_core::{Game, Seat};
+use optcg_simfmt::{RecordVersion, export_state, normalize};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::differences::{
-    Differences, EngineEffect, LeftOut, MatchCtx, Ordering, Site, d013_answer,
-};
-use crate::gaps;
-use crate::load::RecordedGame;
-use crate::reveals::RevealTracker;
-
-const FINALIZE: Action = Action::Button {
-    kind: ButtonKind::FinalizeTopDeck,
-    choice: -1,
-};
-/// Moves made to fill one gap, at most. A gap is a few DON!! attaches.
-const MAX_GAP_MOVES: usize = 40;
+use crate::differences::Differences;
+use crate::follow::{Follow, FollowError, FollowSetup};
+use crate::load::{Recorded, RecordedGame};
+use crate::tested::{self, GameUses};
 
 #[derive(Clone, Debug)]
 pub struct ReplayOptions {
@@ -111,6 +99,9 @@ pub struct GameReport {
     pub decisions: u32,
     /// Decisions whose options, table and reveals all matched, excuses included.
     pub matched: u32,
+    /// Old-format effects followed as a span ([`crate::old_format`]), so that a run that skipped them
+    /// all can't look clean.
+    pub old_spans: u32,
     /// How many times each entry excused something.
     pub excused: BTreeMap<String, u32>,
     /// Engine moves found by searching: made, but not compared with anything recorded.
@@ -121,6 +112,20 @@ pub struct GameReport {
     pub failure: Option<Mismatch>,
     /// Cards of the decks the engine refuses, with the settings missing.
     pub unsupported: BTreeMap<String, BTreeSet<String>>,
+    /// What each card was used for, by what the follow really played and by the passives in force
+    /// at its compared decisions. The tested list's tally reads it.
+    #[serde(skip)]
+    pub uses: GameUses,
+    /// The id of every card in the two decks.
+    #[serde(skip)]
+    pub deck_cards: BTreeSet<String>,
+    /// The cards the recording shows used up to the decision that failed, when the game failed: the
+    /// tested list holds them back with the cards the engine used.
+    #[serde(skip)]
+    pub blamed: BTreeSet<String>,
+    /// The sim the game was recorded on, which decides whose tested list it can count for.
+    #[serde(skip)]
+    pub recorded: Recorded,
 }
 
 impl GameReport {
@@ -131,12 +136,17 @@ impl GameReport {
             total_decisions,
             decisions: 0,
             matched: 0,
+            old_spans: 0,
             excused: BTreeMap::new(),
             not_compared: 0,
             filled: Filled::default(),
             left_rules: None,
             failure: None,
             unsupported: BTreeMap::new(),
+            uses: GameUses::new(),
+            deck_cards: BTreeSet::new(),
+            blamed: BTreeSet::new(),
+            recorded: Recorded::default(),
         }
     }
 }
@@ -182,11 +192,24 @@ pub fn replay(
 ) -> GameReport {
     install_hook();
     let mut report = GameReport::new(&game.source, game.game, game.moves.len() as u32);
+    let mut follow = None;
     IN_REPLAY.with(|c| c.set(true));
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        play(&db, game, diffs, opts, &mut report)
+        play(&db, game, diffs, opts, &mut report, &mut follow)
     }));
     IN_REPLAY.with(|c| c.set(false));
+    if let Some(f) = follow {
+        let suspects = f.pending_uses();
+        report = GameReport {
+            source: report.source,
+            game: report.game,
+            total_decisions: report.total_decisions,
+            ..f.report().clone()
+        };
+        if result.is_err() {
+            tested::merge(&mut report.uses, suspects);
+        }
+    }
     if result.is_err() {
         let detail = LAST_PANIC
             .with(|p| p.borrow_mut().take())
@@ -202,6 +225,10 @@ pub fn replay(
             got: Value::Null,
         });
     }
+    if let Some(failure) = &report.failure {
+        report.blamed = tested::recorded_uses(game, failure.decision as usize);
+    }
+    report.recorded = game.recorded();
     report
 }
 
@@ -240,64 +267,65 @@ pub fn replay_all(
 
 // ---------------------------------------------------------------------------------------------
 
+/// Feeds the recording to a follow: each decision, then its pick, then the game's end. Stops where
+/// the follow breaks.
 fn play(
     db: &Arc<CardDb>,
     rec: &RecordedGame,
     diffs: &Differences,
     opts: &ReplayOptions,
     report: &mut GameReport,
+    slot: &mut Option<Follow>,
 ) {
     if let Some(failure) = check_decks(db, rec, opts, report) {
         report.failure = Some(failure);
         return;
     }
-    let first = &rec.moves[0];
-    let start = if first.state["phase"] == "Start_WaitOnMulliganChoice" {
-        import_start(db.clone(), &first.state, rec.first, opts.seed)
-    } else {
-        import_table(db.clone(), &first.state, rec.first, opts.seed)
+    // A deck that can't be read was refused above, unless development runs allow it.
+    let deck = |seat: usize| deck_text(rec, seat, opts).unwrap_or_default();
+    let setup = FollowSetup {
+        decks: [deck(0), deck(1)],
+        first: rec.first,
+        human_seat: rec.human_seat,
+        put_back_picks: Seat::BOTH.map(|s| lists_put_back_picks(rec, s)),
+        flagged: rec.moves.iter().any(|m| m.forced || m.last_noop.is_some()),
+        version: rec.version,
+        seed: opts.seed,
+        search_depth: opts.search_depth,
+        search_nodes: opts.search_nodes,
+        allow_unsupported: opts.allow_unsupported,
+        needs_tested_list: false,
     };
-    let mut g = match start {
-        Ok(g) => g,
+    let start = rec.moves[0].to_value();
+    let follow = match Follow::new(db.clone(), Arc::new(diffs.clone()), setup, &start) {
+        Ok(f) => slot.insert(f),
         Err(e) => {
+            let detail = match e {
+                FollowError::TableRefused(why) => why,
+                other => other.to_string(),
+            };
             report.failure = Some(mismatch(
                 rec,
                 0,
                 MismatchKind::Table,
                 "table: the first table can't be imported",
-                e.to_string(),
+                detail,
                 Value::Null,
                 Value::Null,
             ));
             return;
         }
     };
-    // The sim keeps a put-back open with one card left and asks for Finalize.
-    g.set_wait_for_finalize(true);
-    let flagged = rec.moves.iter().any(|m| m.forced || m.last_noop.is_some());
-    let memory = LogMemory::new(&g);
-    let mut r = Replayer {
-        db,
-        rec,
-        diffs,
-        opts,
-        g,
-        rules: [Seat::P0, Seat::P1].map(|s| {
-            let mut rules = SeatRules::new(rec.human_seat != Some(s));
-            rules.put_back_picks &= lists_put_back_picks(rec, s);
-            rules
-        }),
-        flagged,
-        seq: 0,
-        memory,
-        rec_tracker: RevealTracker::default(),
-        eng_tracker: RevealTracker::default(),
-        eng_lines: Vec::new(),
-        ordering: None,
-        tables: None,
-        report,
-    };
-    r.run();
+    #[cfg(feature = "testing")]
+    {
+        follow.panic_at = opts.panic_at_decision;
+    }
+    for m in &rec.moves {
+        if !follow.sync(&m.to_value()).ok || follow.apply(&m.actions[m.chosen]).is_err() {
+            return;
+        }
+    }
+    follow.finish(rec.winner, &rec.reason);
 }
 
 /// Whether the recording lists `seat`'s put-back order anywhere: a decision of that seat with the
@@ -311,7 +339,7 @@ pub fn lists_put_back_picks(rec: &RecordedGame, seat: Seat) -> bool {
     })
 }
 
-fn mismatch(
+pub(crate) fn mismatch(
     rec: &RecordedGame,
     decision: usize,
     what: MismatchKind,
@@ -331,19 +359,81 @@ fn mismatch(
     }
 }
 
+/// The deck list a seat plays: the text the recording carries, else `<decks_dir>/<name>.txt`.
+fn deck_text(rec: &RecordedGame, seat: usize, opts: &ReplayOptions) -> Result<String, String> {
+    if let Some(texts) = &rec.deck_texts {
+        return Ok(texts[seat].clone());
+    }
+    let path = opts.decks_dir.join(format!("{}.txt", rec.decks[seat]));
+    fs::read_to_string(&path).map_err(|e| format!("cannot read the deck: {}: {e}", path.display()))
+}
+
+/// Where the deck lists a game carries disagree with the cards on its first table, when that table
+/// is the game's start, which shows every card of both decks. A game's own deck lists are what the
+/// engine plays it with, so lists that are not the table's would make a clean replay prove nothing
+/// about the cards that were really played.
+fn deck_texts_differ_from_table(db: &CardDb, rec: &RecordedGame) -> Option<String> {
+    let texts = rec.deck_texts.as_ref()?;
+    let table = &rec.moves.first()?.state;
+    if table["phase"] != "Start_WaitOnMulliganChoice" {
+        return None;
+    }
+    for (seat, text) in texts.iter().enumerate() {
+        let deck = parse_deck(text, db).ok()?;
+        let mut listed: Vec<String> =
+            std::iter::once(deck.leader).chain(deck.cards.iter().copied()).map(|i| db.def(i).id.clone()).collect();
+        let player = &table["players"][seat];
+        let mut seen: Vec<String> = Vec::new();
+        for zone in ["leader", "characters", "stage", "hand", "life", "trash", "deck"] {
+            match &player[zone] {
+                Value::Array(cards) => seen.extend(cards.iter().filter_map(|c| c["id"].as_str().map(str::to_owned))),
+                card => seen.extend(card["id"].as_str().map(str::to_owned)),
+            }
+        }
+        listed.sort();
+        seen.sort();
+        if listed != seen {
+            let count = |cards: &[String], id: &str| cards.iter().filter(|c| *c == id).count();
+            let ids: BTreeSet<&String> = listed.iter().chain(&seen).collect();
+            let off: Vec<String> = ids
+                .into_iter()
+                .filter(|id| count(&listed, id) != count(&seen, id))
+                .map(|id| format!("{id} x{} in the list, x{} on the table", count(&listed, id), count(&seen, id)))
+                .collect();
+            return Some(format!("seat {seat}: {}", off.join("; ")));
+        }
+    }
+    None
+}
+
+/// Refuses a game whose decks hold a card with a setting the engine lacks. A card not yet on the
+/// tested list is no reason to refuse: a replay is how it gets there.
 fn check_decks(
     db: &CardDb,
     rec: &RecordedGame,
     opts: &ReplayOptions,
     report: &mut GameReport,
 ) -> Option<Mismatch> {
+    if let Some(wrong) = deck_texts_differ_from_table(db, rec) {
+        return Some(mismatch(
+            rec,
+            0,
+            MismatchKind::Load,
+            "load: the deck lists don't match the cards on the first table",
+            wrong,
+            Value::Null,
+            Value::Null,
+        ));
+    }
     let mut problems = Vec::new();
-    for name in &rec.decks {
-        let path = opts.decks_dir.join(format!("{name}.txt"));
-        match load_deck(&path, db) {
+    for (seat, name) in rec.decks.iter().enumerate() {
+        match deck_text(rec, seat, opts).and_then(|text| parse_deck(&text, db).map_err(|e| e.to_string())) {
             Err(e) => problems.push(format!("deck {name} can't be checked: {e}")),
             Ok(deck) => {
-                if let Err(Unsupported { cards }) = check_deck(&deck, db) {
+                report
+                    .deck_cards
+                    .extend(std::iter::once(deck.leader).chain(deck.cards.iter().copied()).map(|i| db.def(i).id.clone()));
+                if let Err(Unsupported { cards }) = check_pieces(&deck, db) {
                     for (card, settings) in cards {
                         report.unsupported.entry(card).or_default().extend(settings);
                     }
@@ -373,758 +463,11 @@ fn check_decks(
     ))
 }
 
-/// What a decision's comparison looked at, kept for the entries asked about the pick.
-#[derive(Clone)]
-struct Tables {
-    rec: Value,
-    eng: Value,
-    options: Vec<Action>,
-    effect: Option<EngineEffect>,
-    trigger: Option<EngineEffect>,
-    boosts: Vec<(Uid, i32)>,
-}
-
-enum Verdict {
-    /// Everything matched, apart from what these entries excused.
-    Ok {
-        excused: Vec<&'static str>,
-    },
-    /// An entry says the game left the rules here.
-    Stop(&'static str),
-    Fail(Box<Mismatch>),
-}
-
-struct Replayer<'a> {
-    db: &'a Arc<CardDb>,
-    rec: &'a RecordedGame,
-    diffs: &'a Differences,
-    opts: &'a ReplayOptions,
-    g: Game,
-    rules: [SeatRules; 2],
-    /// The recording was made with the bridge sending its one-option decisions.
-    flagged: bool,
-    seq: u32,
-    memory: LogMemory,
-    rec_tracker: RevealTracker,
-    eng_tracker: RevealTracker,
-    /// The engine's lines since the last recorded decision.
-    eng_lines: Vec<String>,
-    ordering: Option<Ordering>,
-    tables: Option<Tables>,
-    report: &'a mut GameReport,
-}
-
-impl Replayer<'_> {
-    fn run(&mut self) {
-        let n = self.rec.moves.len();
-        let mut i = 0;
-        while i < n {
-            self.report.decisions = i as u32 + 1;
-            #[cfg(feature = "testing")]
-            if self.opts.panic_at_decision == Some(i as u32) {
-                panic!("injected panic at decision {i}");
-            }
-            if let Some((id, span)) = self.recorded_only(i) {
-                *self.report.excused.entry(id.to_owned()).or_default() += 1;
-                if self.diffs.stops_game(id) {
-                    self.report.left_rules = Some((i as u32, id.to_owned()));
-                    return;
-                }
-                for m in &self.rec.moves[i..i + span] {
-                    self.rec_tracker.feed(&m.log);
-                }
-                i += span;
-                continue;
-            }
-            self.rec_tracker.feed(&self.rec.moves[i].log);
-            match self.align(i) {
-                Verdict::Fail(mm) => {
-                    self.report.failure = Some(*mm);
-                    return;
-                }
-                Verdict::Stop(id) => {
-                    self.report.left_rules = Some((i as u32, id.to_owned()));
-                    *self.report.excused.entry(id.to_owned()).or_default() += 1;
-                    return;
-                }
-                Verdict::Ok { excused } => {
-                    for id in excused {
-                        *self.report.excused.entry(id.to_owned()).or_default() += 1;
-                        if crate::differences::needs_recorded_order(id)
-                            && let Err(mm) = self.adopt_recorded_order(i)
-                        {
-                            self.report.failure = Some(*mm);
-                            return;
-                        }
-                    }
-                    self.report.matched += 1;
-                }
-            }
-            self.ordering = None;
-            if let Some(mm) = self.reveals_mismatch(i) {
-                self.report.failure = Some(mm);
-                return;
-            }
-            self.eng_lines.clear();
-            match self.pick(i) {
-                Ok(consumed) => i += consumed,
-                Err(mm) => {
-                    self.report.failure = Some(*mm);
-                    return;
-                }
-            }
-        }
-        self.finish();
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // Comparing
-
-    fn align(&mut self, i: usize) -> Verdict {
-        let Verdict::Fail(first) = self.compare(i) else {
-            return self.compare(i);
-        };
-        let mut applied = 0;
-        let mut last = None;
-        let verdict = self.fill_gap(i, &mut applied, &mut last);
-        if let Some(v) = verdict {
-            return v;
-        }
-        let mut mm = last.unwrap_or(first);
-        if applied > 0 {
-            mm.detail = format!("after filling {applied} missed moves: {}", mm.detail);
-        } else {
-            mm.detail = format!(
-                "{} (nothing bridges the gap: the log names no missed move, no single option can be played, and a search of up to {} moves finds no run that reaches the recorded table)",
-                mm.detail, self.opts.search_depth
-            );
-        }
-        self.as_gap_if_elsewhere(i, &mut mm);
-        Verdict::Fail(mm)
-    }
-
-    /// The engine asks someone else, or something else, than the recording.
-    fn as_gap_if_elsewhere(&self, i: usize, mm: &mut Mismatch) {
-        let m = &self.rec.moves[i];
-        let d = self.g.decision();
-        let there = (d.actor, self.g.phase().sim_name());
-        let want = (m.actor, m.state["phase"].as_str().unwrap_or_default());
-        if there.0 != want.0 || there.1 != want.1 {
-            mm.what = MismatchKind::Gap;
-            mm.cause = format!(
-                "gap: the engine is at {} but the recording is at {}",
-                there.1, want.1
-            );
-            mm.expected = json!({"actor": want.0.index(), "phase": want.1});
-            mm.got = json!({"actor": there.0.index(), "phase": there.1});
-        }
-    }
-
-    fn engine_effect(&self) -> Option<EngineEffect> {
-        self.g.effect().map(|e| self.named(e.card))
-    }
-
-    fn resolving_trigger(&self) -> Option<EngineEffect> {
-        self.g.resolving_trigger().map(|card| self.named(card))
-    }
-
-    fn named(&self, card: Uid) -> EngineEffect {
-        EngineEffect {
-            card,
-            card_id: card_db(&self.g).def(self.g.card(card).card).id.clone(),
-        }
-    }
-
-    fn ctx<'b>(&'b self, i: usize, t: &'b Tables, site: Site<'b>) -> MatchCtx<'b> {
-        MatchCtx {
-            db: self.db,
-            rec: self.rec,
-            index: i,
-            recorded_table: &t.rec,
-            engine_table: &t.eng,
-            engine_options: &t.options,
-            engine_effect: t.effect.as_ref(),
-            resolving_trigger: t.trigger.as_ref(),
-            outcome: self.g.outcome(),
-            ordering: self.ordering.as_ref(),
-            battle_boosts: &t.boosts,
-            site,
-        }
-    }
-
-    fn ask(&self, i: usize, t: &Tables, site: Site) -> Option<&'static str> {
-        self.diffs.excuse(&self.ctx(i, t, site))
-    }
-
-    /// The engine's cards with power until the end of the battle.
-    fn battle_boosts(&self) -> Vec<(Uid, i32)> {
-        let mut out = Vec::new();
-        for seat in Seat::BOTH {
-            for zone in [ZoneKind::Leader, ZoneKind::Characters] {
-                for &(uid, _) in &self.g.zone(seat, zone) {
-                    let boost = self.g.card(uid).power_this_battle;
-                    if boost != 0 {
-                        out.push((uid, boost));
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    fn compare(&mut self, i: usize) -> Verdict {
-        let m = &self.rec.moves[i];
-        let version = self.rec.version;
-        let mut recorded: Vec<(&Value, Action)> = Vec::new();
-        for v in &m.actions {
-            match from_sim_action(&self.g, v) {
-                Ok(a) => recorded.push((v, a)),
-                Err(e) => return Verdict::Fail(Box::new(self.translate_failure(i, v, &e))),
-            }
-        }
-        let d = self.g.decision();
-        let unfiltered = d.options.clone();
-        let filtered = self.rules[d.actor.index()].filter(&self.g, &unfiltered);
-        let tables = Tables {
-            rec: normalize(&m.state, version),
-            eng: engine_table(&self.g, &m.state, version),
-            options: unfiltered.clone(),
-            effect: self.engine_effect(),
-            trigger: self.resolving_trigger(),
-            boosts: self.battle_boosts(),
-        };
-
-        let verdict = self.compare_with(i, &tables, &recorded, &filtered, &unfiltered);
-        self.tables = Some(tables);
-        if let Verdict::Fail(_) = verdict {
-            let t = self.tables.as_ref().expect("just set");
-            if let Some(id) = self.ask(i, t, Site::WholeDecision)
-                && self.diffs.stops_game(id)
-            {
-                return Verdict::Stop(id);
-            }
-        }
-        verdict
-    }
-
-    fn compare_with(
-        &self,
-        i: usize,
-        t: &Tables,
-        recorded: &[(&Value, Action)],
-        filtered: &[Action],
-        unfiltered: &[Action],
-    ) -> Verdict {
-        let m = &self.rec.moves[i];
-        let phase = m.state["phase"].as_str().unwrap_or_default().to_owned();
-        let engine_json: Vec<Value> = filtered.iter().map(|a| to_sim_action(&self.g, a)).collect();
-        let mut excused: Vec<&'static str> = Vec::new();
-        let options_failure = |cause: String, detail: String| {
-            Verdict::Fail(Box::new(mismatch(
-                self.rec,
-                i,
-                MismatchKind::Options,
-                &cause,
-                detail,
-                json!(m.actions),
-                json!(engine_json),
-            )))
-        };
-
-        let mut rec_left: Vec<String> = m.actions.iter().map(canon).collect();
-        let mut eng_only: Vec<(&Action, &Value)> = Vec::new();
-        for (a, v) in filtered.iter().zip(&engine_json) {
-            match rec_left.iter().position(|r| *r == canon(v)) {
-                Some(p) => {
-                    rec_left.swap_remove(p);
-                }
-                None => eng_only.push((a, v)),
-            }
-        }
-        for key in rec_left {
-            let (v, _) = recorded
-                .iter()
-                .find(|(v, _)| canon(v) == key)
-                .expect("a recorded option");
-            match self.ask(i, t, Site::RecordedExtra { action: v }) {
-                Some(id) => excused.push(id),
-                None => {
-                    return options_failure(
-                        format!(
-                            "options: only the recording has {} [{phase}]",
-                            describe_action(v, &t.rec)
-                        ),
-                        format!(
-                            "the recording offers {} and the engine doesn't",
-                            describe_action(v, &t.rec)
-                        ),
-                    );
-                }
-            }
-        }
-        if let Some((_, v)) = eng_only.first() {
-            return options_failure(
-                format!(
-                    "options: only the engine has {} [{phase}]",
-                    describe_action(v, &t.eng)
-                ),
-                format!(
-                    "the engine offers {} and the recording doesn't",
-                    describe_action(v, &t.eng)
-                ),
-            );
-        }
-        for v in &engine_json {
-            if let Some(id) = self.ask(i, t, Site::Forbidden { action: v }) {
-                return options_failure(
-                    format!("options: the engine offers a move {id} forbids [{phase}]"),
-                    format!(
-                        "the engine offers {}, which {id} says it must not",
-                        describe_action(v, &t.rec)
-                    ),
-                );
-            }
-        }
-        let dropped_picks = unfiltered
-            .iter()
-            .any(|a| matches!(a, Action::Pick(_)) && !filtered.contains(a));
-        if dropped_picks {
-            match self.ask(i, t, Site::OrderingPicksDropped) {
-                Some(id) => excused.push(id),
-                None => {
-                    return options_failure(
-                        format!("options: picks hidden outside a deck-bottom prompt [{phase}]"),
-                        "the seat rules hid picks where no entry says the bridge lists only Finalize".to_owned(),
-                    );
-                }
-            }
-        }
-
-        let mut adjusted: Option<Tables> = None;
-        for what in LeftOut::ALL {
-            let now = adjusted.as_ref().unwrap_or(t);
-            let ctx = self.ctx(i, now, Site::LeftOut(what));
-            if let Some(id) = self.diffs.excuse(&ctx) {
-                excused.push(id);
-                let eng = what.adjust(&ctx);
-                adjusted = Some(Tables { eng, ..now.clone() });
-            }
-        }
-        let t = adjusted.as_ref().unwrap_or(t);
-        if t.eng != t.rec {
-            match self.ask(i, t, Site::Table) {
-                Some(id) => excused.push(id),
-                None => {
-                    let diff = first_difference(&t.rec, &t.eng).expect("the tables differ");
-                    return Verdict::Fail(Box::new(mismatch(
-                        self.rec,
-                        i,
-                        MismatchKind::Table,
-                        &format!("table: {} [{phase}]", diff.cause),
-                        format!("{} differs", diff.path),
-                        diff.expected,
-                        diff.got,
-                    )));
-                }
-            }
-        }
-        excused.dedup();
-        Verdict::Ok { excused }
-    }
-
-    fn translate_failure(&self, i: usize, v: &Value, e: &TranslateError) -> Mismatch {
-        let cause = match e {
-            TranslateError::UnknownButton(b) => format!("translate: the engine has no button {b}"),
-            other => format!("translate: {other}"),
-        };
-        mismatch(
-            self.rec,
-            i,
-            MismatchKind::Translate,
-            &cause,
-            e.to_string(),
-            v.clone(),
-            Value::Null,
-        )
-    }
-
-    fn reveals_mismatch(&self, i: usize) -> Option<Mismatch> {
-        for seat in 0..2 {
-            let (want, got) = (
-                self.rec_tracker.known_in_hand(seat),
-                self.eng_tracker.known_in_hand(seat),
-            );
-            if want != got {
-                return Some(mismatch(
-                    self.rec,
-                    i,
-                    MismatchKind::Reveals,
-                    &format!("reveals: the cards known in seat {seat}'s hand differ"),
-                    format!("the cards of seat {seat}'s hand the other seat has seen differ"),
-                    json!(want),
-                    json!(got),
-                ));
-            }
-        }
-        None
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // Filling what the recording lacks
-
-    /// Makes the moves the recording lacks until the engine is at decision `i`: those the log names,
-    /// then a lone answer the bridge gives itself, then a search. `Some` once it is there.
-    fn fill_gap(
-        &mut self,
-        i: usize,
-        applied: &mut usize,
-        last: &mut Option<Box<Mismatch>>,
-    ) -> Option<Verdict> {
-        let mut queue: VecDeque<Action> =
-            gaps::from_log(&self.g, &self.rec.moves[i].log, &self.eng_lines).into();
-        let mut searched = false;
-        for _ in 0..MAX_GAP_MOVES {
-            match self.compare(i) {
-                Verdict::Fail(mm) => *last = Some(mm),
-                done => return Some(done),
-            }
-            let legal = self.g.decision().options.clone();
-            if let Some(id) = self.engine_only(i) {
-                let answer = d013_answer(
-                    &legal,
-                    &normalize(&self.rec.moves[i].state, self.rec.version),
-                );
-                if self.apply(&answer).is_err() {
-                    break;
-                }
-                *self.report.excused.entry(id.to_owned()).or_default() += 1;
-                continue;
-            }
-            if let Some(a) = queue.front().copied()
-                && legal.contains(&a)
-            {
-                queue.pop_front();
-                if self.apply(&a).is_err() {
-                    break;
-                }
-                self.report.filled.log += 1;
-                *applied += 1;
-                continue;
-            }
-            if let Some(a) = self.auto_move() {
-                if self.apply(&a).is_err() {
-                    break;
-                }
-                self.report.filled.auto += 1;
-                *applied += 1;
-                continue;
-            }
-            if !searched {
-                searched = true;
-                let target = &self.rec.moves[i].state;
-                if let Some(path) = gaps::search(
-                    &self.g,
-                    target,
-                    self.rec.version,
-                    self.opts.search_depth,
-                    self.opts.search_nodes,
-                    self.diffs.entry("D015").is_some(),
-                ) {
-                    for a in path {
-                        if self.apply(&a).is_err() {
-                            return None;
-                        }
-                        self.report.filled.search += 1;
-                        self.report.not_compared += 1;
-                        *applied += 1;
-                    }
-                    continue;
-                }
-            }
-            break;
-        }
-        None
-    }
-
-    /// An entry that says recorded decision `i` is a question the engine never asks, and how many
-    /// recorded decisions it lasts.
-    fn recorded_only(&self, i: usize) -> Option<(&'static str, usize)> {
-        let state = &self.rec.moves[i].state;
-        if state["effect"].is_null()
-            && crate::differences::order_click(&self.rec.moves[i]).is_none()
-            && self.g.outcome().is_none()
-        {
-            return None;
-        }
-        let t = Tables {
-            rec: normalize(state, self.rec.version),
-            eng: engine_table(&self.g, state, self.rec.version),
-            options: self.g.decision().options.clone(),
-            effect: self.engine_effect(),
-            trigger: self.resolving_trigger(),
-            boosts: Vec::new(),
-        };
-        self.diffs
-            .skip_recorded(&self.ctx(i, &t, Site::RecordedOnly))
-    }
-
-    /// An entry that says the engine's current question is one the recordings never contain.
-    fn engine_only(&self, i: usize) -> Option<&'static str> {
-        let t = Tables {
-            rec: Value::Null,
-            eng: Value::Null,
-            options: self.g.decision().options.clone(),
-            effect: self.engine_effect(),
-            trigger: self.resolving_trigger(),
-            boosts: Vec::new(),
-        };
-        self.ask(i, &t, Site::EngineOnlyDecision)
-    }
-
-    /// The move the bridge makes without asking: a lone "no block", and, in a recording made before
-    /// the bridge sent its one-option decisions, an AI seat's only option.
-    fn auto_move(&self) -> Option<Action> {
-        let d = self.g.decision();
-        let seat = d.actor.index();
-        let options = self.rules[seat].filter(&self.g, &d.options);
-        let a = self.rules[seat].auto(&options)?;
-        let lone_no_block = matches!(
-            a,
-            Action::Button {
-                kind: ButtonKind::NoBlocker,
-                ..
-            }
-        );
-        (lone_no_block || !self.flagged).then_some(a)
-    }
-
-    /// Applies a move on the engine's side and keeps what follows from it: the lines, the seat
-    /// rules, the ordering step.
-    fn apply(&mut self, a: &Action) -> Result<Vec<Event>, optcg_core::Illegal> {
-        let actor = self.g.decision().actor;
-        // The cards the effect is looking at when it puts the rest in order are the ones placed.
-        let looking: Vec<Uid> = self.g.shown().to_vec();
-        let source = (*a == FINALIZE)
-            .then(|| self.engine_effect().map(|e| e.card_id))
-            .flatten();
-        let events = self.g.apply(a)?;
-        let lines = log_lines_tracked(&self.g, &events, &mut self.seq, &mut self.memory);
-        self.eng_tracker.feed(&lines);
-        self.eng_lines.extend(lines);
-        self.rules[actor.index()].observe(a, false);
-        // Kept through the moves that fill the gap to the next recorded decision, which reads it.
-        // A seat whose picks the recording lists plays them, so its order has to match: no excuse.
-        if let Some(source_id) = source.filter(|_| !self.rules[actor.index()].put_back_picks) {
-            self.ordering = Some(Ordering {
-                source_id,
-                placed: looking
-                    .iter()
-                    .map(|&uid| (uid, self.g.card(uid).owner))
-                    .filter(|&(uid, owner)| {
-                        self.g
-                            .zone(owner, ZoneKind::Deck)
-                            .iter()
-                            .any(|&(u, _)| u == uid)
-                    })
-                    .collect(),
-            });
-        }
-        Ok(events)
-    }
-
-    /// D003: the recorded table has the cards just placed at the bottom of a deck in another order.
-    /// The engine takes the order from it, which `resync_deck_order` only does for those cards.
-    fn adopt_recorded_order(&mut self, i: usize) -> Result<(), Box<Mismatch>> {
-        let Some(ordering) = self.ordering.take() else {
-            return Ok(());
-        };
-        for seat in Seat::BOTH {
-            let placed: Vec<Uid> = ordering
-                .placed
-                .iter()
-                .filter(|(_, o)| *o == seat)
-                .map(|(u, _)| *u)
-                .collect();
-            if placed.is_empty() {
-                continue;
-            }
-            if let Err(e) = resync_deck_order(&mut self.g, &self.rec.moves[i].state, seat, &placed)
-            {
-                return Err(Box::new(mismatch(
-                    self.rec,
-                    i,
-                    MismatchKind::Table,
-                    "table: the recorded deck order can't be adopted",
-                    e.to_string(),
-                    Value::Null,
-                    Value::Null,
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // The pick
-
-    /// Plays the recorded pick, or skips it where an entry says it did nothing. Returns how many
-    /// recorded decisions that covers.
-    fn pick(&mut self, i: usize) -> Result<usize, Box<Mismatch>> {
-        let rec = self.rec;
-        let m = &rec.moves[i];
-        let chosen = &m.actions[m.chosen];
-        let rec_table = self
-            .tables
-            .as_ref()
-            .expect("the decision was compared")
-            .rec
-            .clone();
-        let skip = {
-            let tables = self.tables.as_ref().expect("the decision was compared");
-            let ctx = MatchCtx {
-                db: self.db,
-                rec: self.rec,
-                index: i,
-                recorded_table: &rec_table,
-                engine_table: &tables.eng,
-                engine_options: &tables.options,
-                engine_effect: tables.effect.as_ref(),
-                resolving_trigger: tables.trigger.as_ref(),
-                outcome: None,
-                ordering: self.ordering.as_ref(),
-                battle_boosts: &tables.boosts,
-                site: Site::NoEffectPick,
-            };
-            self.diffs.skip_pick(&ctx)
-        };
-        if let Some((id, span)) = skip {
-            *self.report.excused.entry(id.to_owned()).or_default() += 1;
-            for later in &rec.moves[i + 1..(i + span).min(rec.moves.len())] {
-                self.rec_tracker.feed(&later.log);
-            }
-            return Ok(span);
-        }
-        let action = from_sim_action(&self.g, chosen)
-            .map_err(|e| Box::new(self.translate_failure(i, chosen, &e)))?;
-        let events = self.apply(&action).map_err(|e| {
-            Box::new(mismatch(
-                self.rec,
-                i,
-                MismatchKind::Options,
-                &format!(
-                    "options: the engine refuses the recorded pick of {}",
-                    describe_action(chosen, &rec_table)
-                ),
-                format!(
-                    "the engine refuses {}: {e}",
-                    describe_action(chosen, &rec_table)
-                ),
-                chosen.clone(),
-                Value::Null,
-            ))
-        })?;
-        if let Some(Event::Mulligan { seat, .. }) = events
-            .iter()
-            .find(|e| matches!(e, Event::Mulligan { redrew: true, .. }))
-            && let Some(next) = rec.moves.get(i + 1)
-        {
-            resync_after_redraw(&mut self.g, &next.state, *seat, &events).map_err(|e| {
-                Box::new(mismatch(
-                    self.rec,
-                    i + 1,
-                    MismatchKind::Table,
-                    "table: the redrawn hand can't be matched to the recording",
-                    e.to_string(),
-                    Value::Null,
-                    Value::Null,
-                ))
-            })?;
-        }
-        Ok(1)
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // The end
-
-    fn finish(&mut self) {
-        let Some(winner) = self.rec.winner else {
-            return;
-        };
-        let last = self.rec.moves.len() - 1;
-        if self.rec.reason == "concede" {
-            self.g.concede(winner.other());
-        } else {
-            for _ in 0..64 {
-                if self.g.outcome().is_some() {
-                    break;
-                }
-                let Some(a) = self.auto_move() else { break };
-                if self.apply(&a).is_err() {
-                    break;
-                }
-            }
-        }
-        let fail = |what: String, got: Value| {
-            Box::new(mismatch(
-                self.rec,
-                last,
-                MismatchKind::Outcome,
-                "outcome: the game doesn't end as the recording does",
-                what,
-                json!({"winner": winner.index(), "reason": self.rec.reason}),
-                got,
-            ))
-        };
-        match self.g.outcome() {
-            None => {
-                self.report.failure = Some(*fail(
-                    format!(
-                        "the recording ends with seat {} winning ({}), and the engine's game is at {}",
-                        winner.index(),
-                        self.rec.reason,
-                        self.g.phase().sim_name()
-                    ),
-                    json!({"phase": self.g.phase().sim_name()}),
-                ));
-            }
-            Some(o) if o.winner == Some(winner) => {}
-            Some(o) => {
-                let tables = Tables {
-                    rec: normalize(&self.rec.moves[last].state, self.rec.version),
-                    eng: engine_table(&self.g, &self.rec.moves[last].state, self.rec.version),
-                    options: Vec::new(),
-                    effect: None,
-                    trigger: None,
-                    boosts: Vec::new(),
-                };
-                match self.ask(
-                    last,
-                    &tables,
-                    Site::Outcome {
-                        recorded_winner: Some(winner),
-                    },
-                ) {
-                    Some(id) => *self.report.excused.entry(id.to_owned()).or_default() += 1,
-                    None => {
-                        self.report.failure = Some(*fail(
-                            format!(
-                                "the engine's game ends with winner {:?} by {:?}",
-                                o.winner, o.reason
-                            ),
-                            json!({"winner": o.winner.map(Seat::index), "reason": format!("{:?}", o.reason)}),
-                        ));
-                    }
-                }
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Reading values
 
 /// A value as one canonical string, whatever order its keys were written in.
-fn canon(v: &Value) -> String {
+pub(crate) fn canon(v: &Value) -> String {
     match v {
         Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
