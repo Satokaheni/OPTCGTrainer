@@ -44,6 +44,145 @@ fn fails_the_words(ctx: &MatchCtx, words: &v3::Target, sim: &v3::Target, uid: i6
         || words.cost_or_more != sim.cost_or_more && cost.is_some_and(|c| c < i64::from(words.cost_or_more))
 }
 
+/// Whether the card the engine is resolving, or the card the move names, follows its printed text
+/// where the sim's data says something else, in the step or the setting this decision is about. The
+/// same game on the sim's own cards then gives the recorded decision (`ctx.sim_line`), which no
+/// engine slip alone does.
+fn by_text_explains(ctx: &MatchCtx, action: &Value) -> bool {
+    if !ctx.sim_line {
+        return false;
+    }
+    let def_of = |id: &str| ctx.db.idx(id).map(|i| ctx.db.def(i));
+    let step_differs = ctx.engine_effect.is_some_and(|e| {
+        steps_of(ctx, e).is_some_and(|(ours, sim)| ours.details != sim.details || ours.targets != sim.targets || ours.effect != sim.effect)
+            || def_of(&e.card_id).is_some_and(|d| d.sim_actions.as_ref().is_some_and(|sim| sim.len() != d.actions.len() || d.actions.get(usize::from(e.action)).zip(sim.get(usize::from(e.action))).is_some_and(|(o, s)| o.steps.len() != s.steps.len())))
+    });
+    let named = action["card"].as_i64().is_some_and(|uid| {
+        [ctx.recorded_table, ctx.engine_table].into_iter().any(|t| {
+            find_card(t, uid, &crate::differences::AREAS).and_then(|(_, _, c)| c["id"].as_str()).and_then(def_of).is_some_and(|d| d.sim_card.is_some() || d.sim_actions.as_ref().is_some_and(|sim| *sim != d.actions))
+        })
+    });
+    step_differs || named
+}
+
+/// The printed name `name` has more than one spelling in the sim's data (`cards/split-names.txt`).
+fn is_split(db: &optcg_cards::CardDb, name: &str) -> bool {
+    let mut seen: Option<&str> = None;
+    (0..db.len()).filter_map(|i| u16::try_from(i).ok()).map(|i| db.def(optcg_cards::CardIdx(i))).filter(|d| d.name == name).any(|d| match seen {
+        Some(first) => first != d.data_name,
+        None => {
+            seen = Some(&d.data_name);
+            false
+        }
+    })
+}
+
+/// D073 for a look list: the cards the sim shows for an "other than [X]" step, where the engine leaves out the
+/// card of another spelling of X's name. The recorded table is the engine's but for those cards in `shown`.
+fn d073_look_lists_the_other_spelling(ctx: &MatchCtx) -> bool {
+    let Some(e) = ctx.engine_effect else { return false };
+    let Some(step) = ctx.db.idx(&e.card_id).and_then(|i| ctx.db.def(i).actions.get(usize::from(e.action))).and_then(|a| a.steps.get(usize::from(e.step))) else {
+        return false;
+    };
+    let (rec, eng) = (ctx.recorded_table["shown"].as_array(), ctx.engine_table["shown"].as_array());
+    let (Some(rec), Some(eng)) = (rec, eng) else { return false };
+    let engine_has = |c: &Value| eng.iter().any(|x| card_uid(x) == card_uid(c));
+    let extra: Vec<&Value> = rec.iter().filter(|c| !engine_has(c)).collect();
+    if extra.is_empty() || extra.len() != rec.len() - eng.len() {
+        return false;
+    }
+    // As for the option: the sim lists the card only where its own spelling is not among the step's raw names.
+    let Some(card) = ctx.db.idx(&e.card_id).map(|i| ctx.db.def(i)) else { return false };
+    let raw = |t: usize| card.sim_names.iter().find(|n| n.action == usize::from(e.action) && n.step == usize::from(e.step) && n.target == t);
+    let spelled_other = extra.iter().all(|c| {
+        c["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)).is_some_and(|d| {
+            is_split(ctx.db, &d.name)
+                && step.targets.iter().enumerate().any(|(i, t)| t.not_names.contains(&d.name) && raw(i).is_some_and(|r| !r.not.contains(&d.data_name)))
+        })
+    });
+    let mut same = ctx.recorded_table.clone();
+    same["shown"] = ctx.engine_table["shown"].clone();
+    spelled_other && same == *ctx.engine_table
+}
+
+/// D073: a printed name the sim's data spells two ways is one name here and two there. The sim lists a card
+/// the words of an "other than [X]" rule out (RecordedExtra), or the engine lists one that a "named [X]" rule
+/// takes and the sim's spelling misses (EngineExtra), at the step of an effect that names it.
+pub(crate) fn d073(ctx: &MatchCtx) -> bool {
+    if matches!(ctx.site, Site::Table) {
+        return d073_look_lists_the_other_spelling(ctx);
+    }
+    let (action, theirs) = match &ctx.site {
+        Site::RecordedExtra { action } => (*action, true),
+        Site::EngineExtra { action } => (*action, false),
+        _ => return false,
+    };
+    let Some(e) = ctx.engine_effect else { return false };
+    if kind_of(action) != "click" || !same_effect(ctx, e) {
+        return false;
+    }
+    let Some(step) = ctx.db.idx(&e.card_id).and_then(|i| ctx.db.def(i).actions.get(usize::from(e.action))).and_then(|a| a.steps.get(usize::from(e.step))) else {
+        return false;
+    };
+    let Some(option) = action["card"]
+        .as_i64()
+        .and_then(|uid| [ctx.recorded_table, ctx.engine_table].into_iter().find_map(|t| find_card(t, uid, &crate::differences::AREAS)))
+        .and_then(|(_, _, c)| c["id"].as_str())
+        .and_then(|id| ctx.db.idx(id))
+        .map(|i| ctx.db.def(i))
+    else {
+        return false;
+    };
+    // The sim's spelling of the step's names, kept from before they were printed: the sim leaves the card out
+    // of its look only when the card's own spelling is among them, and takes it only when it is.
+    let Some(card) = ctx.db.idx(&e.card_id).map(|i| ctx.db.def(i)) else { return false };
+    let spelled = |t: usize| card.sim_names.iter().find(|n| n.action == usize::from(e.action) && n.step == usize::from(e.step) && n.target == t);
+    let named = step.targets.iter().enumerate().any(|(i, t)| {
+        let raw = spelled(i);
+        if theirs {
+            t.not_names.contains(&option.name) && raw.is_some_and(|r| !r.not.contains(&option.data_name))
+        } else {
+            (t.only_names.contains(&option.name) || t.name_overrides.contains(&option.name))
+                && raw.is_some_and(|r| !r.only.contains(&option.data_name) && !r.overrides.contains(&option.data_name))
+        }
+    });
+    named && is_split(ctx.db, &option.name)
+}
+
+/// Whether `table`'s deck of `seat`, as uids from the top, and its trash.
+fn deck_and_trash(table: &Value, seat: usize) -> (Vec<i64>, Vec<i64>) {
+    let uids = |zone: &str| cards(table, seat, zone).into_iter().filter_map(card_uid).collect::<Vec<_>>();
+    (uids("deck"), uids("trash"))
+}
+
+/// D074 for a card that trashes more than the sim's data does (OP10-081 Usopp: "trash 2 cards from the top of
+/// your deck", the data's 1): the engine's deck is one card short of the recorded one and its trash holds that
+/// card more. The same game on the sim's cards gives the recorded decision, and the game stops there.
+fn d074_one_card_more_in_the_trash(ctx: &MatchCtx) -> bool {
+    ctx.sim_line
+        && (0..2).any(|seat| {
+            let ((rec_deck, rec_trash), (eng_deck, eng_trash)) = (deck_and_trash(ctx.recorded_table, seat), deck_and_trash(ctx.engine_table, seat));
+            let extra: Vec<i64> = rec_deck.iter().copied().filter(|u| !eng_deck.contains(u)).collect();
+            extra.len() == 1
+                && rec_deck.len() == eng_deck.len() + 1
+                && eng_deck.iter().all(|u| rec_deck.contains(u))
+                && eng_trash.len() == rec_trash.len() + 1
+                && rec_trash.iter().all(|u| eng_trash.contains(u))
+                && eng_trash.contains(&extra[0])
+        })
+}
+
+/// D074: the engine offers a card, a button or an ability that the sim's data lacks and the card's
+/// words allow. No recording can show what the sim's data leaves out, so this is what the cards'
+/// tests say; the replay only lets it through where the same game on the sim's cards is the recording.
+pub(crate) fn d074(ctx: &MatchCtx) -> bool {
+    match &ctx.site {
+        Site::EngineExtra { action } => by_text_explains(ctx, action),
+        Site::WholeDecision => d074_one_card_more_in_the_trash(ctx),
+        _ => false,
+    }
+}
+
 /// D068: the sim offers a card or a button the words don't allow, where the engine doesn't. And the
 /// other way: an engine that offers such a card or button fails the replay.
 pub(crate) fn d068(ctx: &MatchCtx) -> bool {
@@ -51,6 +190,9 @@ pub(crate) fn d068(ctx: &MatchCtx) -> bool {
         Site::RecordedExtra { action } | Site::Forbidden { action } => *action,
         _ => return false,
     };
+    if matches!(ctx.site, Site::RecordedExtra { .. }) && by_text_explains(ctx, action) {
+        return true;
+    }
     let Some(e) = ctx.engine_effect else { return false };
     if !same_effect(ctx, e) {
         return false;
@@ -78,8 +220,11 @@ struct Forbidden {
     asks: bool,
     /// The sim would have turned the top card of the owner's deck face up.
     reveals: bool,
-    /// The owner's Leader or Characters would have gained this much power.
+    /// The owner's Leader or Characters would have gained this much power, the Leader if `leader` and the
+    /// Characters if `characters`: the skipped step's own number, on its own targets.
     power: i32,
+    leader: bool,
+    characters: bool,
 }
 
 /// Whether `ours` is a step the words stop here, and what the sim's steps from it on would have
@@ -107,7 +252,12 @@ fn forbidden_here(ctx: &MatchCtx, seat: usize, ours: &v3::Step, sim: &v3::Step, 
                 || step.effect.start_top_deck > 0
                 || step.targets.iter().any(|t| t.target_count > 0 && !t.auto_self && !t.auto_all_matching_targets);
             found.reveals |= step.effect.start_top_deck > 0 || step.effect.reveal_top_deck_to_opponent;
-            found.power = found.power.max(step.effect.buff_power_to_opp_end).max(step.effect.buff_power);
+        }
+        let own = i32::max(sim.effect.buff_power_to_opp_end, sim.effect.buff_power);
+        if own != 0 {
+            found.power = own;
+            found.leader = sim.targets.iter().any(|t| t.leader);
+            found.characters = sim.targets.iter().any(|t| t.deployed_character);
         }
     }
     stopped
@@ -135,7 +285,7 @@ fn as_the_words_allow(ctx: &MatchCtx, owner: usize, found: &Forbidden) -> Value 
         }
     }
     if found.power != 0 {
-        for area in ["leader", "characters"] {
+        for area in ["leader", "characters"].into_iter().filter(|a| if *a == "leader" { found.leader } else { found.characters }) {
             let want: Vec<(i64, i64)> = cards(rec, owner, area).iter().filter_map(|c| Some((card_uid(c)?, c["power"].as_i64()?))).collect();
             let list = match &mut engine["players"][owner][area] {
                 Value::Array(list) => list.iter_mut().collect::<Vec<_>>(),
@@ -161,6 +311,24 @@ pub fn comes_from_its_own_step(effect: &Value, uid: Option<i64>, area: &str, ste
     asked && (power == 0 || area != "hand")
 }
 
+/// The recorded decision is a step of an effect of a card that follows its words (where the sim's own cards
+/// give this very decision, which `ctx.sim_line` says), and the engine isn't at that effect: the sim opened
+/// what the words don't allow, such as the replacement question of OP07-042 Moria under a Leader of another
+/// type, or the look of OP06-013's [Trigger] while the owner's [On Play] effects are negated.
+fn opened_by_a_card_that_follows_its_words(ctx: &MatchCtx) -> bool {
+    let Some(uid) = ctx.recorded_table["effect"]["card"].as_i64() else { return false };
+    if ctx.engine_effect.is_some_and(|e| i64::from(e.card) == uid) {
+        return false;
+    }
+    [ctx.recorded_table, ctx.engine_table]
+        .into_iter()
+        .find_map(|t| find_card(t, uid, &crate::differences::AREAS))
+        .and_then(|(_, _, c)| c["id"].as_str())
+        .and_then(|id| ctx.db.idx(id))
+        .map(|i| ctx.db.def(i))
+        .is_some_and(|d| d.sim_actions.as_ref().is_some_and(|sim| *sim != d.actions))
+}
+
 /// D069: the sim does something the words don't allow, and the game stops there. It stops only if
 /// the sim's own line for the cards of this entry, played from the same table with the same pick
 /// (`ctx.sim_line`), gives the recorded decision, the words stop a step of a card on the table (the
@@ -169,6 +337,9 @@ pub fn comes_from_its_own_step(effect: &Value, uid: Option<i64>, area: &str, ste
 pub(crate) fn d069(ctx: &MatchCtx) -> bool {
     if !matches!(ctx.site, Site::WholeDecision) || !ctx.sim_line {
         return false;
+    }
+    if opened_by_a_card_that_follows_its_words(ctx) {
+        return true;
     }
     for seat in 0..2 {
         for area in ["leader", "characters", "stage", "hand", "trash"] {

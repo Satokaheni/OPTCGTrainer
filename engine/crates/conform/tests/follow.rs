@@ -392,6 +392,45 @@ fn an_attack_cancelled_at_its_target_is_undone() {
     assert_same_report(report, &replay(db(), &rec, &diffs(), &opts()));
 }
 
+/// The answer of "the same game on the sim's own cards" is kept for the decision it was asked at. A D007 undo goes
+/// back to before two picks, and the decisions it asks again are other questions: the kept answer goes with it.
+#[test]
+fn an_undo_forgets_the_kept_sim_line() {
+    let card = plain_card();
+    let g0 = Scenario::new(db(), ["OP09-042", "OP17-039"])
+        .don(Seat::P0, 3, 0, 7)
+        .deck(Seat::P0, &[card.as_str(); 3])
+        .deck(Seat::P1, &[card.as_str(); 3])
+        .build();
+    let leader = uid(&g0, Seat::P0, ZoneKind::Leader, "OP09-042");
+    let mut m0 = move_of(&g0, 0, &[], 0);
+    chosen(&mut m0, |a| a["kind"] == "attack" && a["card"] == leader);
+    let mut g1 = g0.clone();
+    g1.apply(&Action::Attack(leader)).expect("attack");
+    let cancel = json!({"kind": "button", "button": "Cancel", "choice": -1});
+    let mut m1 = move_of(&g1, 1, std::slice::from_ref(&cancel), 0);
+    chosen(&mut m1, |a| *a == cancel);
+    let mut m2 = move_of(&g0, 2, &[], 0);
+    chosen(&mut m2, |a| a["kind"] == "end_turn");
+    let mut rec = partial_game(Seat::P0, vec![m0, m1, m2]);
+    rec.human_seat = Some(Seat::P0);
+
+    let moves = decisions(&rec);
+    let mut follow = start(&rec);
+    for (k, (decision, pick)) in moves.iter().enumerate() {
+        if k > 0 {
+            assert!(follow.sync(decision).ok);
+        }
+        if k == 2 {
+            assert_eq!(follow.remembered_sim_line(), None, "the undo settled at the decision after next");
+        }
+        follow.apply(pick).expect("the pick");
+        if k == 1 {
+            follow.remember_sim_line(1, true);
+        }
+    }
+}
+
 /// D016: the sim asks Rocks about Kyo with 1 card in hand, and Rocks cancels. The engine never
 /// asks. The follow can't tell until the prompt is over, so the engine isn't at it meanwhile.
 #[test]

@@ -141,6 +141,14 @@ Three parts, side by side. The two mats have no strip between them any more.
 - They cover the mats and your hand, not the panel **(my call)**. So the question, the log and Tools stay in view.
 - **Hide** stays. A hidden window is one button in the panel, **Show the window**.
 
+**An Event that would do nothing (Zach, 2026-12-23)**
+
+- When you are about to play an Event whose effect can't happen now, because the price before its colon can't be paid or its condition isn't met, a short warning comes first. It names what is missing and says the card would do nothing, for example "Rayleigh isn't on your field, so this does nothing. Play it anyway?". Zach: "You can add a warning that you cannot meet the cost but you can actually still play them in real games".
+- You can still play it. Then it is paid, trashed, and nothing happens, as the rules allow.
+- It is the same for every Event played for nothing, for example OP08-053, OP10-039 and OP01-089 under another Leader. The three Rayleigh Events (OP12-016, -017, -019) get it once they can be played: giving DON!! to Rayleigh isn't built yet.
+- The warning stands in the question part with **Play it anyway** and **Don't play** **(my call, like Concede)**. **Don't play** changes nothing and nothing is saved. The warning is not a move of the game, so the AI and the training never see it.
+- The words come from the card: what can't be paid, or which condition fails **(my call)**.
+
 **Replays** use the same page. Today's replay bar sits flat above the mats and pushes them down a little. It never covers them.
 
 ## Where things of today go

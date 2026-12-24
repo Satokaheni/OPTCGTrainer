@@ -347,9 +347,7 @@ impl Game {
 
     /// Sim 1697, `SetCantRest` 12841: each chosen Character can't be rested until the end of its
     /// owner's turn, so one marked in its owner's opponent's turn stays so through its owner's next
-    /// turn. Marked in its owner's own turn by a card that says "next turn", it lasts through the
-    /// following one (D036); one that says "End Phase" ends with the turn it was given in, as in
-    /// the sim.
+    /// turn, and one marked in its owner's own turn ends with it (D036).
     pub(super) fn stop_rests(
         &mut self,
         a: &ActiveEffect,
@@ -357,14 +355,7 @@ impl Game {
         _ev: &mut Vec<Event>,
     ) -> Option<Flow> {
         if step.effect.cant_rest {
-            let (turn, round) = (self.turn_player, self.gift_lasts_a_round(a.source));
-            self.each_on_field(a, |c| {
-                if c.owner != turn || !round {
-                    c.cant_rest = true;
-                } else {
-                    c.cant_rest_later = true;
-                }
-            });
+            self.each_on_field(a, |c| c.cant_rest = true);
         }
         None
     }
@@ -400,8 +391,7 @@ impl Game {
     }
 
     /// Sim 1800, `BuffCardToOppEnd` 10024: power until the end of the next turn that isn't the
-    /// card's owner's. Given in such a turn, by the words it lasts through that player's next one
-    /// (D036).
+    /// card's owner's. Given in such a turn, it ends with that turn (D036).
     pub(super) fn buff_power_to_opp_end(
         &mut self,
         a: &ActiveEffect,
@@ -410,14 +400,7 @@ impl Game {
     ) -> Option<Flow> {
         let n = step.effect.buff_power_to_opp_end;
         if n != 0 {
-            let (turn, round) = (self.turn_player, self.gift_lasts_a_round(a.source));
-            self.each_on_field(a, |c| {
-                if c.owner == turn || !round {
-                    c.power_to_opp_end += n;
-                } else {
-                    c.power_to_opp_end_later += n;
-                }
-            });
+            self.each_on_field(a, |c| c.power_to_opp_end += n);
         }
         None
     }
@@ -442,7 +425,14 @@ impl Game {
         _ev: &mut Vec<Event>,
     ) -> Option<Flow> {
         if step.effect.gain_unblockable {
-            self.each_on_field(a, |c| c.unblockable = true);
+            let battle = step.effect.by_text_this_battle;
+            self.each_on_field(a, |c| {
+                if battle {
+                    c.unblockable_battle = true;
+                } else {
+                    c.unblockable = true;
+                }
+            });
         }
         None
     }

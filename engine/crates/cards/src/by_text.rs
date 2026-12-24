@@ -29,7 +29,11 @@ pub fn lines() -> &'static Lines {
 #[serde(deny_unknown_fields)]
 pub struct Change {
     /// The ability, then `proc.<Field>`, or `steps.<n>.details.<Field>`, `steps.<n>.effect.<Field>`,
-    /// `steps.<n>.target.<k>.<Field>` or `steps.<n>.effect.Choices.<k>.<Field>`, as dotted names.
+    /// `steps.<n>.target.<k>.<Field>` or `steps.<n>.effect.Choices.<k>.<Field>`, as dotted names. Or
+    /// `steps.+` with a whole step as `to`, which is put after the last step of the ability (the only
+    /// place a step may be added). Or
+    /// `card.<Field>` for a setting of the card itself: `cardCategories` (its types) or `strikeType`
+    /// and `extraStrikeTypes` (its attributes).
     pub at: String,
     pub to: Value,
     /// The words of the card this stands for.
@@ -56,8 +60,10 @@ pub struct Lines(BTreeMap<String, Vec<Line>>);
 pub struct Applied {
     /// The actions the engine plays: the sim's, with the line's changes.
     pub actions: Vec<Value>,
-    /// The sim's own actions, for a card whose line changes something.
+    /// The sim's own actions, for a card whose line changes something in them.
     pub sim: Option<Vec<Value>>,
+    /// The card's own settings, as the line leaves them, for a line that changes one (`card.<Field>`).
+    pub card: Option<Value>,
     /// Why the card is refused, as `byText.<what>`.
     pub refused: BTreeSet<String>,
 }
@@ -104,24 +110,53 @@ impl Lines {
     pub fn apply(&self, id: &str, definition: &Value) -> Applied {
         let actions = definition.get("actionV3s").and_then(Value::as_array).cloned().unwrap_or_default();
         let Some(lines) = self.0.get(id) else {
-            return Applied { actions, sim: None, refused: BTreeSet::new() };
+            return Applied { actions, sim: None, card: None, refused: BTreeSet::new() };
         };
         let hash = definition_hash(definition);
         let Some(line) = lines.iter().find(|l| l.data == hash) else {
-            return Applied { actions, sim: None, refused: BTreeSet::from(["byText.dataChanged".to_owned()]) };
+            return Applied { actions, sim: None, card: None, refused: BTreeSet::from(["byText.dataChanged".to_owned()]) };
         };
         if line.set.is_empty() {
-            return Applied { actions, sim: None, refused: BTreeSet::new() };
+            return Applied { actions, sim: None, card: None, refused: BTreeSet::new() };
         }
         let mut changed = actions.clone();
+        let mut card = definition.clone();
+        let (mut in_actions, mut in_card) = (false, false);
         let mut refused = BTreeSet::new();
         for change in &line.set {
-            if set(&mut changed, &change.at, &change.to).is_none() {
+            let done = match change.at.strip_prefix("card.") {
+                Some(field) => {
+                    in_card = true;
+                    set_field(&mut card, field, &change.to)
+                }
+                None => {
+                    in_actions = true;
+                    set(&mut changed, &change.at, &change.to)
+                }
+            };
+            if done.is_none() {
                 refused.insert("byText.badPath".to_owned());
             }
         }
-        Applied { actions: changed, sim: Some(actions), refused }
+        Applied { actions: changed, sim: in_actions.then_some(actions), card: in_card.then_some(card), refused }
     }
+}
+
+/// Puts `to` in the card's own setting `field`. `None` when the card has none such or it holds that value.
+fn set_field(card: &mut Value, field: &str, to: &Value) -> Option<()> {
+    if !matches!(field, "cardCategories" | "strikeType" | "extraStrikeTypes") {
+        return None;
+    }
+    let map = card.as_object_mut()?;
+    let unchanged = match map.get(field) {
+        Some(now) => now == to,
+        None => is_empty_value(to),
+    };
+    if unchanged {
+        return None;
+    }
+    map.insert(field.to_owned(), to.clone());
+    Some(())
 }
 
 /// Puts `to` at `at`. `None` when the place isn't there or already holds that value.
@@ -136,6 +171,16 @@ fn set(actions: &mut [Value], at: &str, to: &Value) -> Option<()> {
             Value::Array(list) => list.get_mut(part.parse::<usize>().ok()?)?,
             Value::Object(map) => map.get_mut(*part)?,
             _ => return None,
+        };
+    }
+    if *field == "+" {
+        // A step added at the end of its ability: no number moves.
+        return match at {
+            Value::Array(steps) if path.last() == Some(&"steps") => {
+                steps.push(to.clone());
+                Some(())
+            }
+            _ => None,
         };
     }
     let map = at.as_object_mut()?;

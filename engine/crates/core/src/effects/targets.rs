@@ -188,7 +188,10 @@ impl Game {
         {
             return false;
         }
-        if !t.only_categories.is_empty() && !self.has_any_category(uid, &t.only_categories) {
+        if !t.only_categories.is_empty()
+            && !(t.by_text_categories_leader_only && def.kind != CardKind::Leader)
+            && !self.has_any_category(uid, &t.only_categories)
+        {
             return false;
         }
         if t.combined_cost_x_or_less > 0 {
@@ -203,6 +206,9 @@ impl Game {
             }
         }
         if t.original_cost_or_less > 0 && i32::from(def.cost) > i32::from(t.original_cost_or_less) {
+            return false;
+        }
+        if t.original_cost_or_more > 0 && i32::from(def.cost) < i32::from(t.original_cost_or_more) {
             return false;
         }
         if t.cost_zero && cost() > 0 {
@@ -358,7 +364,7 @@ impl Game {
         }
         let add: Vec<Uid> = if t.auto_self {
             // Sim 30676: an effect that K.O.s its own card doesn't take one nothing may K.O.
-            let refused = step.effect.ko_card && self.immune_to_noncombat_ko(a.source);
+            let refused = step.effect.ko_card && self.immune_to_noncombat_ko(a.source, self.card(a.source).owner);
             if a.picked[a.slot].is_empty() && !refused {
                 vec![a.source]
             } else {

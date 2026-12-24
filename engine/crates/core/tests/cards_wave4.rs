@@ -326,11 +326,11 @@ fn a_cost_is_cut_at_zero_once_after_the_sum() {
     assert_eq!(g.cost(nami), 0, "3 + 2 - 5, cut once");
 }
 
-/// D036: "until the end of your opponent's next turn" given in the opponent's own turn lasts through
-/// their following one, for the ten cards that say "turn" (OP08-088 Duval). EB05-004 Baby 5 is K.O.'d
-/// in P1's turn 6 and plays Duval from the hand; his +1 cost is on Baby 5's owner's Character.
+/// D036: "until the end of your opponent's next turn" given in the opponent's own turn ends with that
+/// turn, for the ten cards that say "turn" too (OP08-088 Duval). EB05-004 Baby 5 is K.O.'d in P1's
+/// turn 6 and plays Duval from the hand; his +1 cost is on Baby 5's owner's Character.
 #[test]
-fn a_cost_gift_made_in_the_opponents_turn_lasts_through_their_following_turn() {
+fn a_cost_gift_made_in_the_opponents_turn_ends_with_that_turn() {
     let mut g = base().turn(6, P1).hand(P0, &["OP08-088"]).rested_field(P0, &["EB05-004"]).field(P1, &[YAMA]).build();
     let (baby, attacker, duval) = (
         uid(&g, P0, ZoneKind::Characters, "EB05-004"),
@@ -367,7 +367,7 @@ fn a_cost_gift_made_in_the_opponents_turn_lasts_through_their_following_turn() {
             }
         }
     }
-    assert_eq!(seen, [2, 2, 2, 1], "+1 through turn 8, the opponent's following turn");
+    assert_eq!(seen, [2, 1, 1, 1], "+1 through turn 6, the turn it was given in");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -941,13 +941,13 @@ fn card_op11_034_cannot_be_used_while_marked_and_marks_for_a_turn() {
     assert!(!activatable(&g, hatchan, 0), "marked: not listed in the Main Phase");
 }
 
-/// "Next turn" and "End Phase" given in the marked card's own turn (D036). OP14-033 Perona is K.O.'d
-/// in P1's turn and plays a green Character from the hand: EB02-011 Arlong says "until the end of your
-/// opponent's next turn", so P1's Yama-san stays marked through P1's following turn; OP15-029 Kuma says
-/// "End Phase" and frees it with this one.
+/// "Next turn" and "End Phase" given in the marked card's own turn both end with that turn (D036).
+/// OP14-033 Perona is K.O.'d in P1's turn and plays a green Character from the hand: EB02-011 Arlong
+/// says "until the end of your opponent's next turn" and OP15-029 Kuma says "End Phase", and P1's
+/// Yama-san is free again after P1's turn in both cases.
 #[test]
-fn a_mark_given_in_the_marked_cards_own_turn_lasts_as_the_card_says() {
-    for (card, marked_at) in [("EB02-011", [true, true, true, false]), ("OP15-029", [true, false, false, false])] {
+fn a_mark_given_in_the_marked_cards_own_turn_ends_with_that_turn() {
+    for (card, marked_at) in [("EB02-011", [true, false, false, false]), ("OP15-029", [true, false, false, false])] {
         let mut g = base_for(["OP03-022", BUGGY])
             .turn(6, P1)
             .hand(P0, &[card])

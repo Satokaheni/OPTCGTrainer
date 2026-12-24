@@ -182,18 +182,20 @@ impl Game {
     }
 
     /// Sim `AttackTargetIsInvalidDueToField` 9366: while a rested Character of `defending` has
-    /// "your opponent can attack only this name" in force, the name it allows (the last found).
-    pub(crate) fn only_attackable_name(&self, defending: Seat) -> Option<&str> {
-        self.zone_uids(defending, ZoneKind::Characters)
-            .iter()
-            .rev()
-            .find(|&&uid| {
-                self.card(uid).rested
-                    && self
-                        .passives(uid)
-                        .any(|(_, e)| e.opponent_can_only_attack_my_name)
-            })
-            .map(|&uid| self.db.def(self.card(uid).card).name.as_str())
+    /// "your opponent can attack only this name" in force, the name it allows. With two such
+    /// Characters standing, the opponent may attack either (the official answer on OP17-044 with
+    /// P-067): the sim keeps the last found.
+    pub(crate) fn only_attackable_names(&self, defending: Seat) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        for &uid in self.zone_uids(defending, ZoneKind::Characters) {
+            if self.card(uid).rested && self.passives(uid).any(|(_, e)| e.opponent_can_only_attack_my_name) {
+                let name = self.db.def(self.card(uid).card).name.as_str();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
     }
 }
 

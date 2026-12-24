@@ -1230,9 +1230,12 @@ fn op09_086_grows_1000_per_4_cards_in_the_trash() {
 #[test]
 fn op09_086_cannot_be_ko_d_by_an_effect_but_a_battle_ko_s_it() {
     let g = lasting([TEACH, ROCKS]).field(P0, &[BURGESS, KUZAN, FILLER]).build();
-    assert!(g.immune_to_noncombat_ko(field_uid(&g, P0, BURGESS)));
-    assert!(!g.immune_to_noncombat_ko(field_uid(&g, P0, FILLER)));
-    assert!(!g.immune_to_noncombat_ko(field_uid(&g, P0, KUZAN)), "Kuzan is about removal");
+    // "cannot be K.O.'d by your opponent's effects": an effect of P1's, not one of its own owner's (the
+    // card follows its words, `engine/cards/by-text.jsonl`, D074).
+    assert!(g.immune_to_noncombat_ko(field_uid(&g, P0, BURGESS), P1));
+    assert!(!g.immune_to_noncombat_ko(field_uid(&g, P0, BURGESS), P0), "its owner's own effect may K.O. it");
+    assert!(!g.immune_to_noncombat_ko(field_uid(&g, P0, FILLER), P1));
+    assert!(!g.immune_to_noncombat_ko(field_uid(&g, P0, KUZAN), P1), "Kuzan is about removal");
 
     let mut g = lasting([TEACH, ROCKS])
         .turn(4, P1)
@@ -1766,7 +1769,7 @@ fn a_ko_step_does_not_offer_what_it_cannot_ko() {
     assert!(ids(&g, P1, ZoneKind::Characters).contains(&burgess));
     assert!(ids(&g, P1, ZoneKind::Characters).contains(&kuzan));
 
-    // Burgess's own owner can't choose it either, as the sim reads it; Kuzan's owner can.
+    // "by your opponent's effects": Burgess's own owner may choose it, and Kuzan's owner too (D074).
     let mut g = step6([BUGGY, ROCKS])
         .hand(P0, &["KO_OWN"])
         .field(P0, &[BURGESS, KUZAN])
@@ -1775,9 +1778,9 @@ fn a_ko_step_does_not_offer_what_it_cannot_ko() {
     let ko_own = deploy(&mut g, P0, "KO_OWN");
     let mut offered = picks(&g);
     offered.sort_unstable();
-    let mut want = vec![kuzan, ko_own];
+    let mut want = vec![kuzan, burgess, ko_own];
     want.sort_unstable();
-    assert_eq!(offered, want, "its owner's own K.O. effect may take Kuzan, not Burgess");
+    assert_eq!(offered, want, "its owner's own K.O. effect may take Kuzan and Burgess");
     act(&mut g, Action::Pick(kuzan));
     assert!(ids(&g, P0, ZoneKind::Trash).contains(&kuzan));
     assert!(ids(&g, P0, ZoneKind::Characters).contains(&burgess));

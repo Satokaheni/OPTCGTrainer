@@ -47,8 +47,7 @@ impl Game {
 
     /// Sim 1742, `ChangeCardCostToOppEnd` 12903: each chosen Character's cost goes up by the setting
     /// until the end of the next turn that isn't its owner's (`iCostChangeToOppEnd`). Given in a
-    /// turn that isn't its owner's, by the words of a card that says "next turn" it lasts through
-    /// that player's next one (D036).
+    /// turn that isn't its owner's, it ends with that turn (D036).
     pub(super) fn change_cost_to_opp_end(
         &mut self,
         a: &ActiveEffect,
@@ -57,14 +56,7 @@ impl Game {
     ) -> Option<Flow> {
         let n = step.effect.change_cost_to_opp_end;
         if n != 0 {
-            let (turn, round) = (self.turn_player, self.gift_lasts_a_round(a.source));
-            self.each_on_field(a, |c| {
-                if c.owner == turn || !round {
-                    c.cost_to_opp_end = c.cost_to_opp_end.saturating_add(n);
-                } else {
-                    c.cost_to_opp_end_later = c.cost_to_opp_end_later.saturating_add(n);
-                }
-            });
+            self.each_on_field(a, |c| c.cost_to_opp_end = c.cost_to_opp_end.saturating_add(n));
         }
         None
     }
@@ -151,15 +143,7 @@ impl Game {
         None
     }
 
-    /// Whether the card's words say "until the end of your opponent's next turn" (D036): then a gift
-    /// made in a turn that isn't its owner's lasts through that player's next turn. A card that says
-    /// "next End Phase" ends it with the End Phase that comes first, as the sim does.
-    pub(super) fn gift_lasts_a_round(&self, source: crate::ids::Uid) -> bool {
-        let id = &self.db.def(self.card(source).card).id;
-        super::GIFT_UNTIL_NEXT_TURN.contains(&id.as_str())
-    }
-
-    /// Sim 1838. See [`Game::gift_lasts_a_round`].
+    /// Sim 1838: [Blocker] until the end of the next turn that isn't its card's owner's.
     pub(super) fn gain_blocker_to_opp_end(
         &mut self,
         a: &ActiveEffect,
@@ -167,14 +151,7 @@ impl Game {
         _ev: &mut Vec<Event>,
     ) -> Option<Flow> {
         if step.effect.gain_blocker_to_opp_end {
-            let (turn, round) = (self.turn_player, self.gift_lasts_a_round(a.source));
-            self.each_on_field(a, |c| {
-                if c.owner == turn || !round {
-                    c.blocker_to_opp_end = true;
-                } else {
-                    c.blocker_to_opp_end_later = true;
-                }
-            });
+            self.each_on_field(a, |c| c.blocker_to_opp_end = true);
         }
         None
     }
@@ -262,11 +239,13 @@ impl Game {
 
     /// Sim `CardIsImmuneToNoncombat` 13328, for the passive typed so far: a Character with
     /// `immune_to_noncombat` in force can't be K.O.'d by an effect. The sim doesn't look at whose
-    /// effect it is, so the card's own owner can't K.O. it either, which its text ("by your
-    /// opponent's effects") doesn't say. A battle K.O. isn't an effect and goes through.
-    pub fn immune_to_noncombat_ko(&self, uid: Uid) -> bool {
+    /// effect it is, so the card's own owner can't K.O. it either, which the text of the cards
+    /// that say "by your opponent's effects" doesn't say: their data says `by_text_immune_to_opp_ko`
+    /// instead (`engine/cards/by-text.jsonl`), and only an effect of a card of `remover`'s opponent
+    /// is refused. A battle K.O. isn't an effect and goes through.
+    pub fn immune_to_noncombat_ko(&self, uid: Uid, remover: Seat) -> bool {
         self.in_zone(uid, ZoneKind::Characters)
-            && self.passives(uid).any(|(_, e)| e.immune_to_noncombat)
+            && self.passives(uid).any(|(_, e)| e.immune_to_noncombat || e.by_text_immune_to_opp_ko && self.card(uid).owner != remover)
     }
 
     /// Sim `CardCantBeRemovedFromFieldViaOpponentEffects` 13265, for an effect whose card belongs to
@@ -290,7 +269,7 @@ impl Game {
     /// that an effect can't K.O. (`immune_to_noncombat_ko`) or can't remove. This read has no
     /// exception for a step handed to the other player, as `removal_refused` has.
     pub(crate) fn ko_refused_at_choice(&self, a: &ActiveEffect, card: Uid) -> bool {
-        self.immune_to_noncombat_ko(card)
+        self.immune_to_noncombat_ko(card, self.card(a.source).owner)
             || self.immune_to_removal_by(self.card(a.source).owner, card)
     }
 
@@ -330,12 +309,10 @@ mod tests {
         c.no_on_play = true;
     }
 
-    /// What a gift until the end of the opponent's next turn leaves, given now and given in a turn
-    /// that isn't its owner's.
+    /// What a gift until the end of the opponent's next turn leaves.
     fn gifts(c: &mut CardState) {
         c.power_to_opp_end = 2000;
-        c.power_to_opp_end_later = 1000;
-        c.blocker_to_opp_end_later = true;
+        c.blocker_to_opp_end = true;
     }
 
     fn game() -> (crate::state::Game, [Uid; 2], [Uid; 2]) {
@@ -399,7 +376,7 @@ mod tests {
         let c = g.card(mine);
         assert!(!c.silenced && !c.silenced_to_end && !c.banish && !c.double_attack && !c.can_attack_active);
         assert!(!c.blocker_to_opp_end && !c.no_on_play);
-        assert_eq!((c.power_to_opp_end, c.power_to_opp_end_later, c.blocker_to_opp_end_later), (0, 0, false));
+        assert_eq!(c.power_to_opp_end, 0);
         assert_eq!((c.cost_change, c.base_power_change), (0, 0));
         g.decision = g.decide();
         g.assert_invariants();
@@ -425,10 +402,7 @@ mod tests {
                 (a.banish, a.double_attack, a.can_attack_active, a.blocker_to_opp_end, a.no_on_play),
                 (b.banish, b.double_attack, b.can_attack_active, b.blocker_to_opp_end, b.no_on_play)
             );
-            assert_eq!(
-                (a.power_to_opp_end, a.power_to_opp_end_later, a.blocker_to_opp_end_later),
-                (b.power_to_opp_end, b.power_to_opp_end_later, b.blocker_to_opp_end_later)
-            );
+            assert_eq!(a.power_to_opp_end, b.power_to_opp_end);
         }
         assert_eq!(copy.card(theirs).cost_change, 3);
     }
@@ -463,10 +437,10 @@ mod tests {
         let remover = uid(&g, P1, ZoneKind::Characters, "OP09-093");
         let by_remover = g.fresh_effect(remover, 0);
         let mut g = g;
-        assert!(g.immune_to_noncombat_ko(burgess) && g.removal_refused(&by_remover, kuzan));
+        assert!(g.immune_to_noncombat_ko(burgess, Seat::P1) && g.removal_refused(&by_remover, kuzan));
         g.card_mut(burgess).silenced = true;
         g.card_mut(kuzan).silenced = true;
-        assert!(!g.immune_to_noncombat_ko(burgess));
+        assert!(!g.immune_to_noncombat_ko(burgess, Seat::P1));
         assert!(!g.removal_refused(&by_remover, kuzan));
     }
 }

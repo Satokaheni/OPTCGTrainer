@@ -185,15 +185,16 @@ fn a_recording_with_a_wrong_don_cards_fails_at_that_decision_naming_it() {
 /// Game 7 of the 48 (its first 150 decisions): at 83 the sim opens Sengoku's "return 8 active DON!!"
 /// with too few DON!! and the player cancels it, with the table as it was (D025 skips the pick and
 /// the Cancel, once the decision after next is known); at 147 the player picks a [Counter] Event
-/// whose price can't be paid, and the sim's game leaves the rules.
+/// whose price can't be paid: an Event is used all the same and nothing happens (CR 8-5-2), so the
+/// replay goes on there, where it used to stop.
 #[test]
-fn an_ability_the_sim_opens_and_cancels_is_skipped_and_one_it_pays_ends_the_replay() {
+fn an_ability_the_sim_opens_and_cancels_is_skipped_and_an_event_used_for_nothing_goes_on() {
     let game = fixture("fix1-7.json.gz");
     let report = run(&game);
     assert!(report.failure.is_none(), "{:?}", report.failure.map(|f| (f.decision, f.cause)));
-    assert_eq!(report.left_rules, Some((147, "D025".to_owned())));
-    assert!(report.excused.get("D025").copied().unwrap_or(0) >= 2, "{:?}", report.excused);
-    assert_eq!(report.matched, 146, "every decision before the stop matches");
+    assert_eq!(report.left_rules, None);
+    assert!(report.excused.get("D025").copied().unwrap_or(0) >= 1, "{:?}", report.excused);
+    assert_eq!(report.matched as usize, game.moves.len() - 2, "every decision matches, but the pick and the Cancel that D025 skips");
 }
 
 /// Round 2, game 27 of the 48 (its first 215 decisions): at 208 the sim has ended the battle that

@@ -287,10 +287,9 @@ impl Game {
                     "Played this turn, it can attack only Characters ([Rush: Character]).",
                 );
             }
-            if let Some(only) = self.only_attackable_name(c.owner)
-                && (zone == ZoneKind::Leader || *name != only)
-            {
-                return why("only_attack_name", format!("Only {only} can be attacked."));
+            let only = self.only_attackable_names(c.owner);
+            if !only.is_empty() && (zone == ZoneKind::Leader || !only.contains(&name.as_str())) {
+                return why("only_attack_name", format!("Only {} can be attacked.", only.join(" or ")));
             }
         }
         why("not_offered", format!("{name} is not one of the choices."))
@@ -317,7 +316,7 @@ impl Game {
             return why("no_blocker", format!("{name} has no [Blocker]."));
         }
         if let Some(attacker) = self.attacker()
-            && self.card(attacker).unblockable
+            && (self.card(attacker).unblockable || self.card(attacker).unblockable_battle)
         {
             return why("unblockable", "The attacker can't be blocked.");
         }

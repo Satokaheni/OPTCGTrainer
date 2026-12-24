@@ -115,7 +115,7 @@ fn banned_cards_sets_and_blocks_are_banned_in_standard_only() {
         let found = problems_of(&deck);
         (found.contains(&format!("{name} ({id}) is banned in Standard")), found)
     };
-    for (id, name) in [("OP06-086", "Gecko Moria"), ("ST37-006", "Portgas D. Ace"), ("OP02-094", "Isuka")] {
+    for (id, name) in [("OP06-086", "Gecko Moria"), ("ST37-006", "Portgas.D.Ace"), ("OP02-094", "Isuka")] {
         let (hit, found) = banned(id, name, DeckFormat::Standard);
         assert!(hit, "{id}: {found:?}");
         let (hit, found) = banned(id, name, DeckFormat::Unlimited);
@@ -138,7 +138,7 @@ fn banned_pairs_are_named_once() {
     deck.leader = Some("OP13-001".to_owned());
     deck.cards = vec![("EB05-001".to_owned(), 4)];
     let found = problems_of(&deck);
-    let pair = "Jewelry Bonney (EB05-001) can't be in a deck with Monkey D. Luffy (OP13-001)";
+    let pair = "Jewelry Bonney (EB05-001) can't be in a deck with Monkey.D.Luffy (OP13-001)";
     assert_eq!(found.iter().filter(|p| p.as_str() == pair).count(), 1, "{found:?}");
 
     deck.format = DeckFormat::Unlimited;

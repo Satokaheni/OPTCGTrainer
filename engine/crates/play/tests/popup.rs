@@ -446,6 +446,23 @@ fn making_room_for_a_card_an_effect_plays_has_no_window() {
     assert!(board.step.is_some_and(|l| l.text.ends_with("so trash 1 of your Characters to make room.")));
 }
 
+/// `data/card_text_1.46b.jsonl`, OP14-044 Edward.Newgate: "[On Play] Reveal 1 card from the top of your deck.
+/// If that card's type includes "Whitebeard Pirates", draw 2 cards and trash 1 card from your hand." The
+/// revealed card is drawn, so at the trash it lies in my hand: no window of cards I look at stands open,
+/// asking for hand cards it doesn't hold.
+#[test]
+fn a_revealed_card_that_was_drawn_leaves_no_window_at_the_trash_step() {
+    let mut g = buggy_scenario()
+        .turn(3, P0)
+        .hand(P0, &["OP14-044", FILLER])
+        .deck(P0, &["OP14-044", FILLER, FILLER, FILLER])
+        .build();
+    let newgate = uid(&g, P0, ZoneKind::Hand, "OP14-044");
+    act(&mut g, Action::Deploy(newgate));
+    assert!(labels(&g, P0).iter().all(|l| l.starts_with("Trash ")), "{:?}", labels(&g, P0));
+    assert!(window(&g, P0).is_none(), "the revealed card is in my hand now");
+}
+
 /// Whatever a window asks me to choose, it holds: its button sends only cards that lie in it.
 #[test]
 fn every_card_a_window_asks_for_lies_in_it() {
@@ -480,7 +497,7 @@ fn every_card_a_window_asks_for_lies_in_it() {
         }
     };
     let mut windows = 0;
-    for seed in 0..400u64 {
+    for seed in 0..500u64 {
         let mut r = Rng::new(seed * 31 + 7);
         let setup = GameSetup { mine: deck(&mut r), bots: deck(&mut r), me: Seat::P0, first: First::CoinFlip, seed };
         let mut s = Session::start(db.clone(), &setup, 0).unwrap_or_else(|e| panic!("{e}"));

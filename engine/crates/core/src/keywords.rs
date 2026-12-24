@@ -8,7 +8,7 @@ use crate::state::Game;
 /// 12618, `CardHasV3PassiveBlocker` 12603). A card whose effects are negated has no passive
 /// keyword effects.
 pub fn has_blocker(g: &Game, uid: Uid) -> bool {
-    g.card(uid).blocker_to_opp_end || g.card(uid).blocker_to_opp_end_later || g.passives(uid).any(|(_, e)| e.blocker)
+    g.card(uid).blocker_to_opp_end || g.passives(uid).any(|(_, e)| e.blocker)
 }
 
 /// CR 10-1-2: whether `uid` has [Double Attack]: one an effect gave it, or a passive [Double

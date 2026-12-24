@@ -649,12 +649,15 @@ fn card_eb01_051_is_a_price_of_two_cards() {
     act(&mut g, cancel());
     assert_eq!(ids(&g, P0, ZoneKind::Deck).len(), 3, "Cancel: nothing trashed");
 
-    let (g, event) = scene(&[DOMA]);
+    let (mut g, event) = scene(&[DOMA]);
     assert!(
-        !g.decision().options.contains(&Action::Activate { card: event, choice: 0 }),
-        "1 card can't pay for 2"
+        g.decision().options.contains(&Action::Activate { card: event, choice: 0 }),
+        "an Event may be used when 1 card can't pay for 2: nothing happens (CR 8-5-2)"
     );
-    assert!(g.why_not(&Action::Activate { card: event, choice: 0 }).is_some());
+    assert!(g.why_not(&Action::Activate { card: event, choice: 0 }).is_none());
+    act(&mut g, Action::Activate { card: event, choice: 0 });
+    assert_eq!(ids(&g, P0, ZoneKind::Deck).len(), 1, "nothing was trashed from the deck");
+    assert!(trash_of(&g, P0) == [event] && !trash_of(&g, P1).contains(&ids(&g, P1, ZoneKind::Characters)[0]), "paid, nothing K.O.'d");
     let (g, event) = scene(&[DOMA, NAMI]);
     assert!(
         g.decision().options.contains(&Action::Activate { card: event, choice: 0 }),
@@ -1089,6 +1092,13 @@ fn leader_st11_001_needs_a_don_to_reveal_the_top_card() {
             act(&mut g, Action::AttachDon(me));
         }
         attack_with_leader(&mut g);
+        // "Add up to 1 {FILM} type card": the player takes it, or may leave it.
+        if g.decision().options.contains(&Action::Pick(card)) {
+            act(&mut g, Action::Pick(card));
+        } else if let Some(i) = g.decision().labels.iter().position(|l| l == "Done choosing") {
+            let done = g.decision().options[i];
+            act(&mut g, done);
+        }
         if g.decision().options.contains(&button(ButtonKind::FinalizeTopDeck)) {
             act(&mut g, button(ButtonKind::FinalizeTopDeck));
         }
@@ -1132,10 +1142,10 @@ fn milled_cards_are_known_to_both_in_the_views_and_the_seat_copies() {
 
 /// `data/card_text.jsonl`, OP11-098 Blue Hole: "[Main] You may trash 3 cards from the top of your
 /// deck: K.O. up to 1 of your opponent's Characters with a cost of 2 or less." The data offers it
-/// as a choice between Cancel and Mill, and the choice is no price unless the deck can pay it
-/// (D025).
+/// as a choice between Cancel and Mill. An Event whose price the deck can't pay is used all the same,
+/// and nothing happens (CR 8-5-2, D025).
 #[test]
-fn card_op11_098_is_offered_only_to_a_deck_of_three() {
+fn card_op11_098_is_offered_to_any_deck() {
     let offered = |deck: usize| {
         let g = base()
             .hand(P0, &["OP11-098"])
@@ -1145,7 +1155,7 @@ fn card_op11_098_is_offered_only_to_a_deck_of_three() {
         let event = uid(&g, P0, ZoneKind::Hand, "OP11-098");
         g.decision().options.contains(&Action::Activate { card: event, choice: 0 })
     };
-    assert!(!offered(2));
+    assert!(offered(2));
     assert!(offered(3));
     assert!(offered(5));
 }

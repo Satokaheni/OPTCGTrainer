@@ -177,6 +177,6 @@ fn a_rested_don_for_the_leader_of_the_step_before_says_the_leader() {
         act(&mut g, pick);
     }
     let (said, buttons) = seen.last().expect("a question").clone();
-    assert_eq!(said, "Edward Newgate's effect, step 4 of 6: give a rested DON!! to the Leader you chose in the step before.");
-    assert!(buttons.iter().any(|l| l == "Give Rocks D. Xebec a rested DON!!"), "{buttons:?}");
+    assert_eq!(said, "Edward.Newgate's effect, step 4 of 6: give a rested DON!! to the Leader you chose in the step before.");
+    assert!(buttons.iter().any(|l| l == "Give Rocks.D.Xebec a rested DON!!"), "{buttons:?}");
 }

@@ -34,7 +34,7 @@ impl Game {
                 self.move_noted(uid, ZoneKind::Trash, Place::Last, _ev);
             } else if self.in_zone(uid, ZoneKind::Characters)
                 && !self.removal_refused(a, uid)
-                && !self.immune_to_noncombat_ko(uid)
+                && !self.immune_to_noncombat_ko(uid, self.card(a.source).owner)
             {
                 self.queue_ko(a, uid);
             }
@@ -58,7 +58,7 @@ impl Game {
         let remover = self.card(a.source).owner;
         for &uid in first(a) {
             if i16::from(self.cost(uid)) <= most
-                && !self.immune_to_noncombat_ko(uid)
+                && !self.immune_to_noncombat_ko(uid, remover)
                 && !self.immune_to_removal_by(remover, uid)
                 && self.in_zone(uid, ZoneKind::Characters)
             {

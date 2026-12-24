@@ -169,10 +169,19 @@ impl Game {
     fn do_step(&mut self, ev: &mut Vec<Event>) -> Flow {
         let a = self.active().clone();
         let step = self.step_of(&a);
+        if a.step == 0 && self.event_condition_unmet(&a) {
+            // An Event pays for itself in its first step and is used whatever its conditions say (CR 8-5-2): it is
+            // paid and trashed, and the effect ends there.
+            for run in [Self::rest_don_cost, Self::trash_self] {
+                run(self, &a, &step, ev);
+            }
+            ev.push(Event::ConditionUnmet { uid: a.source });
+            return Flow::Abandon;
+        }
         if !self.can_use_step(&a) {
             let action = self.action_of(a.source, a.action);
             return if step.details.required || self.price_short_at(action, a.step, a.seat, a.source) {
-                if self.stopped_at_old_hand_price(a.source, action, a.step) {
+                if self.db.def(self.card(a.source).card).kind == CardKind::Event && self.price_unpaid_at(&a) {
                     ev.push(Event::PriceUnpaid { uid: a.source });
                 }
                 Flow::Abandon
@@ -217,6 +226,23 @@ impl Game {
     /// run on a negated card (3616). The Leader and the trash are the resolving player's, read when
     /// the step starts: a trash paid by an earlier step counts (3620, 3628, 3922).
     pub(crate) fn can_use_step(&self, a: &ActiveEffect) -> bool {
+        !self.step_blocked(a, true)
+    }
+
+    /// Whether the Event whose [Main] or [Counter] starts with `a` is used while a condition of its effect (the
+    /// action's, or its first step's, price aside) isn't met. Such an Event is offered all the same (OP01-089).
+    fn event_condition_unmet(&self, a: &ActiveEffect) -> bool {
+        let act = self.action_of(a.source, a.action);
+        self.is_event_use(a.source, act)
+            && act.steps.first().is_some_and(|first| first.effect.trash_self)
+            && self.in_zone(a.source, ZoneKind::Hand)
+            && (!self.conditions_hold(a.source, act) || self.step_blocked(a, false))
+    }
+
+    /// [`Game::can_use_step`] turned round. With `priced` false a price that can't be paid doesn't
+    /// count: the step is looked at as an Event's first step is, which pays the Event itself and
+    /// doesn't depend on what its effect then asks for (CR 8-5-2).
+    fn step_blocked(&self, a: &ActiveEffect, priced: bool) -> bool {
         let step = &self.action_of(a.source, a.action).steps[a.step];
         let d = &step.details;
         let hand = |s| self.zone_uids(s, ZoneKind::Hand).len();
@@ -224,7 +250,7 @@ impl Game {
         let leader = self.zone_uids(me, ZoneKind::Leader)[0];
         let below = |have: usize, need: u8| need > 0 && have < usize::from(need);
         let temp = self.action_of(a.source, a.action).temp;
-        !(self.card(a.source).silenced && !temp
+        self.card(a.source).silenced && !temp
             || step.effect.rest_self && self.cant_rest(a.source)
             || d.hand_x_or_less > 0 && hand(me) > usize::from(d.hand_x_or_less)
             || below(hand(me), d.hand_x_or_more)
@@ -233,8 +259,8 @@ impl Game {
                 && !self.has_any_name(leader, &d.leader_name_required)
             || !d.leader_category_required.is_empty()
                 && !self.has_any_category(leader, &d.leader_category_required)
-            || self.price_short_at(self.action_of(a.source, a.action), a.step, me, a.source)
-            || self.old_hand_price_unpaid_at(a)
+            || priced && self.price_short_at(self.action_of(a.source, a.action), a.step, me, a.source)
+            || priced && self.old_hand_price_unpaid_at(a)
             || below(self.zone_uids(me, ZoneKind::Trash).len(), d.trash_x_or_more)
             || d.ally_name_not_in_play
                 .iter()
@@ -251,9 +277,10 @@ impl Game {
                 && below(usize::from(self.don_on_field(me)), d.don_x_or_more)
             || d.less_or_eq_don && self.don_on_field(me) > self.don_on_field(opp)
             || step.effect.don_tap > self.don(me).active
-            || step.effect.don_minus > 0
-                && self.remaining(&self.step_of(a), a)
-                    > step.targets.first().map_or(0, |t| self.don_pool(t, me))
+            || priced && self.don_price_unpaid_at(a)
+            || self.don_x_gone_after_its_price(a)
+            || self.action_of(a.source, a.action).proc.by_text_activates_on_play
+                && self.on_plays_negated(self.card(a.source).owner)
             || d.has_previous_targets && a.prev.is_empty()
             || d.board_less_than_cost_x > 0 && self.board_all_cost(me, d.board_less_than_cost_x)
             || !d.category_in_play_required.is_empty()
@@ -268,7 +295,35 @@ impl Game {
                 && !a
                     .shown
                     .iter()
-                    .any(|&uid| self.has_any_category(uid, &d.top_deck_has_category)))
+                    .any(|&uid| self.has_any_category(uid, &d.top_deck_has_category))
+    }
+
+    /// [DON!! xN] is read again after a "DON!! -N" step of the ability returned the DON!! it needed
+    /// from its own card (the official answer on OP10-069 Fighting Fish: no K.O. then).
+    fn don_x_gone_after_its_price(&self, a: &ActiveEffect) -> bool {
+        let action = self.action_of(a.source, a.action);
+        action.proc.don_x > 0
+            && self.card(a.source).don < action.proc.don_x
+            && action.steps[..a.step].iter().any(|s| s.effect.don_minus > 0)
+    }
+
+    /// Whether the step `a` has reached returns more DON!! than the field holds (CR 8-3-1-3, D025).
+    fn don_price_unpaid_at(&self, a: &ActiveEffect) -> bool {
+        let step = &self.action_of(a.source, a.action).steps[a.step];
+        step.effect.don_minus > 0
+            && self.remaining(&self.step_of(a), a) > step.targets.first().map_or(0, |t| self.don_pool(t, a.seat))
+    }
+
+    /// Whether the effect has stopped at a price it can't pay: DON!! to return, cards from the top
+    /// of the deck or the hand, a Life card to turn up, or the Life cards a "use this?" asks for.
+    /// An Event is used all the same: paid, trashed, and nothing happens (CR 8-5-2, 8-3-1-3).
+    fn price_unpaid_at(&self, a: &ActiveEffect) -> bool {
+        let action = self.action_of(a.source, a.action);
+        let d = &action.steps[a.step].details;
+        self.price_short_at(action, a.step, a.seat, a.source)
+            || self.old_hand_price_unpaid_at(a)
+            || self.don_price_unpaid_at(a)
+            || d.confirm_action && d.life_x_or_more > 0 && self.zone_uids(a.seat, ZoneKind::Life).len() < usize::from(d.life_x_or_more)
     }
 
     /// Records that a step of `source`'s action acted, when a replay asked to see that.
@@ -336,17 +391,6 @@ impl Game {
             return can_run(0);
         }
         first.details.category_in_play_required.is_empty() || (0..act.steps.len()).any(can_run)
-    }
-
-    /// An Event pays for itself in its first step: it is trashed there, with its DON!!. When that
-    /// step can't run (OP10-039 with a Leader of another type) the sim skips it and plays the rest,
-    /// and the Event stays in the hand, unpaid, after its use. Such an Event isn't offered.
-    pub(crate) fn event_cannot_start(&self, source: crate::ids::Uid, action: u8) -> bool {
-        let act = self.action_of(source, action);
-        act.steps.first().is_some_and(|first| first.effect.trash_self)
-            && self.db.def(self.card(source).card).kind == CardKind::Event
-            && self.in_zone(source, ZoneKind::Hand)
-            && !self.can_use_step(&self.fresh_effect(source, action))
     }
 
     /// Ends the resolving effect (sim `FinalizeV3Action`, or `EndActionEarlyV3` on Cancel). When

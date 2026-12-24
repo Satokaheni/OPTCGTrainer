@@ -1,0 +1,63 @@
+# Every printed name that the sim's data spells more than one way in 1.44a, 1.45b or 1.46b, with the spellings.
+# `tests/names.rs` compares this list with the sets: a new set that brings one is for a person to look at, since
+# the engine reads each of these as one name (D073). Made from the sets and cards/printed-names.tsv.
+Aladine	Aladdin	Aladine
+Ashura Doji	Ashura Doji	Ashura Douji
+Bell-mère	Bell-Mere	Bell-mere
+Benn.Beckman	Ben Beckman	Benn Beckman
+Bins	Bins	Binz
+Bird Neptunian	Bird Neptunian	Tori
+Cabaji	Cabaji	Kabaji
+Charlotte Daifuku	Charlotte Daifugu	Charlotte Daifuku
+Charlotte Mont-d'or	Charlotte Mont D'Or	Charlotte Mont-d'or	Charlotte Montdor
+Chew	Chew	Choo
+Douglas Bullet	Douglas Bullet	Douglass Bullet
+Eustass"Captain"Kid	Eustass "Captain" Kid	Eustass "Captain" Kidd	Eustass 'Captain' Kid
+Fukurou	Fukuro	Fukurou
+General Franky	Franky Shougun	General Franky
+Gum-Gum Fire-Fist Pistol Red Hawk	Gum Gum Red Hawk	Gum-Gum Red Hawk
+Hannyabal	Hannyabal	Hanyabal
+Hitokiri Kamazo	Hitokiri Kamazo	Kamazo the Manslayer
+Howling Gab	Howling Gab	Howling Gabu
+Inuarashi	Dog Storm	Inuarashi
+Jango	Django	Jango
+Jinbe	Jinbe	Jinbei
+Kalifa	Kalifa	Khalifa
+Kid & Killer	Kid & Killer	Kid and Killer
+Kouzuki Oden	Kouzuki Oden	Kozuki Oden
+Laffitte	Laffite	Laffitte
+Little Sadi	Little Sadi	Sadi
+LittleOars Jr.	Little Oars Jr.	LittleOars Jr.
+Mini-Merry	Mini Merry II	Mini-Merry
+Miss Buckingham Stussy	Miss Buckingham Stussy	Stussy
+Miss Doublefinger(Zala)	Miss Double Finger (Zala)	Miss Doublefinger	Miss Doublefinger (Zala)
+Miss.Goldenweek(Marianne)	Miss Golden Week (Marianne)	Miss Goldenweek (Marianne)
+Mohji & Cabaji	Cabaji & Mohji	Mohji & Cabaji
+Mr.0(Crocodile)	Crocodile	Mr. 0 (Crocodile)
+Mr.1(Daz.Bonez)	Mr. 1 (Daz Bones)	Mr. 1 (Daz Bonez)
+Mr.13 & Ms.Friday	Mr. 13 & Miss Friday	Mr. 13 & Ms. Friday
+Mr.2.Bon.Kurei(Bentham)	Mr. 2 Bon Clay (Bentham)	Mr. 2 Bon Kurei (Bentham)
+Ms. All Sunday	Miss All Sunday	Ms. All Sunday
+Ms. Monday	Miss Monday	Ms. Monday
+Ms. Wednesday	Miss Wednesday	Ms. Wednesday
+Nefeltari Vivi	Nefeltari Vivi	Nefertari Vivi
+Nekomamushi	Cat Viper	Nekomamushi
+Nola	Nola	Nora
+Orlumbus	Orlombus	Orlumbus
+Pincers	Hasami	Pincers
+Saint Gunko	Gunko	Saint Gunko
+Saint Mjosgard	Saint Mjosgard	St. Mjosgard
+Saint Rosward	Saint Rosward	St. Rosward
+Sanjuan.Wolf	San Juan Wolf	Sanjuan Wolf
+Scaled Neptunian	Scaled Neptunian	Uroko
+Scratchmen Apoo	Scratchman Apoo	Scratchmen Apoo
+Shachi & Penguin	Shachi & Penguin	Shachi and Penguin
+Shirley	Sharley	Shirley
+Sunny-Kun	Sunny-Kun	Sunny-kun
+Super Spot-Billed Duck Troops	Super Spot-Billed Duck Squad	Super Spot-Billed Duck Troops
+T-Bone	T Bone	T-Bone
+Urouge	Uroge	Urouge
+Vinsmoke Reiju	Reiju	Vinsmoke Reiju
+Who's.Who	Who's Who	Who's.Who
+X.Drake	X. Drake	X.Drake
+Zephyr	Z	Zephyr

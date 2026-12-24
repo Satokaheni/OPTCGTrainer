@@ -93,18 +93,16 @@ fn saint_shamrock_is_held_back_beside_op02_066() {
     assert!(held.contains_key("OP02-066"));
 }
 
-/// OP08-054's data starts the look at the top card without the setting that reveals it to both
-/// players, and OP10-058's hand cards have no setting to reveal at all: the other player would never
-/// be shown what they are entitled to see. Both are held back, and ST12-017, which has the setting,
-/// is not.
+/// OP08-054's data started the look at the top card without the setting that reveals it to both
+/// players (`engine/cards/by-text.jsonl` puts it in now), and OP10-058's hand cards have no setting to
+/// reveal at all: the other player would never be shown what they are entitled to see. OP10-058 is held
+/// back, and OP08-054 and ST12-017, which have the setting, are not.
 #[test]
 fn cards_that_reveal_without_the_setting_are_held_back() {
     let held = held_by_name();
-    for id in ["OP08-054", "OP10-058"] {
-        let why = held.get(id).unwrap_or_else(|| panic!("{id} is held back"));
-        assert!(why.contains("sim's data doesn't say"), "{why}");
-    }
-    assert!(!held.contains_key("ST12-017") && !held.contains_key("ST12-013"));
+    let why = held.get("OP10-058").expect("OP10-058 is held back");
+    assert!(why.contains("doesn't say") || why.contains("reveal"), "{why}");
+    assert!(!held.contains_key("OP08-054") && !held.contains_key("ST12-017") && !held.contains_key("ST12-013"));
     let db = set_db("1.46b");
     let reveals = |id: &str| {
         let def = db.def(db.idx(id).expect("the card"));
@@ -115,6 +113,6 @@ fn cards_that_reveal_without_the_setting_are_held_back() {
             .map(|s| s.effect.reveal_top_deck_to_opponent)
             .collect::<Vec<_>>()
     };
-    assert_eq!(reveals("OP08-054"), [false]);
+    assert_eq!(reveals("OP08-054"), [true]);
     assert_eq!(reveals("ST12-017"), [true]);
 }

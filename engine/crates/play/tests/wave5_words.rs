@@ -50,7 +50,7 @@ fn a_card_added_to_the_life_cards_says_face_up_or_face_down() {
     act(&mut g, Action::Button { kind: ButtonKind::V3Choice, choice: 1 });
     assert_eq!(
         line(&g, P0).as_deref(),
-        Some("Capone \"Gang\" Bege's effect, step 5 of 5: add up to 1 {Supernovas} type Character card from your hand to the top of your Life cards face up.")
+        Some("Capone\"Gang\"Bege's effect, step 5 of 5: add up to 1 {Supernovas} type Character card from your hand to the top of your Life cards face up.")
     );
     assert_eq!(labels(&g, P0), ["Done choosing", "Add Roronoa Zoro to the top of your Life cards face up"]);
 
@@ -70,7 +70,7 @@ fn a_card_added_to_the_life_cards_says_face_up_or_face_down() {
 fn a_step_that_does_two_things_and_the_choices_of_the_life_cards_have_words() {
     let mut g = scene(["OP10-099", BUGGY]).rested_field(P0, &["OP02-043"]).build();
     act(&mut g, Action::EndTurn);
-    assert_eq!(labels(&g, P0), ["Don't use it", "Use Eustass \"Captain\" Kid's effect"]);
+    assert_eq!(labels(&g, P0), ["Don't use it", "Use Eustass\"Captain\"Kid's effect"]);
     act(&mut g, Action::Button { kind: ButtonKind::UseV3OnPlay, choice: -1 });
     assert_eq!(labels(&g, P0), ["Done choosing", "Set Roronoa Zoro active and give it [Blocker] until the end of your opponent's next turn"]);
 

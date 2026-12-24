@@ -82,7 +82,7 @@ fn peronas_two_choices_say_what_they_do() {
              of 4 or less."
         )
     );
-    assert!(labels(&g).contains(&"Rest Mr. 1 (Daz Bonez)".to_owned()), "{:?}", labels(&g));
+    assert!(labels(&g).contains(&"Rest Mr.1(Daz.Bonez)".to_owned()), "{:?}", labels(&g));
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn the_other_new_deeds_are_in_words() {
         [
             "You added 2 rested DON!! to the cost area.",
             "Your opponent added 1 rested DON!! to the cost area.",
-            "Mr. 1 (Daz Bonez) was rested."
+            "Mr.1(Daz.Bonez) was rested."
         ]
     );
 }
@@ -136,9 +136,9 @@ fn a_card_that_plays_itself_into_a_full_field_asks_which_to_trash() {
     act(&mut g, Action::Button { kind: ButtonKind::Trigger, choice: -1 });
     assert_eq!(
         line(&g).as_deref(),
-        Some("Tanaka-San's effect: your Character area is full, so trash 1 of your Characters to make room.")
+        Some("Mr. Tanaka's effect: your Character area is full, so trash 1 of your Characters to make room.")
     );
     let l = labels(&g);
     assert_eq!(l[0], "Don't use it");
-    assert!(l[1..].iter().all(|x| x == "Trash Mr. 1 (Daz Bonez) to make room"), "{l:?}");
+    assert!(l[1..].iter().all(|x| x == "Trash Mr.1(Daz.Bonez) to make room"), "{l:?}");
 }

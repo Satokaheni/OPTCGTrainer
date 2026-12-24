@@ -712,11 +712,12 @@ fn i4_a_price_of_two_parts_is_paid_whole_or_not_at_all() {
     assert!(!has_button(&g, ButtonKind::Cancel), "{:?}", g.decision().options);
 }
 
-/// A [Counter] Event whose price is "DON!! -2, you may trash 1 card from your hand:" is not offered
-/// when the hand holds no other card than itself (sim data: OP09-078 carries `HandXOrMore`, which
-/// the sim reads only after the Event is spent), and is with one more.
+/// A [Counter] Event whose price is "DON!! -2, you may trash 1 card from your hand:" is offered
+/// when the hand holds no other card than itself, as with one more: an Event may be used for nothing
+/// (CR 8-5-2; the sim's data for OP09-078 carries `HandXOrMore`, which it reads only after the Event
+/// is spent).
 #[test]
-fn i4_a_counter_event_with_nothing_in_hand_to_trash_is_not_offered() {
+fn i4_a_counter_event_with_nothing_in_hand_to_trash_is_offered_and_used_for_nothing() {
     let offered = |hand: &[&str]| {
         let mut g = plain(4, P1).don(P0, 4, 0, 6).hand(P0, hand).build();
         attack(&mut g, P1);
@@ -731,7 +732,7 @@ fn i4_a_counter_event_with_nothing_in_hand_to_trash_is_not_offered() {
         assert_eq!(g.phase().sim_name(), "Attack_WaitOnCounters", "{:?}", g.decision().options);
         picks(&g).contains(&giant)
     };
-    assert!(!offered(&["OP09-078"]), "no other card to trash");
+    assert!(offered(&["OP09-078"]), "no other card to trash: used for nothing");
     assert!(offered(&["OP09-078", FILLER]), "one other card to trash");
 }
 

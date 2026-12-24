@@ -294,11 +294,13 @@ fn finger_pistol(deck: usize) -> Case {
     c
 }
 
+/// An Event may be used when its price can't be paid, and nothing happens (CR 8-5-2): the engine lists it,
+/// and D025 excuses nothing about it.
 #[test]
-fn d025_excuses_a_main_effect_listed_with_a_deck_too_short_for_its_price() {
+fn d025_excuses_no_event_listed_with_a_deck_too_short_for_its_price() {
     let a = ability(5000);
-    assert_eq!(finger_pistol(1).who(Site::RecordedExtra { action: &a }), Some("D025"));
-    assert_eq!(finger_pistol(0).who(Site::Forbidden { action: &a }), Some("D025"));
+    assert_eq!(finger_pistol(1).who(Site::RecordedExtra { action: &a }), None);
+    assert_eq!(finger_pistol(0).who(Site::Forbidden { action: &a }), None);
 }
 
 #[test]
@@ -2214,7 +2216,7 @@ fn d012_refuses_a_table_that_is_almost_the_case() {
 }
 
 #[test]
-fn only_d010_d012_d053_and_the_left_rules_entries_stop_a_game() {
+fn only_d010_d012_d053_d074_and_the_left_rules_entries_stop_a_game() {
     let stopping: Vec<&str> = shared()
         .entries()
         .iter()
@@ -2224,7 +2226,7 @@ fn only_d010_d012_d053_and_the_left_rules_entries_stop_a_game() {
     let expected: Vec<&str> = shared()
         .entries()
         .iter()
-        .filter(|e| ["D010", "D012", "D053"].contains(&e.id.as_str()) || e.kind == "left_rules")
+        .filter(|e| ["D010", "D012", "D053", "D074"].contains(&e.id.as_str()) || e.kind == "left_rules")
         .map(|e| e.id.as_str())
         .collect();
     assert_eq!(stopping, expected);
@@ -2626,17 +2628,17 @@ fn counter_event(active: u64, rested: u64) -> Case {
 }
 
 #[test]
-fn d025_excuses_a_counter_event_of_the_hand_whose_don_price_cant_be_paid() {
+fn d025_excuses_no_counter_event_of_the_hand_whose_don_price_cant_be_paid() {
     let click = json!({"kind": "click", "card": 260});
-    assert_eq!(counter_event(1, 0).who(Site::RecordedExtra { action: &click }), Some("D025"));
-    assert_eq!(counter_event(0, 1).who(Site::RecordedExtra { action: &click }), Some("D025"));
+    assert_eq!(counter_event(1, 0).who(Site::RecordedExtra { action: &click }), None, "an Event is used for nothing (CR 8-5-2)");
+    assert_eq!(counter_event(0, 1).who(Site::RecordedExtra { action: &click }), None);
     assert_eq!(counter_event(1, 1).who(Site::RecordedExtra { action: &click }), None, "2 DON!! pay for DON!! -2");
     assert_eq!(counter_event(2, 0).who(Site::RecordedExtra { action: &click }), None);
     let mut alone = counter_event(2, 0);
     for t in [&mut alone.recorded, &mut alone.engine] {
         t["players"][0]["hand"] = json!([t["players"][0]["hand"][0].clone()]);
     }
-    assert_eq!(alone.who(Site::RecordedExtra { action: &click }), Some("D025"), "the Event is the only card of the hand: nothing to trash for its price (games 13 and 15)");
+    assert_eq!(alone.who(Site::RecordedExtra { action: &click }), None, "the Event is the only card of the hand: used for nothing (games 13 and 15)");
     let mut c = counter_event(1, 0);
     c.recorded["players"][0]["hand"][0]["id"] = json!("OP17-071");
     assert_eq!(c.who(Site::RecordedExtra { action: &click }), None, "a card with no DON!! price");
@@ -2713,13 +2715,12 @@ fn d029_refuses_a_given_don_where_the_step_takes_the_cost_areas_only() {
     assert_eq!(c.who(Site::RecordedExtra { action: &theirs }), None);
 }
 
-/// I1: the count of D025 is its own. With a table that can pay, a refusal is the engine's to
-/// explain, whatever rule it refuses by: a [Counter] with a hand price and DON!!, and a [Main] with
-/// a DON!! price, each with the cards it needs and with one card less.
+/// I1: D025 excuses no Event, whatever its price (CR 8-5-2): a [Counter] with a hand price and DON!!, and
+/// a [Main] with a DON!! price, each with the cards it needs and with one card less.
 #[test]
-fn d025_counts_its_price_itself_and_excuses_only_what_cant_be_paid() {
+fn d025_excuses_no_event_whatever_its_price() {
     let click = json!({"kind": "click", "card": 260});
-    for (others, want) in [(0, Some("D025")), (1, None), (2, None)] {
+    for (others, want) in [(0, None), (1, None), (2, None)] {
         let mut c = counter_event(2, 0);
         let hand: Vec<Value> = std::iter::once(rv_card(260, "OP09-078"))
             .chain((0..others).map(|k| rv_card(300 + k, "OP17-071")))
@@ -2732,7 +2733,7 @@ fn d025_counts_its_price_itself_and_excuses_only_what_cant_be_paid() {
     }
     // [Main]: OP09-079 returns 2 DON!! (and trashes itself).
     let jump = ability(260);
-    for (active, rested, want) in [(1, 0, Some("D025")), (1, 1, None), (0, 2, None), (2, 0, None)] {
+    for (active, rested, want) in [(1, 0, None), (1, 1, None), (0, 2, None), (2, 0, None)] {
         let mut c = buggy_main();
         for t in [&mut c.recorded, &mut c.engine] {
             t["players"][0]["hand"] = json!([rv_card(260, "OP09-079")]);

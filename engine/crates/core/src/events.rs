@@ -176,6 +176,11 @@ pub enum Event {
     PriceUnpaid {
         uid: Uid,
     },
+    /// An Event was used and its effect's condition isn't met (the Leader's type, a name, a count): it is paid and
+    /// trashed, and nothing happens (CR 8-5-2; the official answers to OP01-089 and OP02-023).
+    ConditionUnmet {
+        uid: Uid,
+    },
     PhaseChanged(Phase),
     GameOver(Outcome),
 }
@@ -389,6 +394,7 @@ impl Event {
             Event::EffectStarted { uid, .. } => format!("{}'s effect began.", name(uid)),
             Event::EffectEnded { uid } => format!("{}'s effect ended.", name(uid)),
             Event::PriceUnpaid { uid } => format!("{}'s price can't be paid, so nothing happens.", name(uid)),
+            Event::ConditionUnmet { uid } => format!("{}'s condition isn't met, so nothing happens.", name(uid)),
             Event::PhaseChanged(p) => format!("Waiting for {}.", phase_name(p)),
             Event::GameOver(Outcome { winner, reason }) => {
                 let why = match reason {

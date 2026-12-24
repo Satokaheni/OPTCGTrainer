@@ -7,6 +7,8 @@
 //! says where the turn resumes once no effect is left, and the effects say who decides now.
 
 mod actions;
+#[cfg(test)]
+mod by_text_tests;
 mod costs;
 mod deploy;
 mod don;
@@ -38,9 +40,8 @@ pub const ORDER_BASE: Uid = 1_000_000;
 
 /// The cards whose words say "until the end of your opponent's next **turn**" for a power, a cost, a
 /// [Blocker] or a "can't be rested" they give. The data has one field for that and for "... next End Phase", so the cards
-/// that say "turn" are named here (`tests/cards_wave3.rs` compares the list with their texts). Given
-/// in the opponent's own turn, such a gift lasts through their next turn; any other ends with the
-/// End Phase that comes first (D036).
+/// that say "turn" are named here (`tests/cards_wave3.rs` compares the list with their texts). Only
+/// the words of a question use it: both wordings end a gift at the same moment (D036).
 pub const GIFT_UNTIL_NEXT_TURN: &[&str] = &[
     "EB02-010", "EB02-060", "OP08-014", "OP08-095", "OP08-103", "OP09-013", "OP09-068", "OP09-084",
     "OP10-099", "OP11-119", "OP12-101", "OP13-026", "ST13-007", "ST13-010", "ST13-014", "ST22-012",

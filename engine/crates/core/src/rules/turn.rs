@@ -145,8 +145,9 @@ impl Game {
     /// a Leader that stops its owner's [On Play] effects. A [Blocker] given until the end of the
     /// opponent's turn ends at the end of any turn that isn't its owner's
     /// (`CheckOpponentEndOfTurnActions` 23525), and so does power given to the same moment
-    /// (`cardPowerToOppTurnEnd` 24672); what was given in a turn that isn't its owner's lasts
-    /// through the next such turn (D036).
+    /// (`cardPowerToOppTurnEnd` 24672), cost and "cannot be rested" likewise. A gift made in
+    /// a turn that isn't its owner's ends with that very turn, as the official answers on ST21-015 and
+    /// OP01-085 say (D036).
     pub(super) fn end_turn(&mut self, _ev: &mut Vec<Event>) {
         self.step = Step::EndingTurn;
         self.queue_end_of_turn();
@@ -161,14 +162,12 @@ impl Game {
             c.silenced_to_end &= !owners_turn;
             c.unblockable = false;
             c.cant_attack &= !owners_turn;
-            if owners_turn {
-                c.cant_rest = std::mem::take(&mut c.cant_rest_later);
-            }
+            c.cant_rest &= !owners_turn;
             c.cost_change = 0;
             if !owners_turn {
-                c.blocker_to_opp_end = std::mem::take(&mut c.blocker_to_opp_end_later);
-                c.cost_to_opp_end = std::mem::take(&mut c.cost_to_opp_end_later);
-                c.power_to_opp_end = std::mem::take(&mut c.power_to_opp_end_later);
+                c.blocker_to_opp_end = false;
+                c.cost_to_opp_end = 0;
+                c.power_to_opp_end = 0;
             }
             c.no_on_play &= !owners_turn;
         }

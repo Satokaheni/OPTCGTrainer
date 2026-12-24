@@ -1742,7 +1742,7 @@ fn the_list_of_decks_shows_each_decks_leader_count_format_and_whether_it_plays()
     optcg_play::decks::save_deck(&fx.root, "Mine One", &list, false).expect("a deck of mine");
     let app = &mut fx.app;
     click(app, "Deck Builder");
-    assert!(has(app, "Marshall D. Teach"), "its Leader's name: {:?}", texts(app));
+    assert!(has(app, "Marshall.D.Teach"), "its Leader's name, as in print: {:?}", texts(app));
     assert!(texts(app).iter().filter(|t| *t == "50/50").count() >= 2, "its count");
     assert!(has(app, "Standard") && has(app, "Ready to play") || texts(app).iter().any(|t| t.contains("can't be played")), "{:?}", texts(app));
     let thumbs = app.world_mut().query::<&ThumbCard>().iter(app.world()).count();

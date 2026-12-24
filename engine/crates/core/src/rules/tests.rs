@@ -337,7 +337,7 @@ fn random_real_decks_with_supported_effects() {
             if g.phase() == crate::phase::Phase::AttackTarget
                 && Seat::BOTH
                     .into_iter()
-                    .any(|s| g.only_attackable_name(s).is_some())
+                    .any(|s| !g.only_attackable_names(s).is_empty())
             {
                 locked += 1;
             }

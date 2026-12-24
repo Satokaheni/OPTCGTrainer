@@ -50,14 +50,14 @@ fn a_reveal_is_asked_in_plain_words_and_confirmed_by_the_other_player() {
         line(&g, P0).as_deref(),
         Some("Kouzuki Oden's effect, step 1 of 5: reveal 2 Event cards from your hand to your opponent.")
     );
-    assert_eq!(labels(&g, P0), ["Don't use it", "Reveal Gum Gum Red Hawk", "Reveal Round Table"]);
+    assert_eq!(labels(&g, P0), ["Don't use it", "Reveal Gum-Gum Fire-Fist Pistol Red Hawk", "Reveal Round Table"]);
     act(&mut g, Action::Pick(a));
     let ev = act(&mut g, Action::Pick(b));
     assert_eq!(ev[..2], [Event::Revealed { uid: a }, Event::Revealed { uid: b }]);
     assert_eq!(labels(&g, P1), ["Confirm the reveal"]);
     assert!(labels(&g, P0).is_empty(), "it is their turn to press");
-    assert_eq!(ev[0].describe(&g, P0), "You revealed Gum Gum Red Hawk.");
-    assert_eq!(ev[0].describe(&g, P1), "Your opponent revealed Gum Gum Red Hawk.");
+    assert_eq!(ev[0].describe(&g, P0), "You revealed Gum-Gum Fire-Fist Pistol Red Hawk.");
+    assert_eq!(ev[0].describe(&g, P1), "Your opponent revealed Gum-Gum Fire-Fist Pistol Red Hawk.");
 }
 
 /// The power that lasts to the opponent's next turn is said so, in the question and on the button.
@@ -71,7 +71,7 @@ fn a_power_until_the_opponents_next_turn_says_so() {
         line(&g, P0).as_deref(),
         Some("Yasopp's effect: give up to 1 of your Leaders +1000 power until the end of your opponent's next turn.")
     );
-    assert_eq!(labels(&g, P0), ["Done choosing", "Give Rocks D. Xebec +1000 power until the end of your opponent's next turn"]);
+    assert_eq!(labels(&g, P0), ["Done choosing", "Give Rocks.D.Xebec +1000 power until the end of your opponent's next turn"]);
     let _ = me;
 }
 

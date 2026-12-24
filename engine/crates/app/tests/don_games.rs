@@ -63,11 +63,27 @@ fn reach(name: &str) -> Reached {
     reach_with(name, DROP, DROP, |os| os.iter().any(|o| matches!(o.action, Action::PickDon(_))))
 }
 
-/// `reach` with decks of `mine` and `bots`, stopping where one of my options is `stop`.
+/// `reach` with decks of `mine` and `bots`, stopping where one of my options is `stop`. The first seed that
+/// reaches it: what a game does depends on every option the engine lists, and the seed is no part of the test.
 fn reach_with(name: &str, mine: &str, bots: &str, stop: impl Fn(&[optcg_play::options::OptionView]) -> bool) -> Reached {
+    for seed in 1..=12 {
+        if let Some(reached) = try_reach(&format!("{name}-{seed}"), mine, bots, &stop, seed) {
+            return reached;
+        }
+    }
+    panic!("no game of 12 seeds reached the DON!! pick");
+}
+
+fn try_reach(
+    name: &str,
+    mine: &str,
+    bots: &str,
+    stop: &impl Fn(&[optcg_play::options::OptionView]) -> bool,
+    seed: u64,
+) -> Option<Reached> {
     let (dir, root) = root(name);
     let mut app = app_on(&root, UVec2::new(1280, 800));
-    let setup = GameSetup { mine: deck_of("mine", mine), bots: deck_of("bots", bots), me: Seat::P0, first: First::Bot, seed: 1 };
+    let setup = GameSetup { mine: deck_of("mine", mine), bots: deck_of("bots", bots), me: Seat::P0, first: First::Bot, seed };
     send(&mut app, UiCommand::Start(setup));
     updates(&mut app, 3);
     assert!(app.world().get_resource::<optcg_app::Play>().is_some(), "the game starts: {:?}", app.world().resource::<optcg_app::StartNotice>().0);
@@ -76,7 +92,7 @@ fn reach_with(name: &str, mine: &str, bots: &str, stop: impl Fn(&[optcg_play::op
         let reached = {
             let mut play = play_mut(&mut app);
             match play.session.waiting() {
-                Waiting::Over(_) => panic!("the game ended before a DON!! pick"),
+                Waiting::Over(_) => return None,
                 Waiting::Bot => {
                     let picks = play.session.game().decision().options.iter().any(|a| matches!(a, Action::PickDon(_)));
                     let cost = |p: &optcg_app::Play| {
@@ -97,7 +113,7 @@ fn reach_with(name: &str, mine: &str, bots: &str, stop: impl Fn(&[optcg_play::op
                         play.dirty = true;
                         true
                     } else {
-                        let pick = ["Play ", "Use Demonic", "Keep", "End turn", "Don't"]
+                        let pick = ["Play ", "Use Demon Aura", "Keep", "End turn", "Don't"]
                             .iter()
                             .find_map(|w| options.iter().find(|o| o.label.starts_with(w)))
                             .unwrap_or(&options[0]);
@@ -110,10 +126,10 @@ fn reach_with(name: &str, mine: &str, bots: &str, stop: impl Fn(&[optcg_play::op
         };
         if reached {
             updates(&mut app, 3);
-            return Reached { app, _dir: dir, seen };
+            return Some(Reached { app, _dir: dir, seen });
         }
     }
-    panic!("no DON!! pick in 600 moves");
+    None
 }
 
 fn words(app: &mut App) -> Option<String> {

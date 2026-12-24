@@ -941,9 +941,9 @@ fn a_gift_until_the_next_end_phase_made_in_the_opponents_turn_ends_with_that_tur
 }
 
 /// A gift made in one's own turn lasts through the opponent's turn and no longer, and the one made
-/// in the opponent's turn by a card that says "next End Phase" ends with that turn, while one that
-/// says "next turn" lasts through their following one (D036). EB05-004 Baby 5 is K.O.'d in P1's
-/// turn 6 and plays the card; the Leader's (or the card's) power is read in turns 6 to 9.
+/// in the opponent's turn ends with that turn, whether the card says "next End Phase" or "next
+/// turn" (D036; the official answer on ST21-015 and OP09-013 Yasopp). EB05-004 Baby 5 is K.O.'d in
+/// P1's turn 6 and plays the card; the Leader's (or the card's) power is read in turns 6 to 9.
 #[test]
 fn a_gift_made_in_the_opponents_turn_ends_as_the_card_that_made_it_says() {
     let run = |id: &str, extra: &[&str]| -> Vec<i32> {
@@ -987,7 +987,7 @@ fn a_gift_made_in_the_opponents_turn_ends_as_the_card_that_made_it_says() {
         }
         seen
     };
-    assert_eq!(run("OP09-013", &[FILLER]), [6000, 6000, 6000, 5000], "Yasopp says \"next turn\": through their following one");
+    assert_eq!(run("OP09-013", &[FILLER]), [6000, 5000, 5000, 5000], "Yasopp says \"next turn\": the ruling on ST21-015 ends it with the turn it was given in");
     assert_eq!(run("EB03-037", &[FILLER]), [6000, 5000, 5000, 5000], "Lim says \"next End Phase\": with that turn, on the card itself (the Leader has no {{ODYSSEY}} type: the card follows its words, D069)");
     assert_eq!(run("OP16-009", &[FILLER, CROCUS]), [7000, 5000, 5000, 5000], "Speed Jil: the same, on the card itself");
     assert_eq!(run("OP12-009", &[FILLER, EVENT_A, EVENT_A]), [5000, 4000, 4000, 4000], "Jinbe: the same, on the card itself");

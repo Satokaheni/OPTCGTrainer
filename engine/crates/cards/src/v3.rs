@@ -148,6 +148,10 @@ pub struct Proc {
     pub pre_ally_ko_effect_only: bool,
     /// Empty: any Character. Otherwise the ally replacements cover only Characters of these types.
     pub pre_ally_category: Vec<u16>,
+    /// Ours (`engine/cards/by-text.jsonl`): a [Trigger] that says "Activate this card's [On Play] effect".
+    /// It does nothing while the owner's [On Play] effects are negated (the official answer on OP09-081
+    /// with OP08-106 Nami).
+    pub by_text_activates_on_play: bool,
 }
 
 /// One step's conditions and flow. Every number is "no condition" at 0 and every list when empty.
@@ -257,6 +261,11 @@ pub struct Target {
     pub cost_zero: bool,
     /// Printed cost.
     pub original_cost_or_less: u8,
+    /// 0: no condition. Otherwise the printed cost is this or more (sim 4494 neighbours: `OriginalCostOrMore`).
+    pub original_cost_or_more: u8,
+    /// Ours (`engine/cards/by-text.jsonl`): `OnlyCategories` asks of a Leader only, never of a Character.
+    /// P-136 Usopp gives a DON!! to "your {Straw Hat Crew} type Leader or 1 of your Characters".
+    pub by_text_categories_leader_only: bool,
     /// The chosen cards' costs add up to at most this, counting the previous step's targets too
     /// when `second_cost_or_less_check_prev_target` is set.
     pub combined_cost_x_or_less: u8,
@@ -390,6 +399,9 @@ pub struct Effect {
     pub buff_combat_power: i32,
     /// The chosen cards gain [Unblockable] for the rest of the turn.
     pub gain_unblockable: bool,
+    /// Ours (`engine/cards/by-text.jsonl`): the [Unblockable] lasts for this battle only, as "your
+    /// opponent cannot activate [Blocker] during this battle" says (OP06-055 Garp).
+    pub by_text_this_battle: bool,
     /// The chosen cards' effects are negated for the rest of the turn.
     pub silence: bool,
     /// Trash the chosen cards: from hand, the field or the Stage area.
@@ -437,6 +449,9 @@ pub struct Effect {
     /// Passive: the card can't be K.O.'d by effects (sim `CardHasV3PassiveNoncombatImmunity`
     /// 12588), whoever's they are.
     pub immune_to_noncombat: bool,
+    /// Ours (`engine/cards/by-text.jsonl`): the card can't be K.O.'d by an effect of its owner's
+    /// opponent, though its owner's own effect may (OP09-086 Burgess, "by your opponent's effects").
+    pub by_text_immune_to_opp_ko: bool,
     /// Passive: the card can't be removed from the field by its owner's opponent's effects (sim
     /// `CardCantBeRemovedFromFieldViaOpponentEffects` 13287).
     pub immune_to_removal: bool,
@@ -625,6 +640,7 @@ impl Proc {
             pre_ally_send_to_bottom_life: s.take("PreAllySendToBottomLife"),
             pre_ally_ko_effect_only: s.take("PreAllyKOEffectOnly"),
             pre_ally_category: s.take("PreAllyCategory"),
+            by_text_activates_on_play: s.take("ByTextActivatesOnPlay"),
         }
     }
 
@@ -706,6 +722,8 @@ impl Target {
             cost_or_more: s.take("CostOrMore"),
             cost_zero: s.take("CostZero"),
             original_cost_or_less: s.take("OriginalCostOrLess"),
+            original_cost_or_more: s.take("OriginalCostOrMore"),
+            by_text_categories_leader_only: s.take("ByTextCategoriesLeaderOnly"),
             combined_cost_x_or_less: s.take("CombinedCostXOrLess"),
             only_categories: s.take("OnlyCategories"),
             only_colors: s.take("OnlyColors"),
@@ -773,6 +791,7 @@ impl Effect {
             buff_power: s.take("BuffPower"),
             buff_combat_power: s.take("BuffCombatPower"),
             gain_unblockable: s.take("GainUnblockable"),
+            by_text_this_battle: s.take("ByTextThisBattle"),
             silence: s.take("Silence"),
             trash_card: s.take("TrashCard"),
             send_to_hand: s.take("SendToHand"),
@@ -791,6 +810,7 @@ impl Effect {
             opp_no_on_play_to_turn_end: s.take("OppNoOnPlayToTurnEnd"),
             passive_1k_per_x_trash: s.take("Passive1KPerXTrash"),
             immune_to_noncombat: s.take("ImmuneToNoncombat"),
+            by_text_immune_to_opp_ko: s.take("ByTextImmuneToOppKo"),
             immune_to_removal: s.take("ImmuneToRemoval"),
             ko_card: s.take("KOCard"),
             ko_if_cost_x_or_less: s.take("KOIfCostXOrLess"),

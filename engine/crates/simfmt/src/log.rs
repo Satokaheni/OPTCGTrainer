@@ -514,6 +514,7 @@ impl<'a> Writer<'a> {
             | Event::EffectStarted { .. }
             | Event::EffectEnded { .. }
             | Event::PriceUnpaid { .. }
+            | Event::ConditionUnmet { .. }
             | Event::PhaseChanged(_)
             | Event::GameOver(_) => 1,
         }
@@ -521,9 +522,10 @@ impl<'a> Writer<'a> {
 
     fn name_link(&self, uid: Uid) -> String {
         let def = card_db(self.g).def(self.g.card(uid).card);
+        // The sim's own line, with the name its data spells (the engine's `name` is the printed one).
         format!(
             "{} [<mark><link=\"{}\">{}</link></mark>]",
-            def.name, def.id, def.id
+            def.data_name, def.id, def.id
         )
     }
 

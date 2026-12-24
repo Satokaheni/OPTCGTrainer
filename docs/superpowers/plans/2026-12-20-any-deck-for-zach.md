@@ -1,8 +1,18 @@
 # Your decks on the board: what works, what needs you
 
-Written 2026-12-20, sixth update on 2026-12-22, early morning. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update6.tgz`, the older ones in `.engine-before-update5.tgz` and before.
+Written 2026-12-20, seventh update on 2026-12-24, just after midnight. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update7.tgz`, the older ones in `.engine-before-update6.tgz` and before.
 
 ## What's new
+
+**In the seventh update (2026-12-24, just after midnight):**
+- **1,152 cards with effects,** 45 more. No new sim games were needed: these were proven by the games we already had once their corrections were in.
+- **75 cards now play as printed where the sim's data said something else,** among them Usopp (P-136), Mr.0 (ST38-001), Uta (ST11-001), Gecko Moria (OP07-042), Stelly (OP07-006), Hack (OP10-051), Tashigi (ST06-006), I'd Never Shoot You!!!! (OP08-017), Burgess (OP09-086, in your Blackbeard deck), This Kingdom is Doomed (OP18-058), Sentomaru (OP12-104), Thunder Bagua (ST09-015), and the types of Buggy (ST25-004, in your Buggy deck), Salome and nine others. The list further down says which.
+- **Names as printed.** A card that says "other than [name]" or "if you have [name]" now goes by the printed name, so Mr.2 (OP14-091), Ms. All Sunday (ST38-003) and Kid (P-067) play as their cards say.
+- **Every Event can be used, whatever its price or condition,** as the official answers say: it goes to the trash, and if its price can't be paid or its condition isn't met, nothing happens. On 2026-12-23 you confirmed this for the three Rayleigh Events (OP12-016, -017, -019) too. The new playing page will warn you before you play an Event that would do nothing.
+- **"Until the end of your opponent's next turn"** given during your opponent's turn now ends with that same turn, as two official answers say (the D036 line below).
+- **Usopp (OP10-081)** plays as printed now (trash 2 from the deck), but stays locked: the sim trashes only 1, so its recorded games can't prove him. How to unlock him comes with the next round.
+- **Checked before it went in:** every test (1,863 engine, 441 board, 50 and 180 Python), all 7,076 recorded sim games with nothing unexplained, 3,000 games that look for a hidden card being shown, and 1,200 random games with all the new cards.
+- **Still to fix in the words** (the card plays right, only the text we show is off): "cost of 1" shown as "1 or less" on three cards, a missing cost bound on two, and "rested" missing on six [Trigger]s. They come with the next round of cards.
 
 **In the sixth update (2026-12-22, early morning):**
 - **1,107 cards with effects,** 210 more: 173 proven by the 1,200 new sim games (the Life cards, wave 6 and older leftovers, Going Merry and Shanks among them) and 37 of the 38 cards the sim keeps in an older format, proven by 200 sim games of their own.
@@ -57,7 +67,7 @@ On 2026-12-21 you decided: where the sim breaks a rule of the game, our engine f
 | D030 | Which DON!! you pay with first depends on their order on the table | One that will stay rested next turn is used last, which is always better for you |
 | D031 | An [End of Your Turn] effect still runs when its Character has left the field before | It doesn't |
 | D033 | A battle ends at once when the attacked card trashes itself, though another effect still waits | The waiting effect runs first, then the battle ends |
-| D036 | "Until the end of your opponent's next turn" given during your opponent's turn ends with that same turn (17 cards) | **Changed:** two official answers (ST21-015, OP01-085) say the sim is right, so ours will end it with that turn too |
+| D036 | "Until the end of your opponent's next turn" given during your opponent's turn ends with that same turn (17 cards) | **Changed:** two official answers (ST21-015, OP01-085) say the sim is right, so ours ends it with that turn too, since the seventh update |
 | D037 | Franky (OP09-072): "DON!! −2" with fewer than 4 DON!! on the field takes DON!! but does nothing | The price is paid and the effect happens |
 | D038, D041 | Judge (OP06-062) and four like it: "DON!! −1, you may trash 1 card": after the DON!! you can stop, or start with too few cards in hand | One price: once begun it is paid in full, and with too few cards it isn't offered |
 | D039 | P-111 Nico Robin: asked which effect goes first, though its DON!! can't be paid | Not asked |
@@ -85,7 +95,7 @@ On 2026-12-21 you decided: where the sim breaks a rule of the game, our engine f
 
 All 819 playable cards nobody had compared with their text yet are compared now. What plays differently is in the list below. Two of these cards are in your own decks: Burgess (OP09-086) in Blackbeard and Buggy (ST25-004) in Buggy. None is in the AI's four decks.
 
-**Playable now, and different from the printed card (to be corrected):**
+**Playable, and different from the printed card: all corrected in the seventh update** except Special Muggy Ball's text and the type of EB04-042 (the sim has no number for {CP8}):
 - **Special Muggy Ball (OP09-058)** plays right: your opponent chooses, as the official correction says. Only the text we show is still the old one.
 - **Usopp (P-136)** can give his DON!! only to {Straw Hat Crew} Characters. The card says your {Straw Hat Crew} Leader or any one of your Characters.
 - **I'd Never Shoot You!!!! (OP08-017)** can't choose a Leader for its −1000 power, though the card says it can.
@@ -106,14 +116,14 @@ Fourteen other promo cards were compared with the publisher's text on 2026-12-21
 X Calibur (OP11-020) plays exactly as printed. Only our text file held the words of another card.
 
 **Where the rules aren't clear, so your decision doesn't settle it:**
-- **Events you can't pay for: settled by the official answers** (OP01-055, OP01-089, OP18-117, OP12-016 to -019). You may always use the Event: you pay its cost and it goes to the trash. Its effect only happens if you can pay the effect's own price; otherwise nothing happens. Our engine still refuses some of these Events and will be changed to allow them.
+- **Events you can't pay for: settled by the official answers** (OP01-055, OP01-089, OP18-117, OP12-016 to -019). You may always use the Event: you pay its cost and it goes to the trash. Its effect only happens if you can pay the effect's own price; otherwise nothing happens. Since the seventh update our engine allows them all, the three Rayleigh Events too, as you decided on 2026-12-23.
 - **Carrot (OP08-021)** with no {Minks} Character: the sim lets you press her ability for nothing. Ours doesn't show the button. The rules say nothing about it.
 
 **One change your decision brings:** if a card asks "if you have a [name]", a Character with that name counts even at negative power. The sim doesn't count it, and until now ours followed the sim (nine cards, among them Gaimon EB02-012).
 
-**Coming with the next update: 32 cards** that were proven in the sim games and that play as printed, among them the Leaders Doflamingo (OP14-060) and Teach (OP16-080), and Scotch, Octoballoon and This Kingdom is Doomed. Two of them do a little less than their card in rare moments: This Kingdom is Doomed (OP18-058) can't put your own Character at the bottom of the deck, and Sentomaru's [Trigger] (OP12-104) must K.O. when it can. Both get corrected later, like the others. Going Merry (EB02-041) and Shanks (OP17-022) were proven too, but in games that now stop earlier because of a corrected card, so they wait for the next sim games.
+**Coming with the next update: 32 cards** that were proven in the sim games and that play as printed, among them the Leaders Doflamingo (OP14-060) and Teach (OP16-080), and Scotch, Octoballoon and This Kingdom is Doomed. Two of them do a little less than their card in rare moments: This Kingdom is Doomed (OP18-058) can't put your own Character at the bottom of the deck, and Sentomaru's [Trigger] (OP12-104) must K.O. when it can. Both are corrected in the seventh update. Going Merry (EB02-041) and Shanks (OP17-022) were proven too, but in games that now stop earlier because of a corrected card, so they wait for the next sim games.
 
-**Locked by name** (`engine/cards/held-back.txt`, 35 cards), because a hidden card could show or a price could be wrong. Among them OP08-054, OP10-058 and Saint Shamrock (OP18-119).
+**Locked by name** (`engine/cards/held-back.txt`, 37 cards), because a hidden card could show or a price could be wrong. Among them OP08-054, OP10-058 and Saint Shamrock (OP18-119).
 
 ## Choices I made that you can change
 
@@ -133,6 +143,6 @@ X Calibur (OP11-020) plays exactly as printed. Only our text file held the words
 
 ## What comes next
 
-- **The new playing page** waits for your look, whenever you have time: ten pictures with real cards in `docs/superpowers/specs/2026-12-20-playing-page-pictures/`. It isn't finished or approved before that.
-- **More cards, built and waiting for sim games:** the Life cards (91 cards), wave 6 with Double Attack and saving Characters in battle (103 cards), and the first 38 cards the sim keeps in an older format. **1,200 more games (about 35 minutes) should prove about 180 cards,** likely between 165 and 195; tested on last night's games, this estimate was off by 7. Another 20 games try out the older-format cards, and up to 180 more would prove them. New recordings need your word.
+- **The new playing page:** you approved its look on 2026-12-23. It is being built now, with the warning before an Event that would do nothing, then reviewed. It isn't in your app until then.
+- **More cards: wave 7,** the next round of cards, with the word fixes above. Trouble Archipelago (OP03-072) needs one more sim game; new recordings need your word.
 - **Your alternate card pictures,** one per card, Leaders included, come after the cards.

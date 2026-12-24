@@ -125,10 +125,10 @@ fn an_event_used_from_the_hand_ends_in_the_trash() {
 }
 
 /// OP10-039 pays for itself in a first step that asks for an {ODYSSEY} Leader. With another Leader
-/// the sim skips that step, so the Event would be played unpaid and stay in the hand: it isn't
-/// offered then. With an {ODYSSEY} Leader it is, and it is trashed.
+/// the sim skips that step and the Event stays in the hand, unpaid. The engine offers it to both and trashes
+/// it whichever the Leader (OP01-089's answer: it can be activated, and nothing happens).
 #[test]
-fn an_event_that_needs_a_type_of_leader_is_offered_only_to_it() {
+fn an_event_that_needs_a_type_of_leader_is_offered_to_every_leader() {
     let db = set_db("1.46b");
     let (mut yes, mut no) = (None, None);
     for i in 0..db.len() as u16 {
@@ -140,7 +140,7 @@ fn an_event_that_needs_a_type_of_leader_is_offered_only_to_it() {
         }
     }
     let (yes, no) = (yes.expect("an {ODYSSEY} Leader"), no.expect("another Leader"));
-    for (lead, offered) in [(&yes, true), (&no, false)] {
+    for (lead, offered) in [(&yes, true), (&no, true)] {
         let g = Scenario::new(db.clone(), [lead, "OP17-039"]).turn(5, Seat::P0)
             .deck(Seat::P0, &[F; 10]).deck(Seat::P1, &[F; 10]).life(Seat::P0, &[F; 3]).life(Seat::P1, &[F; 3])
             .hand(Seat::P0, &["OP10-039", F]).don(Seat::P0, 5, 0, 5).don(Seat::P1, 3, 0, 7).build();

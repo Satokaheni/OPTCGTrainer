@@ -223,7 +223,6 @@ pub const MATCHERS: &[(&str, Matcher)] = &[
     ("D033", d033),
     ("D034", d034),
     ("D035", d035),
-    ("D036", d036),
     ("D037", d037),
     ("D038", d038),
     ("D039", d039),
@@ -253,6 +252,10 @@ pub const MATCHERS: &[(&str, Matcher)] = &[
     ("D072", d072),
     ("D068", crate::by_text::d068),
     ("D069", crate::by_text::d069),
+    ("D075", d075),
+    ("D076", d076),
+    ("D073", crate::by_text::d073),
+    ("D074", crate::by_text::d074),
     ("D053", crate::by_text::d053),
 ];
 
@@ -381,7 +384,7 @@ impl Differences {
     /// An entry that ends the replay of a game where it applies: `left_rules`, D012 and D010 (at the
     /// [Trigger] effect that counts its own card in the trash), whose text says the replay stops there.
     pub fn stops_game(&self, id: &str) -> bool {
-        id == "D012" || id == "D010" || id == "D053" || self.entry(id).is_some_and(|e| e.kind == "left_rules")
+        id == "D012" || id == "D010" || id == "D053" || id == "D074" || self.entry(id).is_some_and(|e| e.kind == "left_rules")
     }
 
     /// The entry that skips recorded decisions the engine never reaches, and how many. An order
@@ -432,7 +435,7 @@ impl Differences {
     /// whatever comes. It reads the decision after an order click, a prompt to the first decision
     /// of another effect card, and (D021) whether the decision is the game's last.
     pub fn skip_recorded_needs(&self, ctx: &MatchCtx) -> Option<usize> {
-        if d041(ctx) || d071(ctx) {
+        if d041(ctx) || d071(ctx) || matches!(ctx.site, Site::RecordedOnly) && d025_unpaid_event(ctx) {
             return Some(ctx.index + 1);
         }
         if dead_button(ctx.rec, ctx.index) || attackers_counter_window(ctx.rec, ctx.index) || block_window_leftover(ctx.rec, ctx.index) {
@@ -595,7 +598,7 @@ fn list<'a>(table: &'a Value, seat: usize, zone: &str) -> &'a [Value] {
 }
 
 pub(crate) const FIELD: [&str; 3] = ["leader", "characters", "stage"];
-const AREAS: [&str; 7] = ["leader", "characters", "stage", "hand", "life", "trash", "deck"];
+pub(crate) const AREAS: [&str; 7] = ["leader", "characters", "stage", "hand", "life", "trash", "deck"];
 
 /// Every card of one area of a seat, the Leader as a list of one.
 pub(crate) fn cards<'a>(table: &'a Value, seat: usize, zone: &str) -> Vec<&'a Value> {
@@ -1483,6 +1486,87 @@ fn d052(_: &MatchCtx) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
+// D075 [DON!! xN] is read again after the "DON!! -N" step returned the DON!! it needed
+
+/// The sim goes on to the step after a "DON!! -N" step of an ability that says [DON!! xN], though the
+/// DON!! given to its own card no longer number N in the recorded table: the official answer on OP10-069
+/// Fighting Fish says there is no K.O. then. The recorded effect is the card's own, at a step after the
+/// "DON!! -N" step, and the engine is not at it: the game stops there, as the sim's goes on in a way the
+/// rules don't allow.
+fn d075(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::WholeDecision) {
+        return false;
+    }
+    let t = ctx.recorded_table;
+    let (Some(uid), Some(step)) = (t["effect"]["card"].as_i64(), t["effect"]["step"].as_u64()) else { return false };
+    if ctx.engine_effect.is_some_and(|e| i64::from(e.card) == uid) {
+        return false;
+    }
+    let Some((_, _, card)) = find_card(t, uid, &FIELD) else { return false };
+    let given = card["don"].as_u64().unwrap_or(0);
+    card["id"].as_str().is_some_and(|id| {
+        actions_of(ctx.db, id).iter().any(|a| {
+            a.proc.don_x > 0
+                && given < u64::from(a.proc.don_x)
+                && a.steps.iter().take(step as usize).any(|s| s.effect.don_minus > 0)
+        })
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// D076 An Event whose condition the Leader fails: the sim doesn't pay it, the engine does
+
+/// The Leader of the recorded table lacks the type an Event's [Main] asks for. Two shapes of the data. (1) The first
+/// step, which pays the Event (OP10-039): the sim lists the Event and, when it is used, skips that step, so the
+/// Event stays in the hand with its DON!! active. The pick before this decision used such an Event, and the
+/// recorded table still holds it in the hand: the engine paid and trashed it (OP01-089's answer), so the game
+/// stops as "left the rules". (2) The [Main]'s own condition (OP08-053): the sim doesn't list the Event, and the
+/// engine does; the listing is excused, and a recorded game never presses it.
+fn d076(ctx: &MatchCtx) -> bool {
+    match &ctx.site {
+        Site::WholeDecision => d076_pressed(ctx),
+        Site::EngineExtra { action } => d076_listed(ctx, action),
+        _ => false,
+    }
+}
+
+fn d076_pressed(ctx: &MatchCtx) -> bool {
+    if ctx.index == 0 {
+        return false;
+    }
+    let prev = &ctx.rec.moves[ctx.index - 1];
+    let Some(chosen) = prev.actions.get(prev.chosen).filter(|a| kind_of(a) == "ability") else { return false };
+    let (Some(uid), Some(choice)) = (chosen["card"].as_i64(), chosen["choice"].as_u64()) else { return false };
+    let before = normalize(&prev.state, ctx.rec.version);
+    let Some((seat, _, card)) = find_card(&before, uid, &["hand"]) else { return false };
+    let Some(def) = card["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else { return false };
+    let Some(first) = def.actions.get(choice as usize).filter(|a| !a.proc.trigger).and_then(|a| a.steps.first()) else { return false };
+    def.kind == optcg_cards::CardKind::Event
+        && first.effect.trash_self
+        && !first.details.leader_category_required.is_empty()
+        && !leader_has_category(ctx, &before, seat, &first.details.leader_category_required)
+        && find_card(ctx.recorded_table, uid, &["hand"]).is_some()
+}
+
+fn d076_listed(ctx: &MatchCtx, action: &Value) -> bool {
+    let (Some(uid), Some(choice)) = (action["card"].as_i64(), action["choice"].as_u64()) else { return false };
+    if kind_of(action) != "ability" {
+        return false;
+    }
+    let t = ctx.recorded_table;
+    let Some((seat, _, card)) = find_card(t, uid, &["hand"]) else { return false };
+    let Some(def) = card["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else { return false };
+    let Some(act) = def.actions.get(choice as usize).filter(|a| !a.proc.trigger) else { return false };
+    // The sim refuses the Event for the Leader's type only when its cost is covered: without the DON!! the
+    // engine's listing is its own slip, not this entry's.
+    let need = u64::from(def.cost.max(0) as u8).max(act.steps.first().map_or(0, |s| u64::from(s.effect.don_tap)));
+    def.kind == optcg_cards::CardKind::Event
+        && !act.proc.leader_category_required.is_empty()
+        && !leader_has_category(ctx, t, seat, &act.proc.leader_category_required)
+        && t["players"][seat]["don_active"].as_u64().unwrap_or(0) >= need
+}
+
+// ---------------------------------------------------------------------------------------------
 // D045 A cost gift until the end of the opponent's next turn is dropped at its owner's end of turn
 
 /// The sim zeroes `iCostChangeToOppEnd` of a Character at its owner's end of turn when a cost change
@@ -2142,8 +2226,64 @@ fn d025(ctx: &MatchCtx) -> bool {
     match &ctx.site {
         Site::RecordedExtra { action } | Site::Forbidden { action } => d025_situation(ctx, action),
         Site::NoEffectPick => d025_opened_and_cancelled(ctx),
+        Site::RecordedOnly => d025_unpaid_event(ctx),
         _ => false,
     }
+}
+
+/// An Event whose price can't be paid is used for nothing (CR 8-5-2): the engine pays its cost, trashes it
+/// and ends it, where the sim opens the effect at the price and asks (Cancel, and the "use" button where the
+/// price is a "use this?"). The question is the owner's own, about an Event of the hand, with nothing chosen
+/// yet, and its price can't be paid in the recorded table, which is counted here from the card's data (DON!!
+/// to return, cards from the top of the deck, cards from the hand). The question and its answer are skipped.
+/// A player who pays part of it leaves the table different from the engine's, which the replay then fails on.
+fn d025_unpaid_event(ctx: &MatchCtx) -> bool {
+    let t = ctx.recorded_table;
+    let (Some(uid), Some(step)) = (t["effect"]["card"].as_i64(), t["effect"]["step"].as_u64()) else { return false };
+    if ctx.engine_effect.is_some_and(|e| i64::from(e.card) == uid) || t["effect"]["targets"].as_array().is_none_or(|x| !x.is_empty()) {
+        return false;
+    }
+    let options = &mv(ctx).actions;
+    let asking = !options.is_empty()
+        && options.len() <= 2
+        && options.iter().any(|a| is_button(a, "Cancel"))
+        && options.iter().all(|a| is_button(a, "Cancel") || is_button(a, "UseV3OnPlay"));
+    let Some((seat, _, card)) = find_card(t, uid, &AREAS) else { return false };
+    let Some(def) = card["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else { return false };
+    if !asking || def.kind != optcg_cards::CardKind::Event || actor_of(t) != seat {
+        return false;
+    }
+    // The recorded effect is in the ability the phase says: a [Main] in the Main Phase (the one the pick before it
+    // opened, if that pick is the card's own press), a [Counter] in the Counter Step. Any other phase, a [Trigger]
+    // question among them, is another ability, whose price this entry doesn't read.
+    let main = phase_of(t) == "PlayerTurn_Action";
+    if !main && phase_of(t) != "Attack_WaitOnCounters" {
+        return false;
+    }
+    let pressed = ctx.index.checked_sub(1).and_then(|i| ctx.rec.moves.get(i)).and_then(|m| m.actions.get(m.chosen));
+    let own = pressed.filter(|a| kind_of(a) == "ability" && a["card"].as_i64() == Some(uid)).and_then(|a| a["choice"].as_u64());
+    let (deck, hand) = (list(t, seat, "deck").len(), list(t, seat, "hand").len());
+    let don = |key: &str| t["players"][seat][key].as_u64().unwrap_or(0) as usize;
+    let given: usize = cards(t, seat, "leader").into_iter().chain(cards(t, seat, "characters")).map(|c| c["don"].as_u64().unwrap_or(0) as usize).sum();
+    let (active, rested) = (don("don_active"), don("don_rested"));
+    let step = step as usize;
+    def.actions
+        .iter()
+        .enumerate()
+        .filter(|(n, a)| if main { a.proc.activate_main && own.is_none_or(|k| k == *n as u64) } else { a.proc.counter && !a.proc.trigger })
+        .map(|(_, a)| a)
+        .any(|a| {
+        (step..(step + 2).min(a.steps.len())).any(|i| {
+            let s = &a.steps[i];
+            let pool = s.targets.first().map_or(0, |t| match (t.don_area_card, t.active_only, t.rested_only) {
+                (false, ..) => 0,
+                (_, true, _) => active,
+                (_, _, true) => rested,
+                _ => active + rested,
+            }) + s.targets.first().filter(|t| t.attached_don && !t.rested_only).map_or(0, |_| given);
+            data_mill_price(a, i) > deck || data_hand_price(a, i) > hand || s.effect.don_minus > 0 && usize::from(s.effect.don_minus) > pool
+        })
+    })
 }
 
 /// The pick here is one `d025_situation` names, and the next decision asks only for Cancel and
@@ -2211,9 +2351,10 @@ fn d025_short_in(ctx: &MatchCtx, table: &Value, action: &Value) -> bool {
     let Some(def) = card["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else {
         return false;
     };
-    // Playing a Character or a Stage from the hand has no price of an ability: only an Event's
-    // [Main], an ability of a card on the field, and a [Counter] Event are the case.
-    if counter && area != "hand" || kind_of(action) == "deploy" && def.kind != optcg_cards::CardKind::Event {
+    // An Event may be used when its price can't be paid, or its condition isn't met, and nothing happens
+    // (CR 8-5-2): no Event is a case of a price. Playing a Character or a Stage from the hand has no price
+    // of an ability either.
+    if def.kind == optcg_cards::CardKind::Event || counter && area != "hand" || kind_of(action) == "deploy" {
         return false;
     }
     let deck = list(table, seat, "deck").len();
@@ -2245,15 +2386,6 @@ fn d025_short_in(ctx: &MatchCtx, table: &Value, action: &Value) -> bool {
                     // "rest this card" as the price, with no [Active] needed by the data: a card
                     // that is rested can't pay it (OP07-058 Isle of Women).
                     || step.effect.rest_self && !a.proc.active && rested_on_field
-                    // An Event that trashes itself in a first step that asks for a type of the
-                    // Leader (OP10-039): with a Leader of another type the sim skips that step, and
-                    // the Event is neither paid nor trashed. The engine doesn't offer it then.
-                    || i == 0
-                        && !counter
-                        && def.kind == optcg_cards::CardKind::Event
-                        && step.effect.trash_self
-                        && !step.details.leader_category_required.is_empty()
-                        && !leader_has_category(ctx, table, seat, &step.details.leader_category_required)
             })
         })
 }
@@ -2596,15 +2728,7 @@ fn d035(ctx: &MatchCtx) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// D036 A gift "until the end of your opponent's next turn" made in the opponent's own turn
 // D037 A price of "DON!! -N" whose step also asks for N on the field
-
-/// No recording has a card that makes such a gift, so nothing is excused: the first one that does
-/// stops a replay at the end of the turn where the sim has already ended the power or the [Blocker]
-/// (the entry's text says what to look for), and the matcher is written then, from that table.
-fn d036(_: &MatchCtx) -> bool {
-    false
-}
 
 /// No recording has OP09-072 Franky played with fewer than 4 DON!! on the field (it costs 4, so
 /// only another effect plays it so), so nothing is excused yet.

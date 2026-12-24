@@ -4082,12 +4082,14 @@ fn a_long_name_is_cut_and_stays_on_one_line() {
                 b.name
             );
             assert!(r.height() < 20.0, "{}: the name is on one line, {} tall", b.name, r.height());
-            if b.name.chars().count() > 24 {
-                assert!(shown.ends_with('\u{2026}'), "{}: cut as {shown:?}", b.name);
+            // A name is cut where it doesn't fit: a printed name made of dots ("Fo...llow...Me...") is narrow
+            // and may stay whole at more than 24 characters, and then it fits (asserted above).
+            if shown.ends_with('\u{2026}') {
+                assert!(b.name.chars().count() > 24, "{}: cut as {shown:?}", b.name);
                 assert!(shown.chars().count() < b.name.chars().count());
                 cut += 1;
             } else {
-                assert_eq!(shown, b.name, "a short name is whole");
+                assert_eq!(shown, b.name, "a name that isn't cut is whole");
             }
             let first = first_move(&mut app).min;
             assert!(first_move_at.is_none_or(|f: Vec2| (f - first).abs().max_element() <= 0.5));

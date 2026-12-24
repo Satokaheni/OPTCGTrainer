@@ -40,7 +40,10 @@ pub enum Color {
 #[derive(Clone, Debug)]
 pub struct CardDef {
     pub id: String,
+    /// The card's name in print, which the engine compares and shows ([`crate::names`]).
     pub name: String,
+    /// The name the sim's data spells for it: one printed name may have several.
+    pub data_name: String,
     pub kind: CardKind,
     pub cost: i8,
     pub power: i32,
@@ -57,6 +60,11 @@ pub struct CardDef {
     /// A card that follows its printed text where the sim's data says something else
     /// ([`crate::by_text`]): the sim's own actions, converted. `None` for every other card.
     pub sim_actions: Option<Vec<v3::Action>>,
+    /// A card whose types or attributes follow its printed text: the sim's own. `None` for every other.
+    pub sim_card: Option<SimCard>,
+    /// The names its targets ask for, spelled as the sim's data has them, before the printed names replaced
+    /// them ([`crate::names`]). Only targets that name a card are listed.
+    pub sim_names: Vec<SimNames>,
     /// The card has old-format `cardActions` and no V3 actions.
     pub legacy_only: bool,
     /// The card has old-format `cardActions`, translated by [`crate::legacy`] when it is pinned.
@@ -67,6 +75,24 @@ pub struct CardDef {
     /// Its id is on its set's tested list: recorded sim games that use it replay in the engine. A
     /// synthetic test card has no sim to be tested against, so it counts as tested.
     pub tested: bool,
+}
+
+/// The types and attributes the sim's data gives a card that follows its printed text instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SimCard {
+    pub categories: Vec<u16>,
+    pub attributes: Vec<u8>,
+}
+
+/// What one target of an ability asks for by name, in the sim's own spelling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SimNames {
+    pub action: usize,
+    pub step: usize,
+    pub target: usize,
+    pub only: Vec<String>,
+    pub not: Vec<String>,
+    pub overrides: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -213,12 +239,17 @@ fn parse_card(dump_name: &str, n: usize, line: &str) -> Result<CardDef, LoadErro
         .map(|&c| color_of(c).ok_or_else(|| fail(format!("cardColors {c}"))))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut attributes = vec![raw.strike_type];
-    for t in raw.extra_strike_types {
-        if !attributes.contains(&t) {
-            attributes.push(t);
+    let attributes_of = |strike_type: u8, extra: &[u8]| {
+        let mut attributes = vec![strike_type];
+        for &t in extra {
+            if !attributes.contains(&t) {
+                attributes.push(t);
+            }
         }
-    }
+        attributes
+    };
+    let mut attributes = attributes_of(raw.strike_type, &raw.extra_strike_types);
+    let mut categories = raw.categories.clone();
 
     let legacy_only = !raw.legacy_actions.is_empty();
     let mut unsupported = BTreeSet::new();
@@ -236,8 +267,16 @@ fn parse_card(dump_name: &str, n: usize, line: &str) -> Result<CardDef, LoadErro
         actions.push(action);
         unsupported.extend(missing);
     }
+    let mut sim_card = None;
     if let Some(corrected) = corrected {
         unsupported.extend(corrected.refused);
+        if let Some(card) = &corrected.card {
+            sim_card = Some(SimCard { categories: categories.clone(), attributes: attributes.clone() });
+            let list = |key: &str| -> Vec<u64> { card[key].as_array().map(|l| l.iter().filter_map(Value::as_u64).collect()).unwrap_or_default() };
+            categories = list("cardCategories").into_iter().filter_map(|n| u16::try_from(n).ok()).collect();
+            let extra: Vec<u8> = list("extraStrikeTypes").into_iter().filter_map(|n| u8::try_from(n).ok()).collect();
+            attributes = attributes_of(card["strikeType"].as_u64().and_then(|n| u8::try_from(n).ok()).unwrap_or(raw.strike_type), &extra);
+        }
         if let Some(sim) = corrected.sim {
             let mut converted = Vec::with_capacity(sim.len());
             for raw_action in &sim {
@@ -269,6 +308,7 @@ fn parse_card(dump_name: &str, n: usize, line: &str) -> Result<CardDef, LoadErro
     }
     Ok(CardDef {
         id: id.to_owned(),
+        data_name: raw.name.clone(),
         name: raw.name,
         kind,
         cost: raw.cost,
@@ -276,11 +316,13 @@ fn parse_card(dump_name: &str, n: usize, line: &str) -> Result<CardDef, LoadErro
         counter: raw.counter,
         life: raw.life,
         colors,
-        categories: raw.categories,
+        categories,
         attributes,
         extra_names: raw.extra_names,
         block_override: raw.block_override,
         sim_actions,
+        sim_card,
+        sim_names: Vec::new(),
         legacy_only: legacy_only && actions.is_empty(),
         legacy: legacy_only,
         actions,
@@ -398,6 +440,7 @@ impl CardDb {
             def.tested = matches!(tested, Tested::All) || listed.contains(def.id.as_str());
             defs.push(def);
         }
+        crate::names::print_names(&mut defs);
         Ok(CardDb { defs, by_id, version: String::new(), set: String::new(), rules: Rules::default() })
     }
 
@@ -410,6 +453,10 @@ impl CardDb {
             .map(|d| match &d.sim_actions {
                 Some(sim) => CardDef { actions: sim.clone(), sim_actions: None, ..d.clone() },
                 None => d.clone(),
+            })
+            .map(|d| match &d.sim_card {
+                Some(sim) => CardDef { categories: sim.categories.clone(), attributes: sim.attributes.clone(), sim_card: None, ..d },
+                None => d,
             })
             .collect();
         CardDb { defs, by_id: self.by_id.clone(), version: self.version.clone(), set: self.set.clone(), rules: self.rules.clone() }

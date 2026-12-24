@@ -146,7 +146,7 @@ fn tray_shows_the_look() {
     assert_eq!(tray.cards.len(), 4);
     assert_eq!(
         b.resolving.map(|c| c.name),
-        Some("Mr. 3 (Galdino)".to_owned()),
+        Some("Mr.3(Galdino)".to_owned()),
         "the effect's source is named"
     );
 

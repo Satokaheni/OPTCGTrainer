@@ -214,6 +214,7 @@ pub fn acting_effect(action: &v3::Action, i: usize) -> v3::Effect {
     let mut rest = step.effect.clone();
     if !action.proc.passive {
         rest.immune_to_noncombat = false;
+        rest.by_text_immune_to_opp_ko = false;
     }
     if is_idle(action, i, "Rest") {
         rest.rest = false;

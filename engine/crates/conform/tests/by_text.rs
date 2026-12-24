@@ -8,6 +8,7 @@ use std::path::Path;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use optcg_cards::testing::set_db;
+use optcg_conform::differences::{EngineEffect, MatchCtx, Site};
 use optcg_conform::load::{RecordedGame, load_games};
 use optcg_conform::replay::{GameReport, ReplayOptions, replay};
 use serde_json::{Value, json};
@@ -30,7 +31,7 @@ fn doctored(name: &str, edit: impl Fn(&mut Value)) -> RecordedGame {
     std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(std::fs::File::open(&path).expect("fixture")), &mut text).expect("gzip");
     let mut game: Value = serde_json::from_str(&text).expect("json");
     edit(&mut game);
-    let out = std::env::temp_dir().join(format!("bytext-{name}-{}.json.gz", std::process::id()));
+    let out = std::env::temp_dir().join(format!("bytext-{name}-{}-{:?}.json.gz", std::process::id(), std::thread::current().id()));
     let mut gz = GzEncoder::new(std::fs::File::create(&out).expect("temp file"), Compression::fast());
     gz.write_all(game.to_string().as_bytes()).expect("write");
     gz.finish().expect("finish");
@@ -266,19 +267,315 @@ fn a_difference_made_by_another_card_is_not_the_stopped_cards() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Round 2: more cards by their text (D068, D069, D073, D074, D075) and the Event used for nothing (D025)
+
+/// The nine "Your Leader gains ...", OP10-028, OP07-006 and OP07-055: the sim lists a button that declines (or
+/// ends the effect early), the words don't have it, and the player pressed it: the game leaves the rules there.
+/// Game, decision: OP18-057 2427 at 55, OP10-028 2155 at 16, OP07-006 2164 at 204, OP07-055 3359 at 98.
+#[test]
+fn a_way_out_the_sim_lists_and_the_player_took_ends_the_replay() {
+    for (name, at) in [("gains-2427", 55), ("momonosuke-2155", 16), ("sterry-2164", 204), ("snake-3359", 98)] {
+        let report = run(&fixture(name));
+        no_failure(&report);
+        assert_eq!(report.left_rules, Some((at, "D068".to_owned())), "{name}");
+    }
+}
+
+/// The same game with an option the sim never had, listed beside the extra button: the twin on the sim's cards
+/// no longer gives the recorded decision, and nothing excuses it.
+#[test]
+fn the_same_way_out_with_another_difference_is_still_a_failure() {
+    let game = doctored("gains-2427", |g| {
+        g["moves"][55]["actions"].as_array_mut().unwrap().push(json!({"kind": "click", "card": 99999}));
+    });
+    assert_eq!(failure_at(&run(&game)).0, 55);
+}
+
+/// OP07-042 Moria: the sim asks for the replacement under a Leader that isn't {The Seven Warlords of the Sea}
+/// (game 864, decision 129). The words don't ask it, and the game leaves the rules there.
+#[test]
+fn a_replacement_the_sim_asks_for_and_the_words_do_not_ends_the_replay() {
+    let report = run(&fixture("moria-864"));
+    no_failure(&report);
+    assert_eq!(report.left_rules, Some((129, "D069".to_owned())));
+}
+
+/// EB05-040 with no active DON!! to return, game 2431, decision 7: an Event is used for nothing, the engine pays
+/// it and ends it, and the sim asks the player (Cancel). The question and the Cancel are skipped.
+#[test]
+fn an_event_used_for_nothing_that_the_sim_asks_about_is_skipped() {
+    let report = run(&fixture("pistol-2431"));
+    no_failure(&report);
+    assert_eq!(report.left_rules, None);
+    assert!(report.excused.get("D025").copied().unwrap_or(0) >= 1, "{:?}", report.excused);
+}
+
+/// The same as the option path, for the look list the sim shows (kurei-252, decision 228): ST38-010's spelling is
+/// the one the sim's "other than" misses, so the sim lists it; EB01-061's is the one it names, so the sim would
+/// leave it out too. The engine's look is without the card in each case.
+#[test]
+fn a_look_list_card_of_the_sims_own_spelling_is_not_excused() {
+    let game = fixture("kurei-252");
+    let db = set_db("1.46b");
+    let effect = EngineEffect { card: -380, card_id: "OP14-091".to_owned(), action: 0, step: 1, targets: Vec::new() };
+    let excused = |id: &str| {
+        let mut rec = optcg_simfmt::normalize(&game.moves[228].state, game.version);
+        rec = serde_json::from_str(&rec.to_string().replace("\"ST38-010\"", &format!("\"{id}\""))).expect("json");
+        let mut eng = rec.clone();
+        eng["shown"] = json!([]);
+        let ctx = MatchCtx {
+            db: &db,
+            rec: &game,
+            index: 228,
+            recorded_table: &rec,
+            engine_table: &eng,
+            engine_options: &[],
+            engine_effect: Some(&effect),
+            resolving_trigger: None,
+            outcome: None,
+            ordering: None,
+            battle_boosts: &[],
+            trigger_trash: &[],
+            sim_line: false,
+            names_line: false,
+            site: Site::Table,
+        };
+        diffs().excuse(&ctx) == Some("D073")
+    };
+    assert!(excused("ST38-010"), "the other spelling is the sim's miss");
+    assert!(!excused("EB01-061"), "the sim's own spelling names it, so the sim leaves it out too");
+    assert!(!excused("OP15-029"), "a card of another name");
+}
+
+/// D025's skip of a question about an Event that is used for nothing reads the ability the recorded effect is in: a
+/// [Counter] question in the Counter Step, a [Main] one in the Main Phase. A [Trigger] question of OP07-076, whose
+/// [Counter] has a price the table can't pay, is another question and is not skipped. Game 2431, decision 7, with
+/// the Event swapped for OP07-076 (one DON!! to return, none on the field).
+#[test]
+fn a_trigger_question_is_not_skipped_for_the_price_of_a_counter() {
+    let game = fixture("pistol-2431");
+    let db = set_db("1.46b");
+    let skipped = |card: &str, phase: &str| {
+        let mut table = optcg_simfmt::normalize(&game.moves[7].state, game.version);
+        let text = table.to_string().replace("\"EB05-040\"", &format!("\"{card}\""));
+        table = serde_json::from_str(&text).expect("json");
+        table["phase"] = json!(phase);
+        for player in table["players"].as_array_mut().expect("players") {
+            player["don_active"] = json!(0);
+            player["don_rested"] = json!(0);
+            player["leader"]["don"] = json!(0);
+            for card in player["characters"].as_array_mut().into_iter().flatten() {
+                card["don"] = json!(0);
+            }
+        }
+        let ctx = MatchCtx {
+            db: &db,
+            rec: &game,
+            index: 7,
+            recorded_table: &table,
+            engine_table: &table,
+            engine_options: &[],
+            engine_effect: None,
+            resolving_trigger: None,
+            outcome: None,
+            ordering: None,
+            battle_boosts: &[],
+            trigger_trash: &[],
+            sim_line: false,
+            names_line: false,
+            site: Site::RecordedOnly,
+        };
+        diffs().excuse(&ctx) == Some("D025")
+    };
+    assert!(skipped("EB05-040", "PlayerTurn_Action"), "the recorded case");
+    assert!(skipped("OP07-076", "Attack_WaitOnCounters"), "its own [Counter] question");
+    assert!(!skipped("OP07-076", "Life_ActivateTrigger"), "a [Trigger] question is no [Counter] question");
+}
+
+/// OP08-053 asks for a Leader whose type includes "Whitebeard Pirates" in the [Main] itself, so the sim's offer check
+/// refuses it under another Leader and the engine lists it (D076). Under a Whitebeard Leader the sim lists it too.
+#[test]
+fn an_event_listed_by_the_engine_only_for_the_wrong_leader_is_excused() {
+    let game = fixture("pistol-2431");
+    let db = set_db("1.46b");
+    let whitebeard = (0..db.len() as u16)
+        .map(|i| db.def(optcg_cards::CardIdx(i)))
+        .find(|d| d.kind == optcg_cards::CardKind::Leader && d.categories.iter().any(|c| [54, 60, 38].contains(c)))
+        .expect("a Whitebeard Leader")
+        .id
+        .clone();
+    let action = json!({"kind": "ability", "choice": 0, "card": 250});
+    let excused = |leader: &str, active: u64| {
+        let mut table = optcg_simfmt::normalize(&game.moves[7].state, game.version);
+        table["players"][0]["don_active"] = json!(active);
+        let hand = table["players"][0]["hand"].as_array_mut().expect("hand");
+        let card = hand.iter_mut().find(|c| c["uid"] == 250).expect("the card");
+        card["id"] = json!("OP08-053");
+        table["players"][0]["leader"]["id"] = json!(leader);
+        let ctx = MatchCtx {
+            db: &db,
+            rec: &game,
+            index: 7,
+            recorded_table: &table,
+            engine_table: &table,
+            engine_options: &[],
+            engine_effect: None,
+            resolving_trigger: None,
+            outcome: None,
+            ordering: None,
+            battle_boosts: &[],
+            trigger_trash: &[],
+            sim_line: false,
+            names_line: false,
+            site: Site::EngineExtra { action: &action },
+        };
+        diffs().excuse(&ctx) == Some("D076")
+    };
+    assert!(excused("OP16-060", 1), "no Whitebeard type: the sim doesn't list it");
+    assert!(!excused("OP16-060", 0), "no active DON!! for its cost: the engine's listing is its own slip");
+    assert!(!excused(&whitebeard, 1), "a Whitebeard Leader: the sim lists it, nothing is excused");
+}
+
+/// OP10-039 in the hand under a Leader without the {ODYSSEY} type is listed by the sim and the engine alike, and
+/// an Event is used whatever its conditions say (OP01-089's answer). The sim leaves it unpaid in the hand where
+/// the engine pays and trashes it, so the game leaves the rules at the decision after the press (D076).
+#[test]
+fn an_event_the_sim_leaves_unpaid_for_the_wrong_leader_ends_the_replay() {
+    let report = run(&fixture("tiger-2447"));
+    no_failure(&report);
+    assert_eq!(report.left_rules, Some((164, "D076".to_owned())));
+}
+
+/// The same press with a Leader that has the type is no case: the sim pays the Event too. The fixture with the
+/// Event's Leader given the type is not a game the recording holds, so the entry's own matcher is asked:
+/// a table where the Event has left the hand is no case.
+#[test]
+fn a_press_that_paid_the_event_is_not_d076() {
+    let game = fixture("tiger-2447");
+    let report = run(&game);
+    let (at, _) = report.left_rules.expect("the game leaves the rules");
+    let at = at as usize;
+    let mut table = optcg_simfmt::normalize(&game.moves[at].state, game.version);
+    let press = &game.moves[at - 1];
+    let card = press.actions[press.chosen]["card"].as_i64().expect("the pressed card");
+    let (seat, _, _) = (0..2).find_map(|s| table["players"][s]["hand"].as_array().and_then(|h| h.iter().find(|c| c["uid"] == card)).map(|c| (s, 0, c.clone()))).expect("the Event is in the hand");
+    let hand = table["players"][seat]["hand"].as_array_mut().unwrap();
+    let c = hand.remove(hand.iter().position(|c| c["uid"] == card).unwrap());
+    table["players"][seat]["trash"].as_array_mut().unwrap().push(c);
+    let db = set_db("1.46b");
+    let ctx = MatchCtx {
+        db: &db,
+        rec: &game,
+        index: at,
+        recorded_table: &table,
+        engine_table: &table,
+        engine_options: &[],
+        engine_effect: None,
+        resolving_trigger: None,
+        outcome: None,
+        ordering: None,
+        battle_boosts: &[],
+        trigger_trash: &[],
+        sim_line: false,
+        names_line: false,
+        site: Site::WholeDecision,
+    };
+    assert_ne!(diffs().excuse(&ctx), Some("D076"), "the Event was paid and is in the trash");
+}
+
+/// OP10-081 Usopp: "trash 2 cards from the top of your deck", the data's 1 (game 42 of the third run, decision 36).
+/// The engine's deck is a card short of the recording's: the game leaves the rules there.
+#[test]
+fn a_card_the_words_trash_and_the_data_does_not_ends_the_replay() {
+    let report = run(&fixture("usopp-42"));
+    no_failure(&report);
+    assert_eq!(report.left_rules, Some((36, "D074".to_owned())));
+}
+
+/// OP14-091 Mr.2.Bon.Kurei(Bentham) and ST38-010: one printed name the sim spells two ways. The sim's look
+/// lists the other card, which the words leave out ("other than [Mr.2.Bon.Kurei(Bentham)]").
+#[test]
+fn a_card_of_the_same_printed_name_in_the_sims_look_is_excused() {
+    let report = run(&fixture("kurei-252"));
+    no_failure(&report);
+    assert!(report.excused.get("D073").copied().unwrap_or(0) >= 1, "{:?}", report.excused);
+}
+
+/// D073 excuses the sim's look only where the sim's spelling really misses the card: ST38-010 ("Mr. 2 Bon Kurei
+/// (Bentham)") is not the spelling of OP14-091's "other than" in the sim's data ("Mr. 2 Bon Clay (Bentham)"), and
+/// EB01-061 is. The same decision with EB01-061 in the look is not excused: the sim would have left it out too.
+#[test]
+fn a_card_the_sims_own_spelling_names_is_not_excused() {
+    let game = fixture("kurei-252");
+    let last = 228;
+    let db = set_db("1.46b");
+    let effect = EngineEffect { card: -380, card_id: "OP14-091".to_owned(), action: 0, step: 1, targets: Vec::new() };
+    let action = json!({"kind": "click", "card": -350});
+    let excused = |id: &str| {
+        let mut table = optcg_simfmt::normalize(&game.moves[last].state, game.version);
+        let text = table.to_string().replace("\"ST38-010\"", &format!("\"{id}\""));
+        table = serde_json::from_str(&text).expect("json");
+        let ctx = MatchCtx {
+            db: &db,
+            rec: &game,
+            index: last,
+            recorded_table: &table,
+            engine_table: &table,
+            engine_options: &[],
+            engine_effect: Some(&effect),
+            resolving_trigger: None,
+            outcome: None,
+            ordering: None,
+            battle_boosts: &[],
+            trigger_trash: &[],
+            sim_line: false,
+            names_line: false,
+            site: Site::RecordedExtra { action: &action },
+        };
+        let who = diffs().excuse(&ctx);
+        who == Some("D073")
+    };
+    assert!(excused("ST38-010"), "the other spelling is the sim's miss");
+    assert!(!excused("EB01-061"), "the sim's own spelling names it, so the sim leaves it out too");
+}
+
+/// OP10-069 Fighting Fish returned the DON!! given to it and the sim goes on to the K.O.: the answer says no K.O.
+/// (game 2132, decision 130).
+#[test]
+fn a_ko_the_sim_makes_after_the_don_it_needed_went_back_ends_the_replay() {
+    let report = run(&fixture("fish-2132"));
+    no_failure(&report);
+    assert_eq!(report.left_rules, Some((130, "D075".to_owned())));
+    let game = doctored("fish-2132", |g| {
+        let t = &mut g["moves"][130]["state"];
+        let uid = t["effect"]["card"].clone();
+        for seat in 0..2 {
+            for c in t["players"][seat]["characters"].as_array_mut().unwrap() {
+                if c["uid"] == uid {
+                    c["don"] = json!(1);
+                }
+            }
+        }
+    });
+    assert_eq!(failure_at(&run(&game)).0, 130, "with the DON!! still on the card the engine's K.O. is the sim's");
+}
+
+// ---------------------------------------------------------------------------------------------
 // The entries and the file
 
-/// The cards of D068 and D069 are the cards of `by-text.jsonl`, each in one of them.
+/// The cards of D068, D069 and D074 are the cards of `by-text.jsonl`, each in one of them.
 #[test]
 fn the_cards_of_the_entries_are_the_cards_of_the_file() {
     let diffs = diffs();
     let of = |id: &str| -> BTreeSet<String> { diffs.entry(id).expect(id).cards.iter().cloned().collect() };
-    let (a, b) = (of("D068"), of("D069"));
-    assert!(a.is_disjoint(&b));
+    let (a, b, c) = (of("D068"), of("D069"), of("D074"));
+    assert!(a.is_disjoint(&b) && a.is_disjoint(&c) && b.is_disjoint(&c));
     let file: BTreeSet<String> = optcg_cards::by_text::lines().ids().map(str::to_owned).collect();
-    assert_eq!(a.union(&b).cloned().collect::<BTreeSet<_>>(), file);
+    assert_eq!(a.union(&b).chain(&c).cloned().collect::<BTreeSet<_>>(), file);
     assert_eq!(diffs.entry("D068").unwrap().kind, "offered_not_allowed");
     assert_eq!(diffs.entry("D069").unwrap().kind, "left_rules");
+    assert_eq!(diffs.entry("D074").unwrap().kind, "card_fix");
+    assert_eq!(diffs.entry("D073").unwrap().kind, "rule_fix");
     assert!(diffs.stops_game("D069") && diffs.stops_game("D053") && !diffs.stops_game("D068"));
     assert_eq!(diffs.entry("D053").unwrap().kind, "rule_fix");
 }

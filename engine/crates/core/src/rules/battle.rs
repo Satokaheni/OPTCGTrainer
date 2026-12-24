@@ -44,7 +44,6 @@ impl Game {
             + c.power_this_turn
             + c.power_this_battle
             + c.power_to_opp_end
-            + c.power_to_opp_end_later
             + passive
             + self.field_power(uid)
     }
@@ -122,8 +121,7 @@ impl Game {
             + i16::from(change)
             + field
             + i16::from(c.cost_change)
-            + i16::from(c.cost_to_opp_end)
-            + i16::from(c.cost_to_opp_end_later);
+            + i16::from(c.cost_to_opp_end);
         total.clamp(0, i16::from(i8::MAX)) as i8
     }
 
@@ -230,13 +228,13 @@ impl Game {
     /// 9366).
     fn legal_targets(&self, attacker: Uid) -> Vec<Uid> {
         let c = self.card(attacker);
-        let only = self.only_attackable_name(c.owner.other());
+        let only = self.only_attackable_names(c.owner.other());
         let leader_barred = c.sick && !has_rush(self, attacker);
         self.reachable_targets(attacker)
             .into_iter()
             .filter(|&t| {
                 let leader = self.kind_of(t) == CardKind::Leader;
-                !(leader && leader_barred) && only.is_none_or(|name| !leader && self.name(t) == name)
+                !(leader && leader_barred) && (only.is_empty() || !leader && only.contains(&self.name(t)))
             })
             .collect()
     }
@@ -273,7 +271,7 @@ impl Game {
     /// 4551), and its own abilities that rest it can't be paid (`CanUseV3ActionStep` 3779).
     pub fn cant_rest(&self, uid: Uid) -> bool {
         let c = self.card(uid);
-        c.cant_rest || c.cant_rest_later
+        c.cant_rest
     }
 
     fn name(&self, uid: Uid) -> &str {
@@ -292,7 +290,7 @@ impl Game {
         let defending = self.card(target).owner;
         let mut d = Decision::new(defending, Phase::Blocker);
         d.offer(NO_BLOCKER, "Don't block");
-        if self.card(attacker).unblockable {
+        if self.card(attacker).unblockable || self.card(attacker).unblockable_battle {
             return d;
         }
         // CR 10-1-4-1: "one of your other cards", so not the card being attacked.
@@ -335,11 +333,7 @@ impl Game {
                 .actions
                 .iter()
                 .enumerate()
-                .any(|(i, a)| {
-                    a.proc.counter
-                        && self.can_use_action(uid, i as u8)
-                        && !self.event_cannot_start(uid, i as u8)
-                })
+                .any(|(i, a)| a.proc.counter && self.can_use_action(uid, i as u8) && self.event_don_covered(uid, a))
     }
 
     /// CR 7-1-1-1: resting the attacker declares the attack.
@@ -425,6 +419,7 @@ impl Game {
     pub(crate) fn end_battle(&mut self, ev: &mut Vec<Event>) {
         for c in &mut self.cards {
             c.power_this_battle = 0;
+            c.unblockable_battle = false;
         }
         self.step = Step::Main;
         ev.push(Event::BattleEnded);

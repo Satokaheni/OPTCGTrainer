@@ -69,7 +69,7 @@ fn a_card_put_on_top_of_the_deck_is_asked_in_plain_words() {
     act(&mut g, Action::Activate { card: teach, choice: 0 });
     assert_eq!(
         line(&g, P0).as_deref(),
-        Some("Marshall D. Teach's effect, step 1 of 3: place 1 card at the top of your deck from your hand.")
+        Some("Marshall.D.Teach's effect, step 1 of 3: place 1 card at the top of your deck from your hand.")
     );
     assert_eq!(labels(&g, P0), ["Don't use it", "Place Crocus at the top of your deck"]);
 }

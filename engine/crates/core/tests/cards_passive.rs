@@ -375,6 +375,21 @@ fn card_op17_044_rested_john_is_the_only_attack_target() {
     );
 }
 
+/// The official answer on OP17-044 (OP17 Q&A): with P-067 Eustass "Captain" Kid rested too, under
+/// a Rocks Pirates Leader, the opponent may attack either of them, and nothing else.
+#[test]
+fn card_op17_044_with_p_067_both_can_be_attacked() {
+    let mut g = base([BUGGY, ROCKS])
+        .field(P0, &[HINA])
+        .rested_field(P1, &[FILLER, "OP17-044", "P-067"])
+        .build();
+    let hina = uid(&g, P0, ZoneKind::Characters, HINA);
+    act(&mut g, Action::Attack(hina));
+    let (john, kid) = (uid(&g, P1, ZoneKind::Characters, "OP17-044"), uid(&g, P1, ZoneKind::Characters, "P-067"));
+    assert_eq!(sorted(&g.decision().options), picks_and(&[], &[john, kid]));
+    assert_eq!(g.why_not(&Action::Pick(leader(&g, P1))).map(|w| w.rule), Some("only_attack_name"));
+}
+
 /// `data/card_text.jsonl:2264`, OP17-044: "[Activate: Main] You may rest this Character: Draw 1
 /// card and trash 1 card from your hand."
 #[test]

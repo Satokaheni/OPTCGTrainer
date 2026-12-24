@@ -71,7 +71,7 @@ fn the_opponents_part_of_an_effect_still_names_the_card_before() {
 /// target.
 #[test]
 fn a_replacement_for_its_own_card_names_no_target() {
-    let mut g = base(["OP17-039", "OP09-042"])
+    let mut g = base(["OP17-039", "OP06-080"])
         .hand(P0, &["ST03-009"])
         .field(P1, &["OP07-042", FILLER])
         .build();

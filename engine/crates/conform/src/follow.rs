@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use optcg_cards::{CardDb, check_deck, check_pieces, parse_deck};
 use optcg_core::import::card_db;
@@ -310,7 +310,7 @@ pub struct Follow {
     diffs: Arc<Differences>,
     setup: FollowSetup,
     /// The decisions synced so far. The newest one's `chosen` is 0 until its pick comes.
-    rec: RecordedGame,
+    rec: Arc<RecordedGame>,
     /// The newest decision's pick has come.
     picked: bool,
     /// `finish` was called.
@@ -322,6 +322,10 @@ pub struct Follow {
     sim_before: Option<(usize, Box<State>)>,
     /// A deck holds a card that follows its words.
     tracking: bool,
+    /// The cards as the sim has them, made once, for the copy that D069 plays.
+    sim_db: OnceLock<Arc<CardDb>>,
+    /// Whether the same game on the sim's cards gives recorded decision `.0`, once it was asked.
+    sim_line_seen: std::sync::Mutex<Option<(usize, bool)>>,
     /// This is the copy on the sim's own cards, which never asks D069.
     twin: bool,
     /// The entries this call counted, for its status.
@@ -363,9 +367,9 @@ impl Follow {
         let mut report = GameReport::new("", 0, 0);
         report.unsupported = unsupported;
         report.deck_cards = deck_cards;
-        let tracking = report.deck_cards.iter().any(|id| db.idx(id).is_some_and(|c| db.def(c).sim_actions.is_some()));
+        let tracking = report.deck_cards.iter().any(|id| db.idx(id).is_some_and(|c| db.def(c).sim_actions.is_some() || db.def(c).sim_card.is_some()));
         let s = State::new(g, &setup, report, 0);
-        let rec = RecordedGame {
+        let rec = Arc::new(RecordedGame {
             source: String::new(),
             game: 0,
             first: setup.first,
@@ -378,7 +382,7 @@ impl Follow {
             reason: String::new(),
             version: setup.version,
             moves: Vec::new(),
-        };
+        });
         Ok(Follow {
             db,
             diffs,
@@ -389,6 +393,8 @@ impl Follow {
             s,
             undo: None,
             sim_before: None,
+            sim_db: OnceLock::new(),
+            sim_line_seen: std::sync::Mutex::new(None),
             tracking,
             twin: false,
             excused_now: Vec::new(),
@@ -427,6 +433,17 @@ impl Follow {
         self.s.seq
     }
 
+    /// For the test that an undo forgets the kept answer: keeps one.
+    #[cfg(feature = "testing")]
+    pub fn remember_sim_line(&self, decision: usize, answer: bool) {
+        *self.sim_line_seen.lock().expect("the cache") = Some((decision, answer));
+    }
+
+    #[cfg(feature = "testing")]
+    pub fn remembered_sim_line(&self) -> Option<(usize, bool)> {
+        *self.sim_line_seen.lock().expect("the cache")
+    }
+
     /// The decisions synced so far.
     #[cfg(feature = "testing")]
     pub fn recorded(&self) -> &RecordedGame {
@@ -443,7 +460,7 @@ impl Follow {
         let healthy = !self.broken();
         let unpicked = !self.picked && !self.rec.moves.is_empty();
         match read_decision(decision) {
-            Ok(m) => self.rec.moves.push(m),
+            Ok(m) => Arc::make_mut(&mut self.rec).moves.push(m),
             Err(why) => {
                 if healthy {
                     let mm = self.unreadable(self.rec.moves.len(), why);
@@ -469,7 +486,7 @@ impl Follow {
             return Err(FollowError::Broken);
         }
         let at = self.rec.moves.len() - 1;
-        let m = &mut self.rec.moves[at];
+        let m = &mut Arc::make_mut(&mut self.rec).moves[at];
         let key = canon(action);
         m.chosen = m
             .actions
@@ -490,7 +507,7 @@ impl Follow {
         })?;
         let g = import_table(self.db.clone(), &m.state, self.setup.first, self.setup.seed)
             .map_err(|e| FollowError::TableRefused(e.to_string()))?;
-        self.rec.moves.push(m);
+        Arc::make_mut(&mut self.rec).moves.push(m);
         self.picked = false;
         self.ended = false;
         self.undo = None;
@@ -513,8 +530,9 @@ impl Follow {
         let healthy = !self.broken();
         self.ended = true;
         if healthy {
-            self.rec.winner = winner;
-            self.rec.reason = reason.to_owned();
+            let rec = Arc::make_mut(&mut self.rec);
+            rec.winner = winner;
+            rec.reason = reason.to_owned();
             if self.picked {
                 self.advance();
                 if self.s.halt.is_none() {
@@ -992,7 +1010,22 @@ impl Follow {
     }
 
     fn ask(&self, i: usize, t: &Tables, site: Site) -> Option<&'static str> {
-        self.diffs.excuse(&self.ctx(i, t, site))
+        // An option listed by one side only may come from a card that follows its words (D068, D074): the
+        // same game on the sim's own cards, played from before the last pick, then lists what was recorded.
+        // The answer is a property of the decision, so it is asked once: the pick of an option the sim
+        // listed is asked again after the game has moved on.
+        let sim_line = matches!(site, Site::RecordedExtra { .. } | Site::EngineExtra { .. }) && {
+            let mut seen = self.sim_line_seen.lock().expect("the cache");
+            match *seen {
+                Some((at, answer)) if at == i => answer,
+                _ => {
+                    let answer = self.sim_line_matches(i);
+                    *seen = Some((i, answer));
+                    answer
+                }
+            }
+        };
+        self.diffs.excuse(&MatchCtx { sim_line, ..self.ctx(i, t, site) })
     }
 
     /// The engine's cards with power until the end of the battle.
@@ -1091,7 +1124,7 @@ impl Follow {
         if self.twin || pick + 1 != i || self.s.cursor != Cursor::Next(i) {
             return false;
         }
-        let sim = if sim_cards { Arc::new(self.db.as_the_sim()) } else { self.db.clone() };
+        let sim = if sim_cards { self.sim_db.get_or_init(|| Arc::new(self.db.as_the_sim())).clone() } else { self.db.clone() };
         let mut state = (**before).clone();
         state.g.set_db(sim.clone());
         state.g.set_sim_names(sim_names);
@@ -1099,12 +1132,14 @@ impl Follow {
             db: sim,
             diffs: self.diffs.clone(),
             setup: self.setup.clone(),
-            rec: self.rec.clone(),
+            rec: Arc::clone(&self.rec),
             picked: true,
             ended: false,
             s: state,
             undo: None,
             sim_before: None,
+            sim_db: OnceLock::new(),
+            sim_line_seen: std::sync::Mutex::new(None),
             tracking: false,
             twin: true,
             excused_now: Vec::new(),
@@ -1178,8 +1213,12 @@ impl Follow {
                             describe_action(v, &t.rec)
                         ),
                         format!(
-                            "the recording offers {} and the engine doesn't",
-                            describe_action(v, &t.rec)
+                            "the recording offers {} and the engine doesn't{}",
+                            describe_action(v, &t.rec),
+                            from_sim_action_with(&self.s.g, v, don_cards)
+                                .ok()
+                                .and_then(|a| self.s.g.why_not(&a))
+                                .map_or_else(String::new, |w| format!(" (the engine says: {})", w.text))
                         ),
                     );
                 }
@@ -1267,7 +1306,7 @@ impl Follow {
         match self.ask(i, &t, Site::RecordedExtra { action: chosen }) {
             // D025: the sim opened an effect whose price the engine says can't be paid, and the
             // player paid some of it (a pick that cancels was skipped, with its Cancel).
-            Some(id) if self.diffs.stops_game(id) || id == "D025" || id == "D042" || id == "D068" || id == "D070" => {
+            Some(id) if self.diffs.stops_game(id) || id == "D025" || id == "D042" || id == "D068" || id == "D070" || id == "D073" => {
                 self.left_rules(i, id);
                 self.count(id);
                 true
@@ -1662,6 +1701,8 @@ impl Follow {
         };
         if let Some((id, span)) = skip {
             self.s = *undo.before;
+            // The game is back before the picks: a decision asked again is another question.
+            *self.sim_line_seen.lock().expect("the cache") = None;
             self.s.report.total_decisions = self.rec.moves.len() as u32;
             self.skip_picks(i, id, span);
         }

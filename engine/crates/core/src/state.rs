@@ -38,16 +38,9 @@ pub struct CardState {
     /// Added to its cost until the end of the next turn that isn't its owner's (the sim's
     /// `iCostChangeToOppEnd`, which `GetCardCost` 29973 adds to the printed cost).
     pub cost_to_opp_end: i8,
-    /// [`CardState::cost_to_opp_end`] given in a turn that isn't its owner's, as
-    /// `blocker_to_opp_end_later` is for the [Blocker] (D036).
-    pub cost_to_opp_end_later: i8,
     /// It can't be rested until the end of its owner's turn (the sim's `bCantRest`, which
     /// `CheckEndOfTurnActions` 24768 clears at the end of its owner's turn and never earlier).
     pub cant_rest: bool,
-    /// The same mark given in its owner's own turn by a card that says "next turn": it takes the
-    /// place of the mark above when that turn ends, so it lasts through the owner's following one
-    /// (D036).
-    pub cant_rest_later: bool,
     /// How far an effect moved its base power from the printed one, 0 for none, until the next turn
     /// begins (the sim's `cardBasePowerChange`).
     pub base_power_change: i32,
@@ -61,17 +54,9 @@ pub struct CardState {
     /// It has [Blocker] until the end of the next turn that isn't its owner's (the sim's
     /// `bBlockerToOppTurnEnd`).
     pub blocker_to_opp_end: bool,
-    /// The same [Blocker] given in a turn that isn't its owner's: by the words, "until the end of
-    /// your opponent's next turn" is the one after the running turn, so it waits here until that
-    /// turn ends and then takes the place of the mark above (D036; the sim ends it with the
-    /// running turn).
-    pub blocker_to_opp_end_later: bool,
     /// Power added until the end of the next turn that isn't its owner's (the sim's
     /// `cardPowerToOppTurnEnd`, 10024), on top of what the card has this turn and this battle.
     pub power_to_opp_end: i32,
-    /// [`CardState::power_to_opp_end`] given in a turn that isn't its owner's, as
-    /// `blocker_to_opp_end_later` is for the [Blocker].
-    pub power_to_opp_end_later: i32,
     /// On a Leader: its owner's [On Play] effects don't activate until the end of its owner's turn
     /// (the sim's `bNoOnPlayToTurnEnd`).
     pub no_on_play: bool,
@@ -83,6 +68,9 @@ pub struct CardState {
     pub cant_attack: bool,
     /// Can't be blocked until the end of the turn.
     pub unblockable: bool,
+    /// Can't be blocked until the end of the battle (ours: "your opponent cannot activate [Blocker]
+    /// during this battle", OP06-055 Garp).
+    pub unblockable_battle: bool,
     /// It stays as it is in its owner's next Refresh Phase, and then the mark ends (the sim's
     /// `bSkipNextActive`).
     pub frozen: bool,
@@ -114,22 +102,19 @@ impl CardState {
             silenced_to_end: false,
             cost_change: 0,
             cost_to_opp_end: 0,
-            cost_to_opp_end_later: 0,
             cant_rest: false,
-            cant_rest_later: false,
             base_power_change: 0,
             banish: false,
             double_attack: false,
             can_attack_active: false,
             blocker_to_opp_end: false,
-            blocker_to_opp_end_later: false,
             power_to_opp_end: 0,
-            power_to_opp_end_later: 0,
             no_on_play: false,
             power_this_turn: 0,
             power_this_battle: 0,
             cant_attack: false,
             unblockable: false,
+            unblockable_battle: false,
             frozen: false,
             used: 0,
             end_queued: 0,
@@ -512,22 +497,19 @@ impl Game {
         c.silenced_to_end = false;
         c.cost_change = 0;
         c.cost_to_opp_end = 0;
-        c.cost_to_opp_end_later = 0;
         c.cant_rest = false;
-        c.cant_rest_later = false;
         c.base_power_change = 0;
         c.banish = false;
         c.double_attack = false;
         c.can_attack_active = false;
         c.blocker_to_opp_end = false;
-        c.blocker_to_opp_end_later = false;
         c.power_to_opp_end = 0;
-        c.power_to_opp_end_later = 0;
         c.no_on_play = false;
         c.power_this_turn = 0;
         c.power_this_battle = 0;
         c.cant_attack = false;
         c.unblockable = false;
+        c.unblockable_battle = false;
         c.frozen = false;
         c.used = 0;
         c.end_queued = 0;
@@ -619,22 +601,19 @@ impl Game {
                     silenced_to_end,
                     cost_change,
                     cost_to_opp_end,
-                    cost_to_opp_end_later,
                     cant_rest,
-                    cant_rest_later,
                     base_power_change,
                     banish,
                     double_attack,
                     can_attack_active,
                     blocker_to_opp_end,
-                    blocker_to_opp_end_later,
                     power_to_opp_end,
-                    power_to_opp_end_later,
                     no_on_play,
                     power_this_turn,
                     power_this_battle,
                     cant_attack,
                     unblockable,
+                    unblockable_battle,
                     frozen,
                     used,
                     end_queued,
@@ -655,22 +634,19 @@ impl Game {
                     silenced_to_end: *silenced_to_end,
                     cost_change: *cost_change,
                     cost_to_opp_end: *cost_to_opp_end,
-                    cost_to_opp_end_later: *cost_to_opp_end_later,
                     cant_rest: *cant_rest,
-                    cant_rest_later: *cant_rest_later,
                     base_power_change: *base_power_change,
                     banish: *banish,
                     double_attack: *double_attack,
                     can_attack_active: *can_attack_active,
                     blocker_to_opp_end: *blocker_to_opp_end,
-                    blocker_to_opp_end_later: *blocker_to_opp_end_later,
                     power_to_opp_end: *power_to_opp_end,
-                    power_to_opp_end_later: *power_to_opp_end_later,
                     no_on_play: *no_on_play,
                     power_this_turn: *power_this_turn,
                     power_this_battle: *power_this_battle,
                     cant_attack: *cant_attack,
                     unblockable: *unblockable,
+                    unblockable_battle: *unblockable_battle,
                     frozen: *frozen,
                     used: *used,
                     end_queued: *end_queued,
@@ -715,20 +691,17 @@ impl Game {
                                 && c.power_this_battle == 0
                                 && !c.cant_attack
                                 && !c.unblockable
+                                && !c.unblockable_battle
                                 && !c.silenced_to_end
                                 && c.cost_change == 0
                                 && c.cost_to_opp_end == 0
-                                && c.cost_to_opp_end_later == 0
                                 && !c.cant_rest
-                                && !c.cant_rest_later
                                 && c.base_power_change == 0
                                 && !c.banish
                                 && !c.double_attack
                                 && !c.can_attack_active
                                 && !c.blocker_to_opp_end
-                                && !c.blocker_to_opp_end_later
                                 && c.power_to_opp_end == 0
-                                && c.power_to_opp_end_later == 0
                                 && !c.no_on_play,
                             "only cards on the field carry effects on them: {uid}"
                         );

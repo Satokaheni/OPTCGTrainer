@@ -1294,6 +1294,7 @@ fn is_key(event: &Event, batch: &[Event]) -> bool {
         | Event::BattleEnded
         | Event::EffectEnded { .. }
         | Event::PriceUnpaid { .. }
+        | Event::ConditionUnmet { .. }
         | Event::PhaseChanged(_) => false,
     }
 }

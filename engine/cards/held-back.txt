@@ -1,5 +1,12 @@
 # Cards that have every piece and may still not be listed, each with the reason. The tool that writes the
 # tested lists reads this file. Take a card out only when its reason is settled and a test shows it.
+#
+# Note for later (round 2, fix round 1, M7). Not built, and so on no list: the cards that start when an Event is activated
+# (OP06-044, OP06-048, OP11-012, OP11-102, OP15-119 "[Opponent]'s Event", and OP01-062, OP10-003 "your Event"), and the cards
+# that activate an Event's [Main] (EB03-031, OP12-041). When they are built: (1) they must start on playing the Event
+# even when nothing happens (CR 8-5-4: the Event is activated even if its effect does nothing); (2) `Game::is_event_use`
+# looks at the card kind only and skips the price of an Event's [Main], so an Event's [Main] activated by another card must
+# not skip it: the official answer on OP12-041 says the price written in the effect text must be paid.
 OP02-066 its step takes a card from either hand, so it would offer the opponent's hidden cards
 OP17-038 its step takes a card from either hand, so it would offer the opponent's hidden cards
 OP18-119 its price takes a card from either hand, so it would offer the opponent's hidden cards and let the opponent's card pay
@@ -19,8 +26,7 @@ EB04-022 it puts a hand card back in the deck face down: README, Hidden informat
 OP06-047 it puts a hand card back in the deck face down: README, Hidden information
 OP17-047 it puts a hand card back in the deck face down: README, Hidden information
 ST07-001 it puts a hand card back in the deck face down: README, Hidden information
-OP08-054 the sim's data doesn't say its revealed top card is revealed, so the other player isn't shown it
-OP10-058 the sim's data doesn't say the Characters it reveals from the hand are revealed, so the other player isn't shown them
+OP10-058 its data doesn't say the Characters it reveals from the hand are revealed, and no setting can say it: a revealed Character that isn't played is never shown to the other player
 EB03-034 it puts a hand card face down on top of the deck: README, Hidden information
 OP07-053 it puts a hand card face down on top of the deck: README, Hidden information
 OP08-002 it puts a hand card face down on top of the deck: README, Hidden information
@@ -31,7 +37,6 @@ P-048 it puts a hand card of the opponent's at the bottom of their deck: README,
 EB05-053 it puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
 ST29-007 it puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
 OP08-117 its [Trigger] puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
-ST09-015 our text says it adds the Character face up, the sim's data lays it face down and the sim's own picture says face down: the sources disagree, so it waits until Zach or the official card list settles it
 OP05-031 the old data lets a Character cut to cost 0 be set active ("1 or less"), the text says "a cost of 1": waits for Zach (design 4)
 OP05-046 it puts a hand card back in the deck face down: README, Hidden information
 OP05-054 it puts a hand card back in the deck face down: README, Hidden information
@@ -39,4 +44,3 @@ OP05-096 the old data turns the Life card face down, the text says face up: wait
 OP05-047 the old data ties "+1000 power" to 3 or fewer cards in hand, the text only the draw: text or data, waits for Zach
 OP05-059 the old data ties the return to a multicolored Leader, the text only the draw: text or data, waits for Zach
 OP05-060 the old data can't take the Life card for nothing with 1 or 2 DON!!, the text can: text or data, waits for Zach
-OP10-081 its data trashes 1 card from the top of the deck, the print says 2: waits for the cards by their text, round 2

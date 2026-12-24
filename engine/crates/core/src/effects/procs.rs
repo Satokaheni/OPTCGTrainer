@@ -19,13 +19,18 @@ impl Game {
     /// action skips its card's [Once Per Turn] use (2645); a replacement effect may be needed again
     /// while it waits (2641). The sim asks this when an effect is offered or queued, and none of
     /// these conditions again when its steps start.
+    ///
+    /// An Event is no ability (CR 8-5-2): its [Main] and [Counter] may always be used, paid and
+    /// trashed, and when its effect's price can't be paid nothing happens (the official answers to
+    /// OP01-055, OP01-089 and OP18-117; D025). Its [Trigger] is an ability.
     pub(crate) fn can_use_action(&self, source: Uid, action: u8) -> bool {
         let act = self.action_of(source, action);
         let proc = &act.proc;
         let owner = self.card(source).owner;
         let used = !act.temp && self.card(source).used & (1 << action) != 0;
         let queued = !proc.is_replacement() && self.is_queued(source, action);
-        let priced = act.steps.iter().any(|s| s.effect.don_minus > 0 || s.effect.mill_deck > 0);
+        let event_use = self.is_event_use(source, act);
+        let priced = !event_use && act.steps.iter().any(|s| s.effect.don_minus > 0 || s.effect.mill_deck > 0);
         let seats = if priced { super::order::step_seats(act) } else { Vec::new() };
         let own_price_short = |i: usize| {
             priced && seats[i][0] && (self.mill_price_short(act, i, owner)
@@ -37,10 +42,10 @@ impl Game {
             || proc.first_turn_only && !self.card(source).first_turn
             || self.rest_self_price_short(source, act)
             || self.rest_price_refused(source, act)
-            || self.trash_price_short(source, action, act)
+            || !event_use && self.trash_price_short(source, action, act)
             || self.old_hand_price_short(source, act)
             || (0..act.steps.len()).any(own_price_short))
-            && self.conditions_hold(source, act)
+            && (if event_use { self.turn_conditions_hold(source, act) } else { self.conditions_hold(source, act) })
     }
 
     /// A card of the sim's older format whose price is cards from the hand ("You may trash 1 card from your
@@ -52,12 +57,26 @@ impl Game {
     /// An Event is no ability: it may always be used, paid and trashed, and then nothing happens (CR 8-5-2,
     /// 8-3-1-3; the official answers to OP01-055, OP01-089 and OP18-117). Its [Trigger] is an ability.
     pub(crate) fn old_hand_price_short(&self, source: Uid, act: &v3::Action) -> bool {
-        let def = self.db.def(self.card(source).card);
-        if !def.legacy || def.kind == CardKind::Event && !act.proc.trigger {
+        if !self.db.def(self.card(source).card).legacy || self.is_event_use(source, act) {
             return false;
         }
         let hand = self.zone_uids(self.card(source).owner, ZoneKind::Hand).len();
         old_hand_price(act).is_some_and(|(_, n)| n > hand)
+    }
+
+    /// Whose turn the action asks for: the only condition an Event's [Main] or [Counter] still needs to be
+    /// offered. The Leader's type, a name and the counts it asks for are looked at when its effect starts,
+    /// and end it there with nothing done (OP01-089's answer: "You can activate the Event, but nothing will happen").
+    fn turn_conditions_hold(&self, source: Uid, act: &v3::Action) -> bool {
+        let owner = self.card(source).owner;
+        !(act.proc.your_turn && owner != self.turn_player || act.proc.opponent_turn && owner == self.turn_player)
+    }
+
+    /// Whether `act` is an Event's [Main] or [Counter] (not its [Trigger]), which may be used for nothing. It reads
+    /// the card kind only: an Event's [Main] that another card activates (EB03-031, OP12-041, not built) must pay
+    /// its price (the official answer on OP12-041), so that card's code must not come through here.
+    pub(crate) fn is_event_use(&self, source: Uid, act: &v3::Action) -> bool {
+        self.db.def(self.card(source).card).kind == CardKind::Event && !act.proc.trigger
     }
 
     /// Whether step `i` is the old price of hand cards.
@@ -321,7 +340,7 @@ impl Game {
                     && !used
                     && self.can_use_action(uid, i)
                     && self.first_step_runs(uid, i)
-                    && !self.event_cannot_start(uid, i)
+                    && self.event_don_covered(uid, a)
                 {
                     out.push((uid, i));
                 }
@@ -330,19 +349,21 @@ impl Game {
         out
     }
 
-    /// Why `(card, action)` isn't in [`Game::activatable`], for "why not".
-    /// The active DON!! an Event needs: its cost, or the DON!! its first step rests when that is more, or the active DON!! it has to return (EB05-040).
-    /// The data's first step is how an Event pays its cost (Ragnarok: cost 5, rests 5), so the two
-    /// aren't added; EB04-060's data says cost 0 and rests 2, where the printed card says 2.
-    pub(crate) fn event_don_needed(&self, card: Uid, a: &v3::Action) -> u8 {
-        let returned = a
-            .steps
-            .iter()
-            .find(|s| s.effect.don_minus > 0 && s.targets.first().is_some_and(|t| t.active_only))
-            .map_or(0, |s| s.effect.don_minus);
-        self.cost_of(card).max(a.steps.first().map_or(0, |s| s.effect.don_tap)).max(returned)
+    /// Whether the active DON!! cover what the Event `card` needs for `a` (always true for a card that is no Event).
+    pub(crate) fn event_don_covered(&self, card: Uid, a: &v3::Action) -> bool {
+        self.db.def(self.card(card).card).kind != CardKind::Event
+            || self.don(self.card(card).owner).active >= self.event_don_needed(card, a)
     }
 
+    /// The active DON!! an Event needs: its cost, or the DON!! its first step rests when that is more.
+    /// The data's first step is how an Event pays its cost (Ragnarok: cost 5, rests 5), so the two
+    /// aren't added; EB04-060's data says cost 0 and rests 2, where the printed card says 2. The DON!!
+    /// its effect returns are no part of it: an Event whose price can't be paid is used for nothing.
+    pub(crate) fn event_don_needed(&self, card: Uid, a: &v3::Action) -> u8 {
+        self.cost_of(card).max(a.steps.first().map_or(0, |s| s.effect.don_tap))
+    }
+
+    /// Why `(card, action)` isn't in [`Game::activatable`], for "why not".
     pub(crate) fn why_not_activatable(&self, card: Uid, action: u8) -> &'static str {
         let c = self.card(card);
         let def = self.db.def(c.card);

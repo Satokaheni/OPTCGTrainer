@@ -4,11 +4,12 @@
 //! (`fits`) and moves it doesn't, because a rule changed since.
 
 use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use optcg_cards::{CardDb, DeckError, Unsupported};
+use optcg_cards::{CardDb, CardIdx, DeckError, Unsupported};
 use optcg_core::save::{ReplayError, SavedGame};
 
 use crate::log::LogKind;
@@ -56,6 +57,7 @@ impl Replay {
         if !playtest.marks_fit() {
             playtest.opens.clear();
         }
+        let names = Printed::of(&db);
         let saved = &playtest.saved;
         let dealt = SavedGame::new(&db, saved.decks.clone(), saved.first, saved.seed);
         let mut session = Session::dealt(
@@ -93,7 +95,7 @@ impl Replay {
                 }
                 let ok = saved_log
                     .get(at)
-                    .is_some_and(|text| same_line(text, &line.text, line.kind) || old && only_a_name_apart(text, &line.text));
+                    .is_some_and(|text| names.same(text, &line.text, line.kind) || old && only_a_name_apart(text, &line.text));
                 if !ok && is_reveal_of(&line.text, shown) {
                     return true;
                 }
@@ -127,7 +129,7 @@ impl Replay {
             (Err((step, _)), _) | (Ok(()), Some(step)) => step,
             (Ok(()), None) => moves,
         };
-        if fits == moves && moves > 0 && !ends_as_saved(&mut session, &playtest, at) {
+        if fits == moves && moves > 0 && !ends_as_saved(&mut session, &playtest, at, &names) {
             fits = moves - 1;
         }
         let last_end = at;
@@ -260,7 +262,7 @@ impl Replay {
 /// Whether the saved lines from `from` on, after the last move, are what the game writes now:
 /// the lines of a concession when the file has a result, else none. Flag lines are skipped. A
 /// game that ends on the board has its result in its last move's lines and nothing after.
-fn ends_as_saved(session: &mut Session, playtest: &Playtest, from: usize) -> bool {
+fn ends_as_saved(session: &mut Session, playtest: &Playtest, from: usize, names: &Printed) -> bool {
     let before = session.log().len();
     if playtest.result.is_some() {
         session.concede();
@@ -275,7 +277,7 @@ fn ends_as_saved(session: &mut Session, playtest: &Playtest, from: usize) -> boo
         && written
             .iter()
             .zip(left)
-            .all(|(line, saved)| same_line(saved, &line.text, line.kind))
+            .all(|(line, saved)| names.same(saved, &line.text, line.kind))
 }
 
 /// The index of the first line from `from` on that isn't a flag line: flags are written by the
@@ -358,6 +360,73 @@ fn is_reveal_of(line: &str, card: Option<&str>) -> bool {
 /// Whether the saved line at `at` is one.
 fn at_reveal_of(saved_log: &[String], at: usize, card: Option<&str>) -> bool {
     saved_log.get(at).is_some_and(|line| is_reveal_of(line, card))
+}
+
+/// Card names as the sim's data spells them and as they are in print. A game saved before the engine read
+/// the printed names has the sim's spellings in its lines ("Mr. 1 (Daz Bonez)"), and today's lines have the
+/// printed ones ("Mr.1(Daz.Bonez)"): a line is read by its printed names on both sides, so that the file's
+/// words are still the words the game writes. A name is taken whole and alone, longest first, so that "Kid"
+/// in "Kid & Killer" stays.
+struct Printed {
+    by_first: HashMap<char, Vec<(String, String)>>,
+}
+
+impl Printed {
+    fn of(db: &CardDb) -> Printed {
+        let mut to: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for i in (0..db.len()).filter_map(|i| u16::try_from(i).ok()) {
+            let d = db.def(CardIdx(i));
+            to.entry(d.name.clone()).or_insert_with(|| Some(d.name.clone()));
+            match to.get(&d.data_name) {
+                None => {
+                    to.insert(d.data_name.clone(), Some(d.name.clone()));
+                }
+                Some(Some(p)) if *p != d.name && d.data_name != d.name => {
+                    to.insert(d.data_name.clone(), None);
+                }
+                _ => {}
+            }
+        }
+        let mut by_first: HashMap<char, Vec<(String, String)>> = HashMap::new();
+        for (from, name) in to {
+            if let (Some(c), Some(name)) = (from.chars().next(), name) {
+                by_first.entry(c).or_default().push((from, name));
+            }
+        }
+        for list in by_first.values_mut() {
+            list.sort_by_key(|(from, _)| Reverse(from.len()));
+        }
+        Printed { by_first }
+    }
+
+    /// `line` with each name in it put under its printed form.
+    fn apply(&self, line: &str) -> String {
+        let mut out = String::with_capacity(line.len());
+        let mut i = 0;
+        while i < line.len() {
+            let rest = &line[i..];
+            let c = rest.chars().next().expect("a char");
+            let before = line[..i].chars().next_back();
+            let found = self.by_first.get(&c).filter(|_| !before.is_some_and(char::is_alphanumeric)).and_then(|list| {
+                list.iter().find(|(from, _)| rest.starts_with(from.as_str()) && !rest[from.len()..].chars().next().is_some_and(char::is_alphanumeric))
+            });
+            match found {
+                Some((from, name)) => {
+                    out.push_str(name);
+                    i += from.len();
+                }
+                None => {
+                    out.push(c);
+                    i += c.len_utf8();
+                }
+            }
+        }
+        out
+    }
+
+    fn same(&self, saved: &str, replayed: &str, kind: LogKind) -> bool {
+        same_line(saved, replayed, kind) || same_line(&self.apply(saved), &self.apply(replayed), kind)
+    }
 }
 
 /// Whether the saved line is the one the replay made: the same words, a line of mine with the

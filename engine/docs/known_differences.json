@@ -574,7 +574,7 @@
   },
   {
     "id": "D036",
-    "kind": "rule_fix",
+    "kind": "reading",
     "title": "A gift \"until the end of your opponent's next turn\" made in the opponent's own turn",
     "cards": [
       "OP08-014",
@@ -606,8 +606,8 @@
       "ST14-011",
       "ST14-016"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-6-1-2; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:24645, 24672, 24804, 24828; reports/wave3-check.md correction 5; widened 2026-12-20 for cost and cannot-be-rested gifts: decompiled-1.46b/GameplayLogicScript.cs:24648, 24768, 24820, reports/wave4-check.md question 1",
-    "date": "2026-12-20",
+    "source": "official Q&A: ST21-015 Roronoa Zoro on OP09-013 Yasopp, OP01-085 Mr.3 (\"At the end of that turn\"); Comprehensive Rules v1.2.1, CR 6-6-1-2; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:24645, 24648, 24672, 24768, 24804, 24820, 24828",
+    "date": "2026-12-23",
     "status": "provisional"
   },
   {
@@ -1020,7 +1020,22 @@
       "ST34-005",
       "ST07-009",
       "EB05-006",
-      "P-060"
+      "P-060",
+      "OP10-051",
+      "OP07-006",
+      "OP10-028",
+      "ST38-001",
+      "OP07-055",
+      "OP10-113",
+      "OP13-058",
+      "OP16-019",
+      "OP16-099",
+      "OP17-014",
+      "OP17-019",
+      "OP17-097",
+      "OP18-057",
+      "OP18-076",
+      "ST29-016"
     ],
     "source": "Zach, 2026-12-21: these cards follow their printed text. The order of sources in docs/differences.md: the printed card (data/card_text_checks.jsonl, data/card_text_1.46b.jsonl) before the sim; the sim's data from data/1.46b/cards.jsonl; engine/cards/by-text.jsonl",
     "date": "2026-12-21",
@@ -1034,7 +1049,11 @@
       "OP08-032",
       "EB03-029",
       "OP12-058",
-      "EB03-037"
+      "EB03-037",
+      "OP07-042",
+      "OP06-055",
+      "OP06-013",
+      "EB05-025"
     ],
     "source": "Zach, 2026-12-21: these cards follow their printed text. The order of sources in docs/differences.md: the printed card (data/card_text_1.46b.jsonl, data/card_text_checks.jsonl) before the sim; Comprehensive Rules v1.2.1, CR 8-4-1-3 and 8-3-3 for a condition after the price; engine/cards/by-text.jsonl",
     "date": "2026-12-21",
@@ -1082,6 +1101,111 @@
     ],
     "source": "decompiled-1.46b/GameplayLogicScript.cs 30895, 20715; trial 3 game 15",
     "date": "2026-12-22",
+    "status": "provisional"
+  },
+  {
+    "id": "D073",
+    "kind": "rule_fix",
+    "title": "A printed name the sim's data spells two ways is one name",
+    "cards": [
+      "OP14-091",
+      "OP18-049",
+      "ST38-003",
+      "OP12-075",
+      "OP04-064",
+      "P-144",
+      "P-067",
+      "OP05-074",
+      "OP16-083",
+      "OP17-071",
+      "OP15-026",
+      "OP17-054",
+      "OP07-027",
+      "OP07-062",
+      "ST10-003",
+      "EB05-059"
+    ],
+    "source": "Zach, 2026-12-21, order of sources in docs/differences.md: the printed card (data/card_text_checks.jsonl, then data/card_text_1.46b.jsonl, then data/card_text.jsonl) before the sim; engine/cards/printed-names.tsv; engine/cards/split-names.txt; reports/sweep-b.md",
+    "date": "2026-12-23",
+    "status": "provisional"
+  },
+  {
+    "id": "D074",
+    "kind": "card_fix",
+    "title": "A card whose words allow more than the sim's data does",
+    "cards": [
+      "OP18-058",
+      "OP12-104",
+      "OP11-061",
+      "P-136",
+      "OP08-017",
+      "ST06-006",
+      "ST11-001",
+      "OP09-086",
+      "EB03-018",
+      "OP07-076",
+      "OP10-071",
+      "OP03-054",
+      "OP10-081",
+      "ST09-015",
+      "OP08-054",
+      "OP10-058",
+      "OP14-106",
+      "OP06-078",
+      "OP10-078",
+      "OP13-039",
+      "OP17-037",
+      "OP17-069",
+      "ST25-004",
+      "EB04-005",
+      "EB04-014",
+      "OP11-073",
+      "ST20-005",
+      "OP09-068",
+      "OP09-039",
+      "OP09-040",
+      "ST08-009",
+      "EB01-015",
+      "EB02-047",
+      "OP08-064",
+      "OP10-017",
+      "OP12-044",
+      "OP16-044",
+      "P-082",
+      "EB03-009",
+      "OP07-024",
+      "OP07-091",
+      "OP11-100",
+      "OP12-021",
+      "OP16-068",
+      "OP17-047",
+      "EB03-056"
+    ],
+    "source": "Zach, 2026-12-21: these cards follow their printed text (the order of sources in docs/differences.md); data/card_text_checks.jsonl, data/card_text_1.46b.jsonl; the official Q&A for OP03-054 and OP10-058; reports/bytext2-list.md; engine/cards/by-text.jsonl",
+    "date": "2026-12-23",
+    "status": "provisional"
+  },
+  {
+    "id": "D075",
+    "kind": "left_rules",
+    "title": "[DON!! xN] is read again after the \"DON!! -N\" step returned the DON!! it needed",
+    "cards": [
+      "OP10-069"
+    ],
+    "source": "the official Q&A on OP10-069 Fighting Fish (OP10.txt: \"No, you cannot\" K.O. once the DON!! given to it is returned for the price); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 3975, 3983 (the DON!! x condition is read when the ability is queued)",
+    "date": "2026-12-23",
+    "status": "provisional"
+  },
+  {
+    "id": "D076",
+    "kind": "left_rules",
+    "title": "An Event whose Leader condition fails: the sim leaves it unpaid, the engine pays and trashes it",
+    "cards": [
+      "OP10-039",
+      "OP08-053"
+    ],
+    "source": "the official Q&A on OP01-089 and OP02-023 (an Event may be activated when its condition isn't met: nothing happens), CR 8-5-2; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 2633-2860 (CanUseV3Action reads the action's conditions) and DoV3ActionStep (a step that can't run is skipped, and the Event's first step pays it); recorded games 1141 move 62, 1176 move 81, and the tiger-2447 fixture",
+    "date": "2026-12-23",
     "status": "provisional"
   }
 ]

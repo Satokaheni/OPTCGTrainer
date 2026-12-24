@@ -108,7 +108,7 @@ fn effect_steps_say_what_they_do() {
     assert_eq!(
         line(&g).as_deref(),
         Some(
-            "Stussy's effect: stop up to 1 of your opponent's Characters with a \
+            "Miss Buckingham Stussy's effect: stop up to 1 of your opponent's Characters with a \
              base cost of 6 or less from attacking."
         ),
         "a one-step effect has no step count"
@@ -290,11 +290,31 @@ fn a_search_names_every_type_it_takes() {
     assert_eq!(
         line(&g).as_deref(),
         Some(
-            "Mr. 3 (Galdino)'s effect, step 2 of 3: add up to 1 {Cross Guild}, {Former Baroque \
-             Works} or {Baroque Works} type card other than [Mr. 3 (Galdino)] to your hand from \
+            "Mr.3(Galdino)'s effect, step 2 of 3: add up to 1 {Cross Guild}, {Former Baroque \
+             Works} or {Baroque Works} type card other than [Mr.3(Galdino)] to your hand from \
              the cards you're looking at."
         )
     );
+}
+
+/// OP14-104 Gecko Moria: "[On Play] Select up to 1 {Thriller Bark Pirates} type Character with a cost
+/// of 4 or less from your trash and play it or add it to the top of your Life cards face-up." The
+/// pick comes after a step that only checks the look found something, and the cards it picks from lie
+/// in the trash: the question says so, not "the cards you're looking at".
+#[test]
+fn a_pick_from_a_look_at_the_trash_says_from_your_trash() {
+    let mut g = Scenario::new(optcg_cards::testing::set_db("1.46b"), ["OP09-042", "OP17-039"])
+        .turn(3, P0)
+        .deck(P0, &[FILLER; 8])
+        .deck(P1, &[FILLER; 8])
+        .don(P0, 10, 0, 0)
+        .hand(P0, &["OP14-104"])
+        .trash(P0, &["OP06-082"])
+        .build();
+    let moria = uid(&g, P0, ZoneKind::Hand, "OP14-104");
+    act(&mut g, Action::Deploy(moria));
+    let said = line(&g).expect("a question");
+    assert!(said.contains("from your trash") && !said.contains("looking at"), "{said}");
 }
 
 /// A step the board can't put in words falls back to "choose" and shows the card's effect text.
@@ -404,7 +424,7 @@ fn a_negation_that_also_stops_attacks_is_worded_as_one() {
     assert_eq!(
         line(&g).as_deref(),
         Some(
-            "Marshall D. Teach's effect, step 2 of 2: negate the effects of up to 1 of your \
+            "Marshall.D.Teach's effect, step 2 of 2: negate the effects of up to 1 of your \
              opponent's Characters and stop it from attacking."
         )
     );
@@ -482,4 +502,45 @@ fn a_ko_is_worded() {
         )
     );
     assert_eq!(labels(&g), ["Done choosing", "K.O. Mohji"]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fix round 3: the settings the cards that follow their print added, in the words
+
+/// A game on the sim's 1.46b cards (the by-text lines apply there) where P0's Leader is `leader`.
+fn print_game(leader: &str) -> Scenario {
+    Scenario::new(optcg_cards::testing::set_db("1.46b"), [leader, "OP17-039"])
+        .turn(3, P0)
+        .deck(P0, &[FILLER; 8])
+        .deck(P1, &[FILLER; 8])
+        .don(P0, 6, 4, 0)
+}
+
+/// ST38-001 Mr.0(Crocodile), print: "[Activate: Main] [Once Per Turn] K.O. 1 of your {Baroque Works} or {Former
+/// Baroque Works} type Characters with a base cost of 3 or more: Draw 1 card." The bound the by-text line adds is in
+/// the question's words, as the print has it.
+#[test]
+fn st38_001_says_the_base_cost_it_asks_for() {
+    let mut g = print_game("ST38-001").field(P0, &["OP02-063", FILLER]).build();
+    let l = leader(&g, P0);
+    act(&mut g, Action::Activate { card: l, choice: 1 });
+    let text = line(&g).expect("a question");
+    assert!(
+        text.contains("Characters with a base cost of 3 or more."),
+        "{text}"
+    );
+}
+
+/// P-136 Usopp, print: "Give up to 1 rested DON!! card to your {Straw Hat Crew} type Leader or 1 of your Characters."
+/// The type is the Leader's: the words must not put it on the Characters, which any Character of yours may take.
+#[test]
+fn p_136_says_the_type_is_the_leaders() {
+    let mut g = print_game("OP01-001").field(P0, &["P-136", FILLER]).build();
+    let u = uid(&g, P0, ZoneKind::Characters, "P-136");
+    act(&mut g, Action::Activate { card: u, choice: 0 });
+    let text = line(&g).expect("a question");
+    assert!(
+        text.contains("{Straw Hat Crew} type Leader or your Characters"),
+        "{text}"
+    );
 }

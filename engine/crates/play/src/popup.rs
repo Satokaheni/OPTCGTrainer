@@ -319,7 +319,11 @@ impl Moment<'_> {
 
     /// Cards I look at, with a step that picks from them or an option that picks one.
     fn search(&self) -> Option<PopUp> {
-        let look = self.game.shown_to(self.seen.me);
+        // A card of the look list that was drawn into my own hand (OP14-044 reveals the top card and
+        // draws it) is no card I look at any more, though the effect's look list still names it.
+        let mine = self.game.zone(self.seen.me, ZoneKind::Hand);
+        let mut look = self.game.shown_to(self.seen.me);
+        look.retain(|u| !mine.iter().any(|(held, _)| held == u));
         let picks = offered(self.seen.options);
         let asked = self.step.as_ref().is_some_and(|s| s.target.top_deck_card);
         if look.is_empty() || !(asked || picks.iter().any(|u| look.contains(u))) {

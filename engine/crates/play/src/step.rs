@@ -388,8 +388,7 @@ const IT: &str = "it";
 const MAKE_ROOM: &str = "your Character area is full, so trash 1 of your Characters to make room";
 
 /// What a gift to the opponent's turn end is until, as the card says it: "turn" for the cards of
-/// `GIFT_UNTIL_NEXT_TURN`, which hold through the next turn of the opponent even when given in it, and
-/// "End Phase" for the others, which end with the End Phase that comes first (D036).
+/// `GIFT_UNTIL_NEXT_TURN`, "End Phase" for the others. Both end at the same moment (D036).
 fn until(next_turn: bool) -> &'static str {
     if next_turn { "turn" } else { "End Phase" }
 }
@@ -631,6 +630,7 @@ fn noun(t: &Target, exact: bool, from: From, db: &CardDb, source_text: &str) -> 
         (if same_cost { 0 } else { t.cost_or_less }, "a cost of {} or less"),
         (if same_cost { 0 } else { t.cost_or_more }, "a cost of {} or more"),
         (t.original_cost_or_less, "a base cost of {} or less"),
+        (t.original_cost_or_more, "a base cost of {} or more"),
         (t.combined_cost_x_or_less, "a total cost of {} or less"),
     ] {
         if n > 0 {
@@ -746,7 +746,10 @@ fn noun(t: &Target, exact: bool, from: From, db: &CardDb, source_text: &str) -> 
             } else {
                 ""
             };
-            if side.is_empty() {
+            if t.by_text_categories_leader_only && t.leader && t.deployed_character && !t.only_categories.is_empty() && t.only_names.is_empty() {
+                // "your {Straw Hat Crew} type Leader or your Characters": the type is the Leader's alone.
+                format!("{count} of {side}{state}{adjectives}Leader or {side}{state}Characters")
+            } else if side.is_empty() {
                 format!("{count} {state}{adjectives}{kinds}{s}")
             } else {
                 format!("{count} of {side}{state}{adjectives}{kinds}{s}")
@@ -828,8 +831,8 @@ pub fn step_line(game: &Game, me: Seat) -> Option<StepLine> {
     };
     // The step before, which may have laid out the trash cards this step picks from.
     let before = game.effect().and_then(|e| {
-        let at = usize::from(e.step).checked_sub(1)?;
-        def.actions.get(usize::from(e.action))?.steps.get(at)
+        let steps = &def.actions.get(usize::from(e.action))?.steps;
+        laid_out_by(steps, usize::from(e.step))
     });
     // "the card you chose in the step before" when the step before chose none: the board says so
     // and doesn't pretend there is a card (the sim asks it all the same, with "Done choosing" alone).
@@ -840,6 +843,20 @@ pub fn step_line(game: &Game, me: Seat) -> Option<StepLine> {
         });
     }
     Some(question(db, &step, &head, effect_text, before))
+}
+
+/// The step that laid out the trash cards step `at` picks from, or else the step right before it:
+/// OP14-104's pick comes after a step that only checks that the look found something.
+fn laid_out_by(steps: &[optcg_cards::v3::Step], at: usize) -> Option<&optcg_cards::v3::Step> {
+    for s in steps[..at.min(steps.len())].iter().rev() {
+        if s.effect.start_top_deck_from_trash {
+            return Some(s);
+        }
+        if s.effect.start_top_deck > 0 {
+            break;
+        }
+    }
+    at.checked_sub(1).and_then(|k| steps.get(k))
 }
 
 /// The words of what `step` asks for ("play up to 1 Character card with a cost of 2 or less from
@@ -870,7 +887,7 @@ pub(crate) fn asked_words(
                 )*};
             }
             inherit!(
-                cost_or_less, cost_or_more, cost_zero, original_cost_or_less, combined_cost_x_or_less,
+                cost_or_less, cost_or_more, cost_zero, original_cost_or_less, original_cost_or_more, combined_cost_x_or_less,
                 only_categories, only_colors, only_names, not_names, only_types, power_x_or_less,
                 power_x_or_more, original_power_x_or_less, original_power_x_or_more, has_trigger, not_self, name_overrides
             );
@@ -1414,7 +1431,7 @@ mod listed {
                     }
                     let Some(t) = asked(step).filter(|_| step.effect.don_minus == 0) else { continue };
                     let shown = shown_step(a, si, step, t);
-                    let before = si.checked_sub(1).and_then(|k| a.steps.get(k));
+                    let before = laid_out_by(&a.steps, si);
                     let text = def.text.as_ref().map_or("", |t| t.effect.as_str());
                     if asked_words(&db, &shown, text, before).is_none() {
                         questions.push(format!("{} {} a{ai} s{si}: {t:?}", def.id, def.name));
@@ -1486,7 +1503,7 @@ mod listed {
             ("OP12-026", 0, 4, "[Roronoa Zoro]"),
             ("OP12-031", 0, 2, "[Roronoa Zoro]"),
             ("OP12-031", 0, 3, "[Roronoa Zoro]"),
-            ("OP13-006", 0, 1, "[Monkey D. Luffy]"),
+            ("OP13-006", 0, 1, "[Monkey.D.Luffy]"),
             ("OP13-042", 1, 3, "Leader"),
             ("OP14-040", 0, 2, "{Fish-Man} or {Merfolk} type Leader or Character"),
             ("OP16-035", 0, 3, "Leader"),
@@ -1694,7 +1711,7 @@ mod listed {
                         }
                     }
                     if let Some(from) = laid_out {
-                        for (n, word) in [(from.cost_or_less, "cost of"), (from.cost_or_more, "cost of"), (from.original_cost_or_less, "base cost of")] {
+                        for (n, word) in [(from.cost_or_less, "cost of"), (from.cost_or_more, "cost of"), (from.original_cost_or_less, "base cost of"), (from.original_cost_or_more, "base cost of")] {
                             if n > 0 {
                                 wants.push(format!("{word} {n}"));
                             }
@@ -1706,7 +1723,7 @@ mod listed {
                         }
                         wants.extend(from.only_names.iter().chain(&from.not_names).map(|n| format!("[{n}]")));
                     }
-                    for (n, word) in [(t.cost_or_less, "cost of"), (t.cost_or_more, "cost of"), (t.original_cost_or_less, "base cost of"), (t.combined_cost_x_or_less, "total cost of")] {
+                    for (n, word) in [(t.cost_or_less, "cost of"), (t.cost_or_more, "cost of"), (t.original_cost_or_less, "base cost of"), (t.original_cost_or_more, "base cost of"), (t.combined_cost_x_or_less, "total cost of")] {
                         if n > 0 {
                             wants.push(format!("{word} {n}"));
                         }
