@@ -47,7 +47,7 @@ fn fresh_game_board() {
     assert!(!other.my_decision);
     assert_eq!(
         other.status,
-        "Turn 0 · The bot's turn · Keep or redraw · The bot decides"
+        "Turn 0 · The AI's turn · Keep or redraw · The AI decides"
     );
 }
 

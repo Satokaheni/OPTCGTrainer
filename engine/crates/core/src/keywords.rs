@@ -6,9 +6,22 @@ use crate::state::Game;
 /// CR 10-1-4: whether `uid` has [Blocker]: one an effect gave it until the end of the opponent's
 /// turn, which a negation doesn't take away, or a passive [Blocker] in force (sim `CardHasBlocker`
 /// 12618, `CardHasV3PassiveBlocker` 12603). A card whose effects are negated has no passive
-/// keyword effects.
+/// keyword effects. A card that lost [Blocker] (`LoseBlocker`) has none, read first (13682): a
+/// later gift or a later power changes nothing (the official answers on OP09-014 and OP16-063).
 pub fn has_blocker(g: &Game, uid: Uid) -> bool {
-    g.card(uid).blocker_to_opp_end || g.passives(uid).any(|(_, e)| e.blocker)
+    !g.card(uid).lose_blocker && (g.card(uid).blocker_to_opp_end || g.passives(uid).any(|(_, e)| e.blocker))
+}
+
+/// Whether `uid` can't be blocked at the Block Step: one an effect gave the rest of the turn or of the
+/// battle, or a passive [Unblockable] in force. It is read at the Block Step, as CR 10-1-7-1 and 8-1-3-3-4
+/// say (a permanent effect applies while it is valid, as the official answers on OP06-072 and OP06-002
+/// read the sister cases), so a power or DON!! the attack lost on the way takes it away. The sim reads
+/// the passive once, at the attack's declaration (10568, entry D077); ST01-012 follows the same live
+/// reading and loses it only if its DON!! leave in between, which its words (a [When Attacking]
+/// effect for "this battle") would not.
+pub fn unblockable(g: &Game, uid: Uid) -> bool {
+    let c = g.card(uid);
+    c.unblockable || c.unblockable_battle || g.passives(uid).any(|(_, e)| e.unblockable)
 }
 
 /// CR 10-1-2: whether `uid` has [Double Attack]: one an effect gave it, or a passive [Double

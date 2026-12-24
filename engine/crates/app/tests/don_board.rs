@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use common::*;
-use optcg_app::{
-    CardNode, ChosenDon, CostDon, DonTarget, HeldDon, Mat, MoveSpot, OptionButton, StepText,
+use optcg_app::{ CardPanel,
+    CardNode, ChosenDon, CostDon, DonTarget, HeldDon, Mat, OptionButton, StepText,
     UiCommand, Whose,
 };
 use optcg_core::{DonSpot, Seat};
@@ -330,12 +330,11 @@ fn ten_in_one_pile_are_all_lit_and_each_click_takes_one() {
 }
 
 #[test]
-fn both_panels_open_and_in_a_bigger_window_every_lit_box_is_reached_by_the_pointer() {
+fn with_tools_open_and_in_a_bigger_window_every_lit_box_is_reached_by_the_pointer() {
     for size in [UVec2::new(1280, 800), UVec2::new(1600, 1000)] {
         for name in ["pay", "badge", "opponent"] {
             let mut t = table_in(size, name);
             play_mut(&mut t.app).tools_open = true;
-            play_mut(&mut t.app).log_open = true;
             play_mut(&mut t.app).dirty = true;
             updates(&mut t.app, 3);
             check_lit(&mut t);
@@ -559,7 +558,7 @@ fn card_entity(app: &mut App, uid: optcg_core::Uid) -> Entity {
 
 fn spot_button(t: &mut Table, starts: &str) -> Entity {
     let spot = {
-        let mut q = t.app.world_mut().query_filtered::<Entity, With<MoveSpot>>();
+        let mut q = t.app.world_mut().query_filtered::<Entity, With<CardPanel>>();
         q.iter(t.app.world()).next().expect("the moves spot is open")
     };
     let mut q = t.app.world_mut().query_filtered::<Entity, With<OptionButton>>();

@@ -13,7 +13,7 @@ use crate::state::Game;
 pub(crate) type Run = fn(&mut Game, &ActiveEffect, &v3::Step, &mut Vec<Event>) -> Option<Flow>;
 
 /// Each implemented setting, by its sim name, in `DoV3ActionStep` order.
-pub(crate) const FLAGS: [(&str, Run); 51] = [
+pub(crate) const FLAGS: [(&str, Run); 54] = [
     ("StartTopDeck", Game::start_top_deck),
     ("StartTopDeckFromTrash", Game::start_top_deck_from_trash),
     ("DonTap", Game::rest_don_cost),
@@ -23,6 +23,7 @@ pub(crate) const FLAGS: [(&str, Run); 51] = [
     ("CleanUpTopDeck", Game::clean_up_top_deck),
     ("Heal", Game::heal),
     ("TrashTopLife", Game::trash_top_life),
+    ("TrashOppLife", Game::trash_opp_life),
     ("FlipTopLifeUp", Game::flip_life_up),
     ("GainActiveDon", Game::gain_active_don),
     ("GainRestedDon", Game::gain_rested_don),
@@ -44,11 +45,13 @@ pub(crate) const FLAGS: [(&str, Run); 51] = [
     ("ChangeCost", Game::change_cost),
     ("ChangeCostToOppEnd", Game::change_cost_to_opp_end),
     ("BuffPower", Game::buff_power),
+    ("BuffPowerToOwnersEnd", Game::buff_power_to_owners_end),
     ("BuffPowerToOppEnd", Game::buff_power_to_opp_end),
     ("BuffCombatPower", Game::buff_combat_power),
     ("SetBasePower", Game::set_base_power),
     ("GainBanish", Game::gain_banish),
     ("GainBlockerToOppEnd", Game::gain_blocker_to_opp_end),
+    ("LoseBlocker", Game::lose_blocker),
     ("GainRush", Game::gain_rush),
     ("GainUnblockable", Game::gain_unblockable),
     ("GainCanAttackActive", Game::gain_can_attack_active),
@@ -86,6 +89,11 @@ const fn names() -> [&'static str; FLAGS.len()] {
 /// [`FLAGS`]; the rest are settings no flag runs by itself.
 pub const NEVER_ACTS: &[Never] = &[
     Never { name: "DonTap", reason: "rests DON!!, which is the price of the effect", clear: |e| e.don_tap = 0 },
+    Never {
+        name: "OptionalReturnDon",
+        reason: "returns DON!! to the DON!! deck as the player picks them, which is the price of the effect",
+        clear: |e| e.optional_return_don = false,
+    },
     Never { name: "RestSelf", reason: "rests the effect's own card as its price", clear: |e| e.rest_self = false },
     Never {
         name: "DonMinus",
@@ -151,6 +159,7 @@ pub const ACTS: &[&str] = &[
     "MillDeck",
     "Heal",
     "TrashTopLife",
+    "TrashOppLife",
     "GainActiveDon",
     "GainRestedDon",
     "TakeTopLife",
@@ -168,11 +177,13 @@ pub const ACTS: &[&str] = &[
     "ChangeCost",
     "ChangeCostToOppEnd",
     "BuffPower",
+    "BuffPowerToOwnersEnd",
     "BuffPowerToOppEnd",
     "BuffCombatPower",
     "SetBasePower",
     "GainBanish",
     "GainBlockerToOppEnd",
+    "LoseBlocker",
     "GainRush",
     "GainUnblockable",
     "GainCanAttackActive",

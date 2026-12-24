@@ -16,6 +16,7 @@ mod don_pick;
 pub(crate) mod history;
 mod ko;
 mod lasting;
+mod nothing;
 pub mod order;
 mod passives;
 mod procs;
@@ -26,6 +27,7 @@ mod steps;
 mod targets;
 mod topdeck;
 
+pub use self::nothing::{EventNothing, EventWarning};
 use optcg_cards::{CardIdx, v3};
 
 use self::replace::Save;

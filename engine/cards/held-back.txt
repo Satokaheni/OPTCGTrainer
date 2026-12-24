@@ -7,6 +7,10 @@
 # even when nothing happens (CR 8-5-4: the Event is activated even if its effect does nothing); (2) `Game::is_event_use`
 # looks at the card kind only and skips the price of an Event's [Main], so an Event's [Main] activated by another card must
 # not skip it: the official answer on OP12-041 says the price written in the effect text must be paid.
+#
+# Note for later (the playing page, 2026-12-24). OP12-016, OP12-017 and OP12-019 (Rayleigh's Events) don't load until giving active DON!! to a
+# card (AttachActiveDon) is built. When it is, turn on `the_rayleigh_events_warn` (`#[ignore = "AttachActiveDon not built"]` in
+# crates/core/tests/event_warning.rs): they warn before they are played, and Zach decided they may be played for nothing (2026-12-23).
 OP02-066 its step takes a card from either hand, so it would offer the opponent's hidden cards
 OP17-038 its step takes a card from either hand, so it would offer the opponent's hidden cards
 OP18-119 its price takes a card from either hand, so it would offer the opponent's hidden cards and let the opponent's card pay
@@ -44,3 +48,5 @@ OP05-096 the old data turns the Life card face down, the text says face up: wait
 OP05-047 the old data ties "+1000 power" to 3 or fewer cards in hand, the text only the draw: text or data, waits for Zach
 OP05-059 the old data ties the return to a multicolored Leader, the text only the draw: text or data, waits for Zach
 OP05-060 the old data can't take the Life card for nothing with 1 or 2 DON!!, the text can: text or data, waits for Zach
+EB01-030 it puts a hand card face down at the bottom of the deck, in the order the player picks: README, Hidden information
+OP08-050 it puts two hand cards face down on top of the deck or at the bottom of it: README, Hidden information

@@ -71,7 +71,9 @@ impl Game {
             .as_ref()
             .and_then(|actions| actions.get(usize::from(a.action))?.steps.get(a.step)?.targets.get(a.slot));
         let t = sim.unwrap_or(&step.targets[a.slot]);
-        if step.effect.trash_card {
+        if step.effect.optional_return_don {
+            ButtonKind::SelectOptionalReturnDon
+        } else if step.effect.trash_card {
             ButtonKind::SelectTrashTargets
         } else if t.friendly_only {
             ButtonKind::SelectFriendlyTargets
@@ -227,7 +229,10 @@ impl Game {
             }
             Prompt::Choose { cancel } => {
                 if cancel {
-                    d.offer(CANCEL, "Don't use it");
+                    // Cancel after a step that did something ends the effect where it stands (EB05-033 Robin's "up to
+                    // 4"): what was done before stays done, so it is no "don't use it".
+                    let acted = self.action_of(a.source, a.action).steps[..a.step].iter().any(|s| super::order::can_act(&s.effect));
+                    d.offer(CANCEL, if acted { "Stop here" } else { "Don't use it" });
                 }
                 for (i, c) in step.effect.offered_choices() {
                     d.offer(
@@ -349,7 +354,8 @@ impl Game {
                 let slot = a.slot;
                 a.dons[slot].push(spot);
                 let a = self.active().clone();
-                if self.step_of(&a).effect.don_minus > 0 {
+                let e = self.step_of(&a).effect;
+                if e.don_minus > 0 || e.optional_return_don {
                     let seat = self.return_don(spot, ev);
                     if super::order::forced_return(self.action_of(a.source, a.action), a.step) {
                         self.note_acted(a.source, a.action, a.step as u8);

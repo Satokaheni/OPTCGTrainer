@@ -43,7 +43,7 @@ fn the_eleven_pieces_free_a_known_number_of_cards() {
     if let Ok(path) = std::env::var("WAVE3_FREED") {
         std::fs::write(path, freed.join("\n")).expect("the list is written");
     }
-    assert_eq!(freed.len(), 216, "the Standard cards of the 1.46b set that have all their pieces and use one of the eleven (171 before wave 4 freed 14 that need one of its pieces too, wave 5 13 more, and wave 6 18 more)");
+    assert_eq!(freed.len(), 232, "the Standard cards of the 1.46b set that have all their pieces and use one of the eleven (171 before wave 4 freed 14 that need one of its pieces too, wave 5 13 more, wave 6 18 more, and wave 7 16 more)");
     for leader in ["OP12-001", "OP14-040", "P-086"] {
         assert!(freed.iter().any(|f| f == leader), "{leader} has every piece");
     }

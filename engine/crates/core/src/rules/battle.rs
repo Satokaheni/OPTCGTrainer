@@ -6,7 +6,7 @@ use optcg_cards::{CardKind, v3};
 use crate::actions::{Action, ButtonKind, Decision};
 use crate::events::Event;
 use crate::ids::{Seat, Uid, ZoneKind};
-use crate::keywords::{has_blocker, has_rush, has_rush_characters};
+use crate::keywords::{has_blocker, has_rush, has_rush_characters, unblockable};
 use crate::phase::{Phase, Step};
 use crate::state::{Game, Place};
 
@@ -35,8 +35,10 @@ impl Game {
         } else {
             0
         };
+        // The setting is asked for before the condition, as the sim does (`CardV3PassivePowerChanges`
+        // 13542): a passive whose condition reads this card's power must not be read to find it.
         let passive: i32 = self
-            .passives(uid)
+            .passives_with(uid, |e| e.passive_power_change != 0 || e.passive_1k_per_x_trash != 0)
             .map(|(_, e)| e.passive_power_change + self.trash_power(c.owner, e))
             .sum();
         self.base_power(uid)
@@ -44,6 +46,7 @@ impl Game {
             + c.power_this_turn
             + c.power_this_battle
             + c.power_to_opp_end
+            + c.power_to_owners_end
             + passive
             + self.field_power(uid)
     }
@@ -103,8 +106,12 @@ impl Game {
         let printed = self.db.def(self.card(uid).card).cost;
         let in_hand = self.in_zone(uid, ZoneKind::Hand);
         let character = self.in_zone(uid, ZoneKind::Characters);
+        // The place is asked before the condition (`GetCardV3CostChanges` 28739): a hand cost that
+        // reads a power must not be read for a card on the field, where the power reads its cost.
         let change = self
-            .passives_with(uid, |e| e.hand_cost_change != 0 || e.passive_cost_change != 0)
+            .passives_with(uid, move |e| {
+                in_hand && e.hand_cost_change != 0 || character && e.passive_cost_change != 0
+            })
             .find_map(|(_, e)| {
                 if in_hand && e.hand_cost_change != 0 {
                     Some(e.hand_cost_change)
@@ -290,7 +297,7 @@ impl Game {
         let defending = self.card(target).owner;
         let mut d = Decision::new(defending, Phase::Blocker);
         d.offer(NO_BLOCKER, "Don't block");
-        if self.card(attacker).unblockable || self.card(attacker).unblockable_battle {
+        if unblockable(self, attacker) {
             return d;
         }
         // CR 10-1-4-1: "one of your other cards", so not the card being attacked.
@@ -351,7 +358,29 @@ impl Game {
         self.step = Step::Blocker { attacker, target };
     }
 
+    /// A passive [Unblockable] is used when it kept a Blocker from being offered: an active Character of the
+    /// defending player with a [Blocker] that works. An attack that no Blocker could have met used nothing, and one an
+    /// effect made unblockable is counted by that effect.
+    fn note_unblockable_use(&mut self, attacker: Uid, target: Uid) {
+        let c = self.card(attacker);
+        if c.unblockable || c.unblockable_battle {
+            return;
+        }
+        let used: Vec<u8> = self.passives(attacker).filter(|(_, e)| e.unblockable).map(|(i, _)| i).collect();
+        let defending = self.card(target).owner;
+        let kept = self
+            .zone_uids(defending, ZoneKind::Characters)
+            .iter()
+            .any(|&uid| uid != target && !self.card(uid).rested && !self.cant_rest(uid) && has_blocker(self, uid));
+        if kept {
+            for action in used {
+                self.note_acted(attacker, action, 0);
+            }
+        }
+    }
+
     pub(super) fn decline_block(&mut self, attacker: Uid, target: Uid) {
+        self.note_unblockable_use(attacker, target);
         self.step = Step::Counter {
             attacker,
             defender: target,

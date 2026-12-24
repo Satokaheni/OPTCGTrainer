@@ -337,6 +337,7 @@ fn a_look_list_card_of_the_sims_own_spelling_is_not_excused() {
             battle_boosts: &[],
             trigger_trash: &[],
             sim_line: false,
+            sim_action: None,
             names_line: false,
             site: Site::Table,
         };
@@ -382,6 +383,7 @@ fn a_trigger_question_is_not_skipped_for_the_price_of_a_counter() {
             battle_boosts: &[],
             trigger_trash: &[],
             sim_line: false,
+            sim_action: None,
             names_line: false,
             site: Site::RecordedOnly,
         };
@@ -426,6 +428,7 @@ fn an_event_listed_by_the_engine_only_for_the_wrong_leader_is_excused() {
             battle_boosts: &[],
             trigger_trash: &[],
             sim_line: false,
+            sim_action: None,
             names_line: false,
             site: Site::EngineExtra { action: &action },
         };
@@ -477,6 +480,7 @@ fn a_press_that_paid_the_event_is_not_d076() {
         battle_boosts: &[],
         trigger_trash: &[],
         sim_line: false,
+        sim_action: None,
         names_line: false,
         site: Site::WholeDecision,
     };
@@ -529,6 +533,7 @@ fn a_card_the_sims_own_spelling_names_is_not_excused() {
             battle_boosts: &[],
             trigger_trash: &[],
             sim_line: false,
+            sim_action: None,
             names_line: false,
             site: Site::RecordedExtra { action: &action },
         };

@@ -15,4 +15,5 @@ mod repeat;
 pub mod rewordings;
 pub mod session;
 pub mod step;
+pub mod warning;
 pub mod whynot;

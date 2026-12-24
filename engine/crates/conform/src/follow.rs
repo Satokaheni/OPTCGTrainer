@@ -41,7 +41,7 @@ use crate::tested::{self, GameUses};
 
 /// The sim's own buttons for a "DON!! -N" price that has nothing left to pick.
 fn is_select_don_button(name: &str) -> bool {
-    matches!(name, "SelectAttachedDon" | "SelectOptionalReturnDon")
+    matches!(name, "SelectAttachedDon")
 }
 
 const FINALIZE: Action = Action::Button {
@@ -1004,6 +1004,7 @@ impl Follow {
             battle_boosts: &t.boosts,
             trigger_trash: &s.trigger_trash,
             sim_line: false,
+            sim_action: None,
             names_line: false,
             site,
         }
@@ -1094,9 +1095,9 @@ impl Follow {
         let verdict = self.compare_with(i, &tables, &rec_actions, &filtered, &unfiltered);
         self.s.tables = Some(tables);
         if let Verdict::Fail(_) = verdict {
-            let sim_line = self.sim_line_matches(i);
+            let line = self.sim_line_effect(i);
             let t = self.s.tables.as_ref().expect("just set");
-            let ctx = MatchCtx { sim_line, ..self.ctx(i, t, Site::WholeDecision) };
+            let ctx = MatchCtx { sim_line: line.is_some(), sim_action: line.flatten(), ..self.ctx(i, t, Site::WholeDecision) };
             if let Some(id) = self.diffs.excuse(&ctx)
                 && self.diffs.stops_game(id)
             {
@@ -1110,19 +1111,25 @@ impl Follow {
     /// pick, gives recorded decision `i` (D069). It is asked only where the engine's decision
     /// failed, once, and the copy never asks it again.
     fn sim_line_matches(&self, i: usize) -> bool {
-        self.tracking && self.twin_matches(i, true, false)
+        self.sim_line_effect(i).is_some()
+    }
+
+    /// As [`Follow::sim_line_matches`], and the ability of the effect the recorded decision belongs to, which the same
+    /// game on the sim's cards runs (the recording doesn't number it): `Some(None)` where no effect is resolving.
+    fn sim_line_effect(&self, i: usize) -> Option<Option<u8>> {
+        if self.tracking { self.twin_matches(i, true, false) } else { None }
     }
 
     /// Whether the same game with the sim's reading of "if you have a [name]" (D053) gives recorded
     /// decision `i`, from before the last pick with that pick.
     fn names_line_matches(&self, i: usize) -> bool {
-        self.twin_matches(i, false, true)
+        self.twin_matches(i, false, true).is_some()
     }
 
-    fn twin_matches(&self, i: usize, sim_cards: bool, sim_names: bool) -> bool {
-        let Some((pick, before)) = &self.sim_before else { return false };
+    fn twin_matches(&self, i: usize, sim_cards: bool, sim_names: bool) -> Option<Option<u8>> {
+        let (pick, before) = self.sim_before.as_ref()?;
         if self.twin || pick + 1 != i || self.s.cursor != Cursor::Next(i) {
-            return false;
+            return None;
         }
         let sim = if sim_cards { self.sim_db.get_or_init(|| Arc::new(self.db.as_the_sim())).clone() } else { self.db.clone() };
         let mut state = (**before).clone();
@@ -1147,7 +1154,8 @@ impl Follow {
             panic_at: None,
         };
         twin.pick(*pick);
-        twin.s.halt.is_none() && twin.s.cursor == Cursor::Next(i) && matches!(twin.compare(i), Verdict::Ok { .. })
+        (twin.s.halt.is_none() && twin.s.cursor == Cursor::Next(i) && matches!(twin.compare(i), Verdict::Ok { .. }))
+            .then(|| twin.s.g.effect().map(|e| e.action))
     }
 
     fn compare_with(

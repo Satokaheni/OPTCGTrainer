@@ -180,6 +180,25 @@ impl Game {
         }
         if !self.can_use_step(&a) {
             let action = self.action_of(a.source, a.action);
+            // An Event that was paid and whose later step its Leader's name or type stops does nothing: say so (CR 8-5-2).
+            if a.step > 0
+                && self.is_event_use(a.source, action)
+                && !ev.iter().any(|e| matches!(e, Event::ConditionUnmet { .. }))
+                && (0..a.step).all(|i| !order::step_can_act(action, i) || self.price_like(action, i))
+                && self.leader_condition_unmet(&a)
+            {
+                ev.push(Event::ConditionUnmet { uid: a.source });
+            }
+            // A price of resting DON!! that none is active to pay (only a later step: the first is the Event's own cost).
+            if a.step > 0
+                && self.is_event_use(a.source, action)
+                && (0..a.step).all(|i| !order::step_can_act(action, i) || self.price_like(action, i))
+                && step.details.required
+                && step.effect.don_tap > self.don(a.seat).active
+            {
+                ev.push(Event::PriceUnpaid { uid: a.source });
+                return Flow::Abandon;
+            }
             return if step.details.required || self.price_short_at(action, a.step, a.seat, a.source) {
                 if self.db.def(self.card(a.source).card).kind == CardKind::Event && self.price_unpaid_at(&a) {
                     ev.push(Event::PriceUnpaid { uid: a.source });
@@ -239,6 +258,23 @@ impl Game {
             && (!self.conditions_hold(a.source, act) || self.step_blocked(a, false))
     }
 
+    /// Whether step `i` only pays for the effect: DON!! rested or returned, cards from the deck, the card itself, or
+    /// cards of the owner's hand, trash or field.
+    fn price_like(&self, action: &optcg_cards::v3::Action, i: usize) -> bool {
+        let step = &action.steps[i];
+        let e = &step.effect;
+        let own_cards = !step.targets.is_empty() && step.targets.iter().all(|t| t.friendly_only);
+        e.don_tap > 0 || e.don_minus > 0 || e.mill_deck > 0 || e.trash_self || e.rest_self || (own_cards && step.details.required)
+    }
+
+    /// Whether the step `a` has reached is stopped by what its Leader is called or has for a type.
+    fn leader_condition_unmet(&self, a: &ActiveEffect) -> bool {
+        let d = &self.action_of(a.source, a.action).steps[a.step].details;
+        let leader = self.zone_uids(a.seat, ZoneKind::Leader)[0];
+        !d.leader_name_required.is_empty() && !self.has_any_name(leader, &d.leader_name_required)
+            || !d.leader_category_required.is_empty() && !self.has_any_category(leader, &d.leader_category_required)
+    }
+
     /// [`Game::can_use_step`] turned round. With `priced` false a price that can't be paid doesn't
     /// count: the step is looked at as an Event's first step is, which pays the Event itself and
     /// doesn't depend on what its effect then asks for (CR 8-5-2).
@@ -290,6 +326,11 @@ impl Game {
                 && !self.field_is_only_categories(me, &d.field_is_only_category)
             || below(self.leader_color_count(self.card(a.source).owner), d.leader_color_count_or_more)
             || d.character_cost_x_or_more > 0 && !self.any_character_costs(d.character_cost_x_or_more)
+            || below(self.rested_characters(me), d.self_rested_characters)
+            || d.opp_power_x_or_more > 0 && !self.opp_character_power(me, d.opp_power_x_or_more)
+            || d.can_use_on_plays && self.on_plays_negated(me)
+            || below(self.top_facedown_life(me), d.facedown_life)
+            || d.ally_cost_or_more > 0 && !self.ally_character_costs(me, d.ally_cost_or_more)
             || below(a.shown.len(), d.top_deck_count_or_more)
             || !d.top_deck_has_category.is_empty()
                 && !a

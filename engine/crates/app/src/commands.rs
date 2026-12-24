@@ -41,6 +41,14 @@ pub enum UiCommand {
         serial: u64,
         index: usize,
     },
+    /// Plays option `index` of decision `serial` after its warning (an Event that would do nothing), which a
+    /// plain `Choose` of it shows first.
+    PlayAnyway {
+        serial: u64,
+        index: usize,
+    },
+    /// Closes the warning and plays nothing.
+    DontPlay,
     /// Puts the cards of the put-back row of decision `serial` back in `order`, left first.
     Arrange {
         serial: u64,
@@ -57,7 +65,10 @@ pub enum UiCommand {
     /// Asks the board to ask about `uid`'s card's effects once more this turn, though using them
     /// again would change nothing (ruling R73).
     AskAgain(Uid),
-    /// Empties the spot.
+    /// Shows a face-up card that has no uid (a trash card, a face-up Life card, a card of the
+    /// AI's hand I know) in the panel, with no moves.
+    Show(Pointed),
+    /// Empties the panel's card.
     Deselect,
     /// Selects the card `uid` for my step that picks cards, or unselects it, during decision
     /// `serial` (ruling R39). A card that doesn't fit after the ones selected, or one more than
@@ -73,6 +84,12 @@ pub enum UiCommand {
         serial: u64,
         picks: Vec<Uid>,
     },
+    /// Declares `attacker`'s attack on `target`, both moves in one, during decision `serial`.
+    Attack {
+        serial: u64,
+        attacker: Uid,
+        target: Uid,
+    },
     /// Gives `count` DON!! to `target`'s card, during decision `serial`.
     GiveDon {
         serial: u64,
@@ -84,10 +101,8 @@ pub enum UiCommand {
     /// Closes the reader.
     CloseReader,
     ToggleShowAll,
-    /// Opens or closes the tools menu on the left.
+    /// Opens or closes Tools, which take the Log's place in the panel.
     ToggleTools,
-    /// Opens or closes the Log on the right.
-    ToggleLog,
     TogglePlayOnlyChoices,
     /// Switches the log between Simple and Full. No line is lost either way.
     ToggleLogDetail,
@@ -131,7 +146,7 @@ impl AtRandom {
 /// switch.
 #[derive(Default)]
 pub(crate) struct Kept {
-    panels: (bool, bool),
+    panels: bool,
     speed: BotSpeed,
     play_only_choices: bool,
 }
@@ -148,14 +163,14 @@ pub struct Play {
     pub play_only_choices: bool,
     pub speed: BotSpeed,
     pub selected: Option<Uid>,
+    /// A face-up card with no uid that the panel shows, with no moves.
+    pub shown: Option<Pointed>,
     /// The card the reader shows large, while it is open.
     pub reading: Option<Pointed>,
     pub flag_open: bool,
-    /// The tools menu is open on the left. Starts closed; New game and Play again keep it.
-    pub tools_open: bool,
-    /// The Log is open in the side panel on the right. Starts closed; New game and Play again
+    /// Tools are open in the panel, in place of the log. Starts closed; New game and Play again
     /// keep it.
-    pub log_open: bool,
+    pub tools_open: bool,
     /// The log shows only its key lines. Starts on.
     pub simple_log: bool,
     /// The trash the look shows, while it is open.
@@ -165,6 +180,9 @@ pub struct Play {
     /// The cards Zach selected for a step that picks several, and the decision they were
     /// selected in.
     pub picked: Option<(u64, Vec<Uid>)>,
+    /// The warning before an Event that would do nothing, while it stands: it belongs to one option of one
+    /// decision, and any other click ends it. It is no move of the game and is never saved.
+    pub warned: Option<Warned>,
     /// The decision (its serial) the pop-up window was hidden in. It lasts that decision only.
     pub popup_hidden: Option<u64>,
     /// The replay being watched, when the game on screen is a saved one (ruling R65).
@@ -172,6 +190,16 @@ pub struct Play {
     pub dirty: bool,
     /// This game's number in this run of the app, for caches that must not outlive it.
     game: u64,
+}
+
+/// The warning before an Event that would do nothing (task 9b): the click on option `index` of decision `serial`
+/// that it holds back, and the words it says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warned {
+    pub serial: u64,
+    pub index: usize,
+    pub card: Uid,
+    pub text: String,
 }
 
 /// A card box the pointer is on: its card, and its uid when it has one.
@@ -274,14 +302,15 @@ impl Play {
             play_only_choices: false,
             speed: BotSpeed::default(),
             selected: None,
+            shown: None,
             reading: None,
             flag_open: false,
             tools_open: false,
-            log_open: false,
             simple_log: true,
             trash: None,
             put_back: None,
             picked: None,
+            warned: None,
             popup_hidden: None,
             replay: None,
             dirty: true,
@@ -296,6 +325,9 @@ impl Play {
         let board = self.session.board(self.show_all);
         if self.reading.is_some_and(|p| !p.drawn_in(&board)) {
             self.reading = None;
+        }
+        if self.shown.is_some_and(|p| !p.drawn_in(&board)) {
+            self.shown = None;
         }
         if self.show_all {
             return;
@@ -336,6 +368,11 @@ impl Play {
         }
     }
 
+    /// The warning that stands now: the one for this decision. A warning of an earlier decision is none.
+    pub fn warning(&self) -> Option<&Warned> {
+        self.warned.as_ref().filter(|w| w.serial == self.session.serial() && !self.replaying())
+    }
+
     /// Whether the moment's window is tucked into its bar: it was hidden in this decision.
     pub fn popup_is_hidden(&self) -> bool {
         self.popup_hidden == Some(self.session.serial())
@@ -348,7 +385,7 @@ impl Play {
     }
 
     /// Applies a command made during play.
-    fn apply(&mut self, command: &UiCommand) -> Effect {
+    fn apply(&mut self, command: &UiCommand, library: &Library) -> Effect {
         /// A click made for an earlier decision, or after the bot took over, is ignored.
         fn moved(result: Result<(), ChooseError>) -> Effect {
             match result {
@@ -359,6 +396,7 @@ impl Play {
                     | ChooseError::Illegal(_)
                     | ChooseError::WrongOrder
                     | ChooseError::CantGiveDon
+                    | ChooseError::CantAttack
                     | ChooseError::Picks(_)
                     | ChooseError::ReadOnly),
                 ) => {
@@ -375,6 +413,26 @@ impl Play {
                 Effect::View
             }
         }
+        // Any click that isn't about the warning ends it, so it never stands for a card no longer clicked.
+        if self.warned.is_some()
+            && matches!(
+                command,
+                UiCommand::Select(_)
+                    | UiCommand::Deselect
+                    | UiCommand::Show(_)
+                    | UiCommand::Read(_)
+                    | UiCommand::Attack { .. }
+                    | UiCommand::GiveDon { .. }
+                    | UiCommand::TogglePick { .. }
+                    | UiCommand::ChooseMany { .. }
+                    | UiCommand::ShowTrash(_)
+                    | UiCommand::AskAgain(_)
+                    | UiCommand::Concede
+            )
+        {
+            self.warned = None;
+            self.dirty = true;
+        }
         if self.replaying() {
             match command {
                 // Nothing in a replay plays a move, answers one, or records anything.
@@ -382,12 +440,14 @@ impl Play {
                 | UiCommand::Arrange { .. }
                 | UiCommand::DropPutBack { .. }
                 | UiCommand::GiveDon { .. }
+                | UiCommand::Attack { .. }
                 | UiCommand::TogglePick { .. }
                 | UiCommand::ChooseMany { .. }
                 | UiCommand::NextBotMove
                 | UiCommand::Concede
+                | UiCommand::PlayAnyway { .. }
+                | UiCommand::DontPlay
                 | UiCommand::TogglePlayOnlyChoices
-                | UiCommand::Select(_)
                 | UiCommand::AskAgain(_)
                 // A flag and Play from here write new files, which `apply_commands` does: they
                 // need the library. They never reach here.
@@ -414,6 +474,10 @@ impl Play {
         }
         match command {
             UiCommand::Choose { serial, index } => {
+                if let Some(effect) = self.warn_before(*serial, *index, library) {
+                    return effect;
+                }
+                self.warned = None;
                 let pick = (*serial == self.session.serial())
                     .then(|| self.session.options().get(*index).map(|o| o.action))
                     .flatten()
@@ -428,6 +492,22 @@ impl Play {
                     }
                 }
                 effect
+            }
+            UiCommand::PlayAnyway { serial, index } => {
+                let held = self.warning().is_some_and(|w| (w.serial, w.index) == (*serial, *index));
+                self.warned = None;
+                if held {
+                    moved(self.session.choose(*serial, *index))
+                } else {
+                    Effect::View
+                }
+            }
+            UiCommand::DontPlay => {
+                if self.warned.take().is_some() {
+                    Effect::View
+                } else {
+                    Effect::Nothing
+                }
             }
             UiCommand::Arrange { serial, order } => moved(self.session.arrange(*serial, order)),
             UiCommand::DropPutBack {
@@ -444,6 +524,11 @@ impl Play {
                     None => Effect::Nothing,
                 }
             }
+            UiCommand::Attack {
+                serial,
+                attacker,
+                target,
+            } => moved(self.session.attack(*serial, *attacker, *target)),
             UiCommand::GiveDon {
                 serial,
                 target,
@@ -496,7 +581,23 @@ impl Play {
                 self.close_look();
                 Effect::Recorded
             }
-            UiCommand::Select(uid) => set(&mut self.selected, Some(*uid)),
+            UiCommand::Select(uid) => {
+                let was = (self.selected, self.shown.take());
+                self.selected = Some(*uid);
+                if was == (Some(*uid), None) {
+                    Effect::Nothing
+                } else {
+                    Effect::View
+                }
+            }
+            UiCommand::Show(card) => {
+                let was = (self.selected.take(), self.shown.replace(*card));
+                if was == (None, Some(*card)) {
+                    Effect::Nothing
+                } else {
+                    Effect::View
+                }
+            }
             UiCommand::AskAgain(uid) => {
                 let before = self.session.asks_again(*uid);
                 self.session.ask_again(*uid);
@@ -506,11 +607,18 @@ impl Play {
                     Effect::View
                 }
             }
-            UiCommand::Deselect => set(&mut self.selected, None),
+            UiCommand::Deselect => {
+                let was = (self.selected.take(), self.shown.take());
+                if was == (None, None) {
+                    Effect::Nothing
+                } else {
+                    Effect::View
+                }
+            }
             UiCommand::Read(card) => {
                 // The spot it was opened from empties with it.
-                let was = (self.selected.take(), self.reading.replace(*card));
-                if was == (None, Some(*card)) {
+                let was = (self.selected.take(), self.shown.take(), self.reading.replace(*card));
+                if was == (None, None, Some(*card)) {
                     Effect::Nothing
                 } else {
                     Effect::View
@@ -524,10 +632,6 @@ impl Play {
             }
             UiCommand::ToggleTools => {
                 self.tools_open = !self.tools_open;
-                Effect::View
-            }
-            UiCommand::ToggleLog => {
-                self.log_open = !self.log_open;
                 Effect::View
             }
             UiCommand::TogglePlayOnlyChoices => {
@@ -569,6 +673,19 @@ impl Play {
         }
     }
 
+    /// Holds back the click on option `index` of decision `serial` when it plays an Event that would do nothing, and
+    /// raises its warning instead. `None` when there is nothing to warn about and the click goes on.
+    fn warn_before(&mut self, serial: u64, index: usize, library: &Library) -> Option<Effect> {
+        let printed = library.printed();
+        let found = self.session.event_warning(serial, index, &|def| printed.of(&def.id, def.text.as_ref()).map(|t| t.effect.clone()))?;
+        let warned = Warned { serial, index, card: found.card, text: found.text };
+        if self.warned.as_ref() == Some(&warned) {
+            return Some(Effect::Nothing);
+        }
+        self.warned = Some(warned);
+        Some(Effect::View)
+    }
+
     /// Follows up an effect: the redraw flag, the save into `dir`, and the selection.
     pub(crate) fn commit(&mut self, effect: Effect, dir: &Path, problem: &mut SaveProblem) {
         match effect {
@@ -580,6 +697,7 @@ impl Play {
             Effect::Moved | Effect::BotMoved => {
                 if effect == Effect::Moved {
                     self.selected = None;
+                    self.shown = None;
                 }
                 self.forget_hidden();
                 self.close_look();
@@ -834,7 +952,7 @@ pub(crate) fn apply_commands(
             UiCommand::BackToStart | UiCommand::CloseReplay => {
                 if let Some(play) = play.as_deref() {
                     *kept = Kept {
-                        panels: (play.tools_open, play.log_open),
+                        panels: play.tools_open,
                         speed: play.speed,
                         play_only_choices: play.play_only_choices,
                     };
@@ -846,7 +964,7 @@ pub(crate) fn apply_commands(
             }
             _ => {
                 if let Some(play) = play.as_deref_mut() {
-                    let effect = play.apply(command);
+                    let effect = play.apply(command, &library);
                     play.commit(effect, &library.playtests_dir, &mut save_problem);
                 }
                 None
@@ -855,9 +973,7 @@ pub(crate) fn apply_commands(
         match begun {
             Some(Ok(mut new)) => {
                 // The panels keep their value across a new game and Play again (ruling R57).
-                (new.tools_open, new.log_open) = play
-                    .as_deref()
-                    .map_or(kept.panels, |old| (old.tools_open, old.log_open));
+                new.tools_open = play.as_deref().map_or(kept.panels, |old| old.tools_open);
                 if new.replaying() {
                     // The last game's save error is not this replay's.
                     save_problem.0 = None;

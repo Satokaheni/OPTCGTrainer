@@ -194,6 +194,10 @@ impl Game {
         {
             return false;
         }
+        // Sim 4405, `CardMatchesStrikeTypes` 14283: any attribute of the card is one of these.
+        if !t.only_strike_types.is_empty() && !def.attributes.iter().any(|a| t.only_strike_types.contains(a)) {
+            return false;
+        }
         if t.combined_cost_x_or_less > 0 {
             let counted = if t.second_cost_or_less_check_prev_target {
                 &a.prev
@@ -231,6 +235,18 @@ impl Game {
         }
         // Sim 4498: the power now, a negative one staying negative (CR 1-3-6-1).
         if t.power_x_or_more > 0 && self.power(uid) < t.power_x_or_more {
+            return false;
+        }
+        // Sim 4413: 0 power or less, a negative power included.
+        if t.power_zero && self.power(uid) > 0 {
+            return false;
+        }
+        // Ours, the words of OP06-103: exactly 0.
+        if t.by_text_power_is_zero && self.power(uid) != 0 {
+            return false;
+        }
+        // Sim 4585, `CardHasBlocker` 13682: a card that lost [Blocker] has none whatever else it has.
+        if t.has_blocker && !crate::keywords::has_blocker(self, uid) {
             return false;
         }
         // Sim 4546, 4550.

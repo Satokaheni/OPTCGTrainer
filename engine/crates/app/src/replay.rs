@@ -18,7 +18,8 @@ use bevy::ui_widgets::{
 };
 use optcg_play::replay::Replay;
 
-use crate::board_ui::{BoardRoot, MARGIN_EDGE, RightMargin, TableScale};
+use crate::board_ui::BoardRoot;
+use crate::frame::Mats;
 use crate::driver::BotSpeed;
 use crate::style::{self, Look};
 use crate::{Play, UiCommand};
@@ -201,8 +202,7 @@ pub enum Transport {
 #[derive(Component)]
 pub struct TransportButton(pub Transport);
 
-/// The empty node of the right margin, as tall as the bar, so the margin's other parts stay
-/// above the bar.
+/// The empty node over the mats and the labels, as tall as the bar, so they stay below the bar.
 #[derive(Component)]
 pub(crate) struct BarSpacer;
 
@@ -352,9 +352,12 @@ fn spawn_bar(
             ReplayBar,
             Node {
                 position_type: PositionType::Absolute,
-                width: px(crate::board_ui::MARGIN_MIN),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Stretch,
+                // A flat bar over the mats' width: the transport and the slider and the counter in
+                // a row, then its buttons.
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                align_items: AlignItems::Center,
+                column_gap: px(BAR_GAP),
                 row_gap: px(BAR_GAP),
                 padding: UiRect::all(px(BAR_PAD)),
                 border_radius: BorderRadius::all(px(6)),
@@ -385,7 +388,9 @@ fn spawn_bar(
                     SliderStep(1.0),
                     Node {
                         height: px(SLIDER_HEIGHT),
-                        flex_shrink: 0.0,
+                        flex_grow: 1.0,
+                        flex_basis: px(160),
+                        min_width: px(120),
                         ..default()
                     },
                     observe(|change: On<ValueChange<f32>>, mut out: MessageWriter<UiCommand>| {
@@ -443,8 +448,10 @@ fn spawn_bar(
                 .id();
             foot = bar
                 .spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Stretch,
+                    width: percent(100),
+                    flex_wrap: FlexWrap::Wrap,
+                    align_items: AlignItems::Center,
+                    column_gap: px(BAR_GAP),
                     row_gap: px(BAR_GAP),
                     flex_shrink: 0.0,
                     ..default()
@@ -568,57 +575,45 @@ fn foot_parts(f: &mut ChildSpawnerCommands, key: &FootKey) {
     }
 }
 
-/// After layout: lays the bar over the foot of the right margin, as wide as the margin's
-/// content and as low as its foot, where End turn goes, and tells the margin's spacer how tall it
-/// is. It writes a node only when its value moved.
+/// After layout: lays the bar flat over the top of the mats, as wide as they are, and tells the
+/// spacers that push the mats and the labels down how tall it is. It writes a node only when its
+/// value moved.
 pub(crate) fn place_bar(
     mut bars: Query<(&mut Node, &ComputedNode, &mut Visibility), With<ReplayBar>>,
-    margins: Query<(&ComputedNode, &UiGlobalTransform), With<RightMargin>>,
+    mats: Query<(&ComputedNode, &UiGlobalTransform), With<Mats>>,
     roots: Query<(&ComputedNode, &UiGlobalTransform), With<BoardRoot>>,
-    mut spacers: Query<&mut Node, (With<BarSpacer>, Without<ReplayBar>)>,
-    scale: Res<TableScale>,
     mut height: ResMut<BarHeight>,
 ) {
-    let (Some((margin, at)), Some((root, root_at))) = (margins.iter().next(), roots.iter().next())
+    let (Some((mats, at)), Some((root, root_at))) = (mats.iter().next(), roots.iter().next())
     else {
         return;
     };
     let edge = |n: &ComputedNode, t: &UiGlobalTransform| {
         let (size, c) = (n.size(), t.translation);
         let k = n.inverse_scale_factor;
-        (
-            (c.x - size.x / 2.0) * k,
-            (c.y + size.y / 2.0) * k,
-            size.x * k,
-        )
+        ((c.x - size.x / 2.0) * k, (c.y - size.y / 2.0) * k, size.x * k)
     };
-    let (left, bottom, wide) = edge(margin, at);
-    let (root_left, root_bottom, _) = edge(root, root_at);
-    let inset = (MARGIN_EDGE * scale.row).round();
-    let (left, width, bottom) = (
-        (left - root_left + inset).round(),
-        (wide - 2.0 * inset).round(),
-        (root_bottom - bottom).round(),
+    let (left, top, wide) = edge(mats, at);
+    let (root_left, root_top, _) = edge(root, root_at);
+    let (left, top, width) = (
+        (left - root_left).round(),
+        (top - root_top).round(),
+        wide.round(),
     );
     for (mut node, computed, mut shown) in &mut bars {
         // The bar shows only on a frame whose layout already had its place: a write here takes
         // effect at the next layout, and the frame before it would draw the bar at the root's corner.
-        let placed = node.left == px(left) && node.width == px(width) && node.bottom == px(bottom);
+        let placed = node.left == px(left) && node.width == px(width) && node.top == px(top);
         if !placed {
             node.left = px(left);
             node.width = px(width);
-            node.bottom = px(bottom);
+            node.top = px(top);
         } else if *shown != Visibility::Inherited {
             *shown = Visibility::Inherited;
         }
         let tall = (computed.size().y * computed.inverse_scale_factor).ceil();
         if (height.0 - tall).abs() > 0.5 && tall > 0.0 {
             height.0 = tall;
-        }
-    }
-    for mut spacer in &mut spacers {
-        if spacer.height != px(height.0) {
-            spacer.height = px(height.0);
         }
     }
 }

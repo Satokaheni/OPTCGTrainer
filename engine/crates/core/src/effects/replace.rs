@@ -133,7 +133,11 @@ impl Game {
         let category =
             p.pre_ally_category.is_empty() || self.has_any_category(s.card, &p.pre_ally_category);
         let applies = self.card(saver).owner == owner && !(p.only_opp_actions && s.remover == owner);
-        (applies && own && saver == s.card, applies && ally && category)
+        // Sim `AllyMatchesPreConditions` 18986: the Character that would go has a printed power, with
+        // the changes of its base, of at most this (no DON!!, no gift); 0 is no limit.
+        let power = p.pre_ally_original_power_or_lower == 0
+            || self.base_power(s.card) <= p.pre_ally_original_power_or_lower;
+        (applies && own && saver == s.card, applies && ally && category && power)
     }
 
     /// Whether the sim's save queue (`lgo_SaveQueue`) holds the card of `s`: only a replacement for
@@ -172,6 +176,8 @@ impl Game {
         let need = first.map_or(0, |t| usize::from(t.target_count));
         let have = match first {
             Some(t) if t.hand_card && t.friendly_only => self.zone_uids(self.card(saver).owner, ZoneKind::Hand).len(),
+            // "Rest 2 of your cards" may be paid with DON!!: each active DON!! counts, not each kind of them.
+            Some(t) if t.don_area_card => self.viable_targets(&step, &fresh).len() + self.don_pool(t, self.card(saver).owner),
             _ => self.viable_targets(&step, &fresh).len(),
         };
         self.can_use_step(&fresh) && have >= need

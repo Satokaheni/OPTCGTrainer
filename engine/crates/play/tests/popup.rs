@@ -389,14 +389,14 @@ fn the_bots_window_is_zachs_view_of_its_search_and_trash_pick() {
     let g = cross_guild(P1, [BUGGY, FILLER, FILLER, FILLER, FILLER]);
     let search = bot_window(&g, P0, true).expect("the bot's search opens a window");
     assert_eq!(search.kind, PopUpKind::Search);
-    assert_eq!(search.title, "Cross Guild's effect · the top 4 cards of the bot's deck");
+    assert_eq!(search.title, "Cross Guild's effect · the top 4 cards of the AI's deck");
     assert_eq!(bot_window(&g, P0, false), None);
     assert_eq!(bot_window(&g, P1, true), None, "Zach's own moment is not the bot's");
 
     let g = pink_picks(P1);
     let pick = bot_window(&g, P0, true).expect("the bot's trash pick opens a window");
     assert_eq!(pick.kind, PopUpKind::TrashPick);
-    assert!(pick.title.ends_with("the bot's trash"), "{}", pick.title);
+    assert!(pick.title.ends_with("the AI's trash"), "{}", pick.title);
     assert_eq!(pick.take.as_ref().map(|t| t.none), Some(None));
 }
 

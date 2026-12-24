@@ -1,21 +1,22 @@
-//! The moves spot (ruling R72): a box in the right margin, from the top of my mat to End turn's
-//! place, that shows the moves of the card Zach clicked. It is always in the same place, so a hand
-//! learns where to go. From the top it holds the card's name, its moves as buttons (**Play**,
-//! **Activate**, **Attack**, **Give DON!!**, then any other with its full words), **Read card**,
-//! and what the card's symbols mean and, in muted text, why it can do nothing else (ruling R56).
-//! It shows nothing, no frame and no fill, while no card is selected. The selected card is the
-//! board's: a second click on it, a click elsewhere and Esc empty the spot, and so does any move.
-//! A card with no moves has no spot: a click opens the reader. A card of the pop-up window has
-//! none either.
+//! The clicked card, in the right part's panel under the question. It is shown large (about 120×168
+//! points at 1280×800) with its name, its power and the DON!! given to it, and its moves are
+//! buttons under it, in the order **Play**, **Activate**, **Give DON!!** (with its − and +), then
+//! any other move with its full words. Under them come **Read card**, what the card's symbols mean
+//! and, in muted text, why it can do nothing else. A card that can attack has no **Attack**
+//! button: the cards it can attack are green on the table, and a click on one attacks.
+//!
+//! Every face-up card can be shown, the AI's too, one without moves, and also while the AI plays or
+//! in a replay. What doesn't fit scrolls inside the panel, which gives way to the log before the
+//! log's last three lines do.
 
-use bevy::picking::Pickable;
 use bevy::picking::events::PointerClick;
 use bevy::picking::hover::Hovered;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button, ScrollArea, observe};
-use optcg_cards::CardKind;
+use optcg_cards::{CardIdx, CardKind};
 use optcg_core::{Action, Uid};
+use optcg_play::board::CardBox;
 use optcg_play::options::OptionView;
 
 use crate::board_ui::Draw;
@@ -24,29 +25,22 @@ use crate::card::{SpotCard, Status, status_lines};
 use crate::style::{self, Look};
 use crate::{Play, Pointed, UiCommand};
 
-/// The moves spot of the card `uid`. It is drawn only while that card is selected.
+/// The panel of the clicked card. It is drawn only while a card is selected or shown.
 #[derive(Component)]
-pub struct MoveSpot {
-    pub uid: Uid,
+pub struct CardPanel {
+    pub uid: Option<Uid>,
+    pub card: CardIdx,
 }
 
-/// The spot's room in the margin, drawn whether or not a card is selected. It holds no frame of
-/// its own and takes no click.
+/// The shown card's name in the panel, wrapped inside the room the picture leaves.
 #[derive(Component)]
-pub struct SpotArea;
+pub struct PanelName;
 
-/// The selected card's name in the spot, kept to one line: `fit_names` cuts it with "…" when it is
-/// wider than the spot.
+/// The shown card's picture.
 #[derive(Component)]
-pub struct SpotName {
-    full: String,
-    /// How many characters of `full` the text shows.
-    shown: usize,
-    /// The spot's width when the name was last fitted.
-    room: f32,
-}
+pub struct PanelPicture;
 
-/// The DON!! count picker in the spot, in place of its "Give 1 DON!!" button: − and + around one
+/// The DON!! count picker in the panel, in place of its "Give 1 DON!!" button: − and + around one
 /// button that says "Give N DON!!" and gives that many.
 #[derive(Component)]
 pub struct DonPicker {
@@ -113,92 +107,140 @@ pub(crate) fn labelled(mut options: Vec<OptionView>, kind: CardKind) -> Vec<(Opt
         .collect()
 }
 
-/// The spot's area, in the lower half of the right margin above End turn's place, with the selected
-/// card's frame in it. The card box that is selected has said it is drawn (`Draw.spot`): the
-/// spot is drawn after every card of the mats and my hand.
-pub(crate) fn area(region: &mut ChildSpawnerCommands, d: &mut Draw) {
-    region
-        .spawn((
-            SpotArea,
-            Node {
-                flex_grow: 1.0,
-                flex_basis: px(0),
-                min_height: px(0),
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|area| {
-            if let Some(uid) = d.spot {
-                frame(area, uid, d);
-            }
-        });
+/// The card the panel shows: the selected card's box, the box of the card shown without a uid,
+/// or the card whose effect resolves.
+fn shown_box<'a>(d: &Draw<'a>) -> Option<(&'a CardBox, Option<Uid>)> {
+    if let Some(uid) = d.selected {
+        return d.board.find(uid).map(|b| (b, Some(uid)));
+    }
+    if let Some(p) = d.play.shown {
+        return d
+            .board
+            .boxes()
+            .find(|b| b.card == p.card && b.uid.is_none())
+            .map(|b| (b, None));
+    }
+    // No card is clicked: the card whose effect resolves is shown, with nothing to press.
+    d.board.resolving.as_ref().map(|b| (b, None))
 }
 
-fn frame(area: &mut ChildSpawnerCommands, uid: Uid, d: &mut Draw) {
-    let Some(b) = d.board.find(uid) else { return };
+/// The panel, with the clicked card in it, when one is.
+pub(crate) fn panel(col: &mut ChildSpawnerCommands, d: &mut Draw) {
+    let Some((b, uid)) = shown_box(d) else { return };
     let serial = d.buttons.serial;
     let max = d.board.me.don_active;
-    let options = d.buttons.moves.remove(&uid).unwrap_or_default();
+    let options = uid.and_then(|u| d.buttons.moves.remove(&u)).unwrap_or_default();
+    let options: Vec<OptionView> = options
+        .into_iter()
+        .filter(|o| !matches!(o.action, Action::Attack(_)))
+        .collect();
     let moves = labelled(options, b.kind);
     let why = d.why.unwrap_or_default();
-    let can_ask = d.play.session.can_ask_again(uid);
-    let asking = d.play.session.asks_again(uid);
+    let can_ask = uid.is_some_and(|u| d.play.session.can_ask_again(u));
+    let asking = uid.is_some_and(|u| d.play.session.asks_again(u));
     let statuses = Status::of(b);
-    let read = Pointed {
-        card: b.card,
-        uid: Some(uid),
-    };
-    area.spawn((
-        MoveSpot { uid },
+    let attacks = uid.is_some_and(|u| d.attacker == Some(u));
+    let read = Pointed { card: b.card, uid };
+    let picture = d.small_picture(b.card);
+    let (stripe, kind) = (d.face(b.card).1, b.kind);
+    let (pw, ph) = ((PICTURE.0 * d.row_scale).round(), (PICTURE.1 * d.row_scale).round());
+    col.spawn((
+        CardPanel { uid, card: b.card },
         ScrollArea,
         Node {
-            flex_grow: 1.0,
+            flex_shrink: 1.0,
             min_height: px(0),
             flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(SPOT_PADDING)),
+            row_gap: px(6),
+            padding: UiRect::all(px(PADDING)),
             border: UiRect::all(px(1)),
             border_radius: BorderRadius::all(px(6)),
             overflow: Overflow::scroll_y(),
             ..default()
         },
-        BorderColor::all(style::SELECTED),
+        BorderColor::all(style::POINTED),
         BackgroundColor(style::MENU),
     ))
     .with_children(|spot| {
-        spot.spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                flex_shrink: 0.0,
-                row_gap: px(4),
-                ..default()
-            },
-        ))
-        .with_children(|m| {
-            m.spawn((
-                SpotName {
-                    full: b.name.clone(),
-                    shown: b.name.chars().count(),
-                    room: 0.0,
-                },
-                style::text(b.name.clone(), style::SMALL, style::TEXT),
-                TextLayout::no_wrap(),
+        spot.spawn(Node {
+            column_gap: px(8),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|top| {
+            let mut e = top.spawn((
+                PanelPicture,
                 Node {
-                    align_self: AlignSelf::FlexStart,
+                    width: px(pw),
+                    height: px(ph),
                     flex_shrink: 0.0,
+                    border_radius: BorderRadius::all(px(5)),
+                    overflow: Overflow::clip(),
                     ..default()
                 },
+                BackgroundColor(style::CARD_FACE),
+                crate::card::read_on_right_click(read),
             ));
+            match picture {
+                Some(image) => {
+                    e.insert(ImageNode::new(image));
+                }
+                None => {
+                    e.with_children(|f| {
+                        f.spawn((
+                            Node {
+                                height: px(5),
+                                width: percent(100),
+                                ..default()
+                            },
+                            BackgroundColor(stripe),
+                        ));
+                    });
+                }
+            }
+            top.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(3),
+                flex_grow: 1.0,
+                flex_basis: px(0),
+                min_width: px(0),
+                ..default()
+            })
+            .with_children(|info| {
+                info.spawn((
+                    PanelName,
+                    style::text(b.name.clone(), style::BODY, style::TEXT),
+                ));
+                for line in facts(b, kind) {
+                    info.spawn(style::text(line, style::SMALL, style::MUTED));
+                }
+                if b.don > 0 {
+                    info.spawn(style::text(
+                        format!("DON!! given: {}", b.don),
+                        style::SMALL,
+                        style::DON,
+                    ));
+                }
+            });
+        });
+        spot.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            row_gap: px(4),
+            ..default()
+        })
+        .with_children(|m| {
             for (o, words) in &moves {
-                match o.action {
-                    Action::AttachDon(target) => don_picker(m, serial, o.index, target, max),
+                match (o.action, o.card) {
+                    (Action::AttachDon(target), _) => {
+                        don_picker(m, serial, o.index, target, max);
+                    }
                     _ => {
                         m.spawn((style::small_button(words, Look::Plain), plays(serial, o)));
                     }
                 }
             }
-            if can_ask {
+            if let (true, Some(uid)) = (can_ask, uid) {
                 m.spawn((
                     style::small_button("Ask me again", Look::Plain),
                     observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
@@ -207,6 +249,13 @@ fn frame(area: &mut ChildSpawnerCommands, uid: Uid, d: &mut Draw) {
                 ));
             } else if asking {
                 m.spawn(style::text(ASKING, style::SMALL, style::MUTED));
+            }
+            if attacks {
+                m.spawn(style::text(
+                    "Click a green card to attack it.",
+                    style::SMALL,
+                    style::ACTIONABLE,
+                ));
             }
             m.spawn((
                 style::small_button("Read card", Look::Plain),
@@ -222,11 +271,41 @@ fn frame(area: &mut ChildSpawnerCommands, uid: Uid, d: &mut Draw) {
     });
 }
 
-/// What the spot says once Ask me again was pressed, until the question comes.
-const ASKING: &str = "It will ask at the next chance this turn.";
+/// What a card's box says about it, under its name: its kind and cost, its power, its counter, and
+/// whether it lies rested or was just played.
+fn facts(b: &CardBox, kind: CardKind) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{} · Cost {}",
+        match kind {
+            CardKind::Leader => "Leader",
+            CardKind::Character => "Character",
+            CardKind::Event => "Event",
+            CardKind::Stage => "Stage",
+        },
+        b.cost
+    )];
+    if matches!(kind, CardKind::Leader | CardKind::Character) {
+        lines.push(format!("Power {}", b.power));
+    }
+    if b.counter > 0 {
+        lines.push(format!("Counter +{}", b.counter));
+    }
+    if b.rested {
+        lines.push("Rested".to_owned());
+    }
+    if b.sick {
+        lines.push("Just played".to_owned());
+    }
+    lines
+}
 
-/// The spot's inner edge, in points.
-const SPOT_PADDING: f32 = 4.0;
+/// The picture's size, in points at 1280×800, grown by the row scale.
+pub(crate) const PICTURE: (f32, f32) = (120.0, 168.0);
+/// The panel's inner edge, in points.
+const PADDING: f32 = 6.0;
+
+/// What the panel says once Ask me again was pressed, until the question comes.
+const ASKING: &str = "It will ask at the next chance this turn.";
 
 /// The words on the picker's button.
 fn give_words(count: u8) -> String {
@@ -338,51 +417,11 @@ fn change_count(
     }
 }
 
-/// After layout: a name wider than the spot is cut with "…" until it fits on one line, and gets
-/// letters back when the spot grows. A cut keeps fewer characters in proportion to how far the name
-/// overflows, a growth keeps more in proportion to the room gained, so each ends in a few frames.
-/// It runs every frame: a resize changes the spot's width and nothing else.
-pub(crate) fn fit_names(
-    mut names: Query<(&mut SpotName, &ComputedNode, &ChildOf, &mut Text)>,
-    parents: Query<&ComputedNode>,
-) {
-    for (mut name, node, parent, mut text) in &mut names {
-        let Ok(room) = parents.get(parent.parent()) else {
-            continue;
-        };
-        let (have, room) = (node.size().x, room.size().x);
-        if room <= 0.0 || have <= 0.0 {
-            continue;
-        }
-        let total = name.full.chars().count();
-        let kept = if have > room + 0.5 {
-            ((name.shown as f32 * room / have) as usize).saturating_sub(1).clamp(1, name.shown.max(2) - 1)
-        } else if room > name.room + 0.5 && name.shown < total {
-            ((name.shown as f32 * room / have) as usize).clamp(name.shown, total)
-        } else {
-            name.shown
-        };
-        if name.room != room {
-            name.room = room;
-        }
-        if kept == name.shown {
-            continue;
-        }
-        name.shown = kept;
-        text.0 = if kept >= total {
-            name.full.clone()
-        } else {
-            let cut: String = name.full.chars().take(kept).collect();
-            format!("{}\u{2026}", cut.trim_end())
-        };
-    }
-}
-
-/// A card that opens its spot, or the spot, or a lit DON!! (a click on it plays a DON!! and leaves
+/// A card that fills the panel, or the panel, or a lit DON!! (a click on it plays a DON!! and leaves
 /// the card selected, ruling R74): a click there is not a click elsewhere.
-type SpotOrItsCard = Or<(With<SpotCard>, With<MoveSpot>, With<crate::don::DonTarget>)>;
+type SpotOrItsCard = Or<(With<SpotCard>, With<CardPanel>, With<crate::don::DonTarget>)>;
 
-/// A click outside every card that opens a spot, and outside the spot, empties it.
+/// A click outside every card that fills the panel, and outside the panel, empties it.
 pub(crate) fn close_on_click_elsewhere(
     mut clicks: MessageReader<PointerClick>,
     parents: Query<&ChildOf>,
@@ -400,7 +439,7 @@ pub(crate) fn close_on_click_elsewhere(
             close = true;
         }
     }
-    if close && play.selected.is_some() {
+    if close && (play.selected.is_some() || play.shown.is_some()) {
         out.write(UiCommand::Deselect);
     }
 }

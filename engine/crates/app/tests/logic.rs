@@ -390,18 +390,15 @@ fn a_failed_save_is_reported_and_play_goes_on() {
     );
     assert_eq!(screen(&app), Screen::Playing);
 
-    // The chip beside the tools button says so, and the panel holds the reason (ruling R57).
+    // The question says so: the chip, and the reason under it.
     app.update();
     let chip = "Not saved".to_owned();
     assert!(
         shown(&mut app).contains(&chip),
-        "the Not saved chip shows beside the tools button: {:?}",
+        "the Not saved chip shows in the question: {:?}",
         shown(&mut app)
     );
-    assert!(
-        !shown(&mut app).contains(&problem),
-        "the reason waits in the tools menu"
-    );
+    assert!(shown(&mut app).contains(&problem), "and the reason under it");
     send(&mut app, UiCommand::ToggleTools);
     app.update();
     assert!(shown(&mut app).contains(&problem), "the open menu holds the reason");
@@ -584,29 +581,22 @@ fn shown(app: &mut App) -> Vec<String> {
     q.iter(app.world()).map(|t| t.0.clone()).collect()
 }
 
-/// Ruling R57: the tools menu and the Log start closed, and each keeps its value across Play again
-/// and New game.
+/// Tools start closed and keep their value across Play again and New game. (The Log is always open.)
 #[test]
-fn the_panels_start_closed_and_keep_their_value() {
+fn tools_start_closed_and_keep_their_value() {
     let dir = TempDir::new("panels");
     let mut app = started(&dir.0, First::Bot, 5, BotSpeed::Step);
-    assert!(!play(&app).tools_open && !play(&app).log_open, "both start closed");
+    assert!(!play(&app).tools_open, "Tools start closed");
 
     send(&mut app, UiCommand::ToggleTools);
     app.update();
-    assert!(play(&app).tools_open && !play(&app).log_open);
-    send(&mut app, UiCommand::ToggleLog);
-    app.update();
-    assert!(play(&app).tools_open && play(&app).log_open);
+    assert!(play(&app).tools_open);
 
     send(&mut app, UiCommand::Concede);
     app.update();
     send(&mut app, UiCommand::Rematch);
     app.update();
-    assert!(
-        play(&app).tools_open && play(&app).log_open,
-        "Play again keeps both"
-    );
+    assert!(play(&app).tools_open, "Play again keeps it");
 
     send(&mut app, UiCommand::ToggleTools);
     app.update();
@@ -616,10 +606,7 @@ fn the_panels_start_closed_and_keep_their_value() {
     send(&mut app, UiCommand::Start(setup));
     app.update();
     assert_eq!(screen(&app), Screen::Playing);
-    assert!(
-        !play(&app).tools_open && play(&app).log_open,
-        "New game keeps each as it was left"
-    );
+    assert!(!play(&app).tools_open, "New game keeps it as it was left");
 }
 
 /// A board with the window, at Mr. 3's search of four cards, `top`.

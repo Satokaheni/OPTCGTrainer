@@ -42,6 +42,39 @@ fn fails_the_words(ctx: &MatchCtx, words: &v3::Target, sim: &v3::Target, uid: i6
         || words.friendly_only && !sim.friendly_only && seat != asker
         || words.cost_or_less != sim.cost_or_less && cost.is_some_and(|c| c > i64::from(words.cost_or_less))
         || words.cost_or_more != sim.cost_or_more && cost.is_some_and(|c| c < i64::from(words.cost_or_more))
+        // OP06-103: "with 0 power" (the official answer: a Character below 0 can't be chosen), where the sim's 0 or less lets it be.
+        || words.by_text_power_is_zero && !sim.by_text_power_is_zero && card["power"].as_i64().is_some_and(|p| p < 0)
+        // OP09-014: "[Blocker] Character", where the sim reads the power only: the card has no [Blocker] passive in force.
+        || words.has_blocker && !sim.has_blocker && !has_blocker_passive_in_force(ctx, card, seat)
+}
+
+/// Whether the card has a [Blocker] passive in force on the recorded table, read as the engine reads it: not negated, its
+/// owner's Leader as the passive asks, and the passive's own condition that the table shows (the card's power and given
+/// DON!!, the DON!! on the two fields, the hand, the turn). A [Blocker] an effect gave, and a `LoseBlocker` mark, aren't
+/// shown by the table: the engine, which reads those, offers or refuses the card, and a game where it refuses a card
+/// whose mark the recording never shows stops as unexplained.
+pub(crate) fn has_blocker_passive_in_force(ctx: &MatchCtx, card: &Value, seat: usize) -> bool {
+    let negated = card["silenced"] == true;
+    let t = ctx.recorded_table;
+    let leader = cards(t, seat, "leader").first().and_then(|l| l["id"].as_str()).unwrap_or_default().to_owned();
+    let field_don = |s: usize| 10 - t["players"][s]["don_deck"].as_i64().unwrap_or(0);
+    let hand = cards(t, seat, "hand").len() as i64;
+    let my_turn = t["turn_player"].as_u64().is_some_and(|p| p as usize == seat);
+    card["id"].as_str().is_some_and(|id| {
+        crate::differences::actions_of(ctx.db, id).iter().any(|a| {
+            let p = &a.proc;
+            a.proc.passive
+                && a.steps.first().is_some_and(|s| s.effect.blocker)
+                && crate::differences::passive_in_force(ctx.db, a, negated, &leader)
+                && (p.power_x_or_more == 0 || card["power"].as_i64().is_some_and(|n| n >= i64::from(p.power_x_or_more)))
+                && (p.don_x == 0 || card["don"].as_i64().is_some_and(|n| n >= i64::from(p.don_x)))
+                && (p.don_x_less_than_opp == 0 || field_don(seat) + i64::from(p.don_x_less_than_opp) <= field_don(1 - seat))
+                && (p.don_x_or_less == 0 || field_don(seat) <= i64::from(p.don_x_or_less))
+                && (p.hand_x_or_more == 0 || hand >= i64::from(p.hand_x_or_more))
+                && !(p.your_turn && !my_turn)
+                && !(p.opponent_turn && my_turn)
+        })
+    })
 }
 
 /// Whether the card the engine is resolving, or the card the move names, follows its printed text
@@ -225,11 +258,18 @@ struct Forbidden {
     power: i32,
     leader: bool,
     characters: bool,
+    /// The sim would have drawn this many cards for the owner (the hand and the deck differ by those cards).
+    draws: usize,
+    /// The sim would have let the card's own Character attack the turn it was played (its `sick` mark differs).
+    rush: bool,
 }
 
 /// Whether `ours` is a step the words stop here, and what the sim's steps from it on would have
 /// done. `leader` is the owner's Leader in the recorded table.
-fn forbidden_here(ctx: &MatchCtx, seat: usize, ours: &v3::Step, sim: &v3::Step, rest: &[v3::Step], found: &mut Forbidden) -> bool {
+fn forbidden_here(ctx: &MatchCtx, seat: usize, action: (&v3::Action, &v3::Action), at: usize, found: &mut Forbidden) -> bool {
+    let (ours_action, sim_action) = action;
+    let (ours, sim, rest) = (&ours_action.steps[at], &sim_action.steps[at], &sim_action.steps[at + 1..]);
+    let procs = (&ours_action.proc, &sim_action.proc);
     let table = ctx.recorded_table;
     let leader = cards(table, seat, "leader").first().and_then(|l| l["id"].as_str()).and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i));
     let (o, s) = (&ours.details, &sim.details);
@@ -245,19 +285,36 @@ fn forbidden_here(ctx: &MatchCtx, seat: usize, ours: &v3::Step, sim: &v3::Step, 
             stopped |= !leader.is_some_and(|d| w.only_categories.iter().any(|c| d.categories.contains(c)));
         }
     }
+    let (words_proc, sim_proc) = procs;
+    let first = at == 0;
+    // "Your opponent has a Character with a cost of 0" (EB01-045, OP07-087, OP08-086, P-065): the sim looks at both
+    // sides, and an own Character at cost 0 with none of the opponent's is what it counts and the words don't.
+    if first && words_proc.by_text_opp_cost_zero_exists && !sim_proc.by_text_opp_cost_zero_exists && sim_proc.cost_zero_exists {
+        let at_zero = |s: usize| cards(table, s, "characters").iter().any(|c| recorded_cost(c).is_some_and(|n| n <= 0));
+        stopped |= at_zero(seat) && !at_zero(1 - seat);
+    }
+    // "If you have a Character with a cost of 10 or more" (OP17-066): the owner's own Characters, where the sim counts
+    // both sides.
+    if o.ally_cost_or_more > 0 && s.ally_cost_or_more == 0 && s.character_cost_x_or_more > 0 {
+        let own = cards(table, seat, "characters").iter().any(|c| recorded_cost(c).is_some_and(|n| n >= i64::from(o.ally_cost_or_more)));
+        let any = (0..2).any(|side| cards(table, side, "characters").iter().any(|c| recorded_cost(c).is_some_and(|n| n >= i64::from(s.character_cost_x_or_more))));
+        stopped |= !own && any;
+    }
     if stopped {
         for step in std::iter::once(sim).chain(rest) {
+            found.draws += usize::from(step.effect.draw_cards);
+            found.rush |= step.effect.gain_rush;
             found.asks |= !step.effect.choices.is_empty()
                 || step.details.confirm_action
                 || step.effect.start_top_deck > 0
                 || step.targets.iter().any(|t| t.target_count > 0 && !t.auto_self && !t.auto_all_matching_targets);
             found.reveals |= step.effect.start_top_deck > 0 || step.effect.reveal_top_deck_to_opponent;
         }
-        let own = i32::max(sim.effect.buff_power_to_opp_end, sim.effect.buff_power);
+        let own = [sim.effect.buff_power_to_opp_end, sim.effect.buff_power, sim.effect.passive_power_change].into_iter().max_by_key(|n| n.abs()).unwrap_or(0);
         if own != 0 {
             found.power = own;
             found.leader = sim.targets.iter().any(|t| t.leader);
-            found.characters = sim.targets.iter().any(|t| t.deployed_character);
+            found.characters = sim.targets.iter().any(|t| t.deployed_character || t.auto_self) || sim.effect.passive_power_change != 0;
         }
     }
     stopped
@@ -272,6 +329,25 @@ fn as_the_words_allow(ctx: &MatchCtx, owner: usize, found: &Forbidden) -> Value 
     if found.asks {
         for key in ["effect", "shown", "action_choices"] {
             engine[key] = rec[key].clone();
+        }
+    }
+    if found.draws > 0 {
+        let (rec_hand, eng_hand) = (cards(rec, owner, "hand"), cards(&engine, owner, "hand"));
+        let (rec_deck, eng_deck) = (cards(rec, owner, "deck"), cards(&engine, owner, "deck"));
+        if rec_hand.len() == eng_hand.len() + found.draws && eng_deck.len() == rec_deck.len() + found.draws {
+            for key in ["hand", "deck"] {
+                engine["players"][owner][key] = rec["players"][owner][key].clone();
+            }
+        }
+    }
+    if found.rush {
+        let sick: Vec<(i64, Value)> = cards(rec, owner, "characters").iter().filter_map(|c| Some((card_uid(c)?, c["sick"].clone()))).collect();
+        if let Value::Array(list) = &mut engine["players"][owner]["characters"] {
+            for card in list {
+                if let Some((_, now)) = card_uid(card).and_then(|uid| sick.iter().find(|(u, _)| *u == uid)) {
+                    card["sick"] = now.clone();
+                }
+            }
         }
     }
     if found.reveals {
@@ -326,7 +402,39 @@ fn opened_by_a_card_that_follows_its_words(ctx: &MatchCtx) -> bool {
         .and_then(|(_, _, c)| c["id"].as_str())
         .and_then(|id| ctx.db.idx(id))
         .map(|i| ctx.db.def(i))
-        .is_some_and(|d| d.sim_actions.as_ref().is_some_and(|sim| *sim != d.actions))
+        .is_some_and(|d| {
+            let step = ctx.recorded_table["effect"]["step"].as_u64().map_or(0, |n| n as usize);
+            d.sim_actions.as_ref().is_some_and(|sim| {
+                // The recording doesn't number the ability; the same game on the sim's cards runs that very effect, and
+                // `sim_action` is its ability. Without one (no such effect resolving) every ability with the step counts,
+                // and the step is the changed one only if all of them changed there.
+                let own: Vec<_> = d
+                    .actions
+                    .iter()
+                    .zip(sim)
+                    .enumerate()
+                    .filter(|(n, (o, t))| ctx.sim_action.is_none_or(|a| usize::from(a) == *n) && o.steps.get(step).is_some() && t.steps.get(step).is_some())
+                    .map(|(_, pair)| pair)
+                    .collect();
+                !own.is_empty()
+                    && own.iter().all(|(ours, theirs)| {
+                        // The four "your opponent has a Character with a cost of 0" cards and Orochi are read by the step of
+                        // `forbidden_here`, which says what the sim's skipped step may have changed in the table.
+                        let (mut a, mut b) = (ours.proc.clone(), theirs.proc.clone());
+                        for p in [&mut a, &mut b] {
+                            p.cost_zero_exists = false;
+                            p.by_text_opp_cost_zero_exists = false;
+                        }
+                        let (o, t) = (&ours.steps[step], &theirs.steps[step]);
+                        a != b || o.details != t.details && !is_orochi_side(o, t) || o.targets != t.targets || o.effect != t.effect
+                    })
+            })
+        })
+}
+
+/// OP17-066's change: the owner's own side where the data reads both (`forbidden_here` reads it).
+fn is_orochi_side(ours: &v3::Step, sim: &v3::Step) -> bool {
+    ours.details.ally_cost_or_more > 0 && sim.details.ally_cost_or_more == 0 && sim.details.character_cost_x_or_more > 0
 }
 
 /// D069: the sim does something the words don't allow, and the game stops there. It stops only if
@@ -347,9 +455,9 @@ pub(crate) fn d069(ctx: &MatchCtx) -> bool {
                 let Some(def) = card["id"].as_str().and_then(|id| ctx.db.idx(id)).map(|i| ctx.db.def(i)) else { continue };
                 let Some(sim) = &def.sim_actions else { continue };
                 for (ours, theirs) in def.actions.iter().zip(sim) {
-                    for (i, (w, s)) in ours.steps.iter().zip(&theirs.steps).enumerate() {
+                    for i in 0..ours.steps.len().min(theirs.steps.len()) {
                         let mut found = Forbidden::default();
-                        if forbidden_here(ctx, seat, w, s, &theirs.steps[i + 1..], &mut found) && comes_from_its_own_step(&ctx.recorded_table["effect"], card_uid(card), area, i, found.asks, found.power) && with_recorded_off_field_sick(ctx.recorded_table, &as_the_words_allow(ctx, seat, &found)) == *ctx.recorded_table {
+                        if forbidden_here(ctx, seat, (ours, theirs), i, &mut found) && comes_from_its_own_step(&ctx.recorded_table["effect"], card_uid(card), area, i, found.asks, found.power) && with_recorded_off_field_sick(ctx.recorded_table, &as_the_words_allow(ctx, seat, &found)) == *ctx.recorded_table {
                             return true;
                         }
                     }

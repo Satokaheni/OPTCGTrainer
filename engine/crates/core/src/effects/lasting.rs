@@ -156,6 +156,21 @@ impl Game {
         None
     }
 
+    /// Sim 1847, `Log.LoseBlocker` then `bLoseBlocker` on each chosen card: it has no [Blocker], whatever
+    /// else it has or is given later, until the next turn begins (`CardHasBlocker` 13682 reads the mark
+    /// first). A card played afterwards is not touched.
+    pub(super) fn lose_blocker(
+        &mut self,
+        a: &ActiveEffect,
+        step: &v3::Step,
+        _ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        if step.effect.lose_blocker {
+            self.each_on_field(a, |c| c.lose_blocker = true);
+        }
+        None
+    }
+
     /// Sim 2096: each chosen card may attack the opponent's active Characters until the next turn begins.
     pub(super) fn gain_can_attack_active(
         &mut self,

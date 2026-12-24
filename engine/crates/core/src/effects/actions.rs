@@ -89,6 +89,27 @@ impl Game {
         None
     }
 
+    /// Sim 894, `TrashOpponentLife` 15240: the resolving player's opponent trashes up to `TrashOppLife`
+    /// cards from the top of their Life, the top one first, and only a card that is there: with no Life
+    /// nothing happens, nobody loses and no [Trigger] is offered (CR 10-1-5 is about damage). The hooks
+    /// the sim queues for it (`LifeSentToTrash`, `OppLosesLife`, `bOpponentLostLife`) are pieces of their
+    /// own; no card that has one is playable yet.
+    pub(super) fn trash_opp_life(
+        &mut self,
+        a: &ActiveEffect,
+        step: &v3::Step,
+        ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        let seat = a.seat.other();
+        for _ in 0..step.effect.trash_opp_life {
+            let life = self.zone_uids(seat, ZoneKind::Life);
+            let (Some(&top), slot) = (life.first(), life.len().saturating_sub(1) as u8) else { break };
+            ev.push(Event::LifeTrashed { by: a.source, seat, uid: Some(top), slot });
+            self.move_noted(top, ZoneKind::Trash, Place::Last, ev);
+        }
+        None
+    }
+
     /// Sim 1010, `FlipLifeUp_Internal` 12559: the top cards of the resolving player's Life are
     /// turned face up, the top one first, whether or not they are face down already. The sim
     /// doesn't look for fewer cards than that (it would fail); all nine cards that have it need as
@@ -401,6 +422,22 @@ impl Game {
         let n = step.effect.buff_power_to_opp_end;
         if n != 0 {
             self.each_on_field(a, |c| c.power_to_opp_end += n);
+        }
+        None
+    }
+
+    /// Sim 1655, `BuffCardToOwnersEnd` 10035: power until the end of the card's own owner's turn, the
+    /// opponent's card or one's own the same. Given in the owner's own turn it ends with that turn; given
+    /// in the other player's it lasts through the owner's next one.
+    pub(super) fn buff_power_to_owners_end(
+        &mut self,
+        a: &ActiveEffect,
+        step: &v3::Step,
+        _ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        let n = step.effect.buff_power_to_owners_end;
+        if n != 0 {
+            self.each_on_field(a, |c| c.power_to_owners_end += n);
         }
         None
     }

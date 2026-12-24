@@ -44,7 +44,40 @@ impl Game {
                 && !p.name_in_your_deploy.iter().any(|name| self.other_ally_named(source, name))
             || p.ally_cost_or_more > 0 && !self.ally_character_costs(owner, p.ally_cost_or_more)
             || p.opp_char_base_x_or_more > 0
-                && !self.opponent_has_base_power(owner, p.opp_char_base_x_or_more))
+                && !self.opponent_has_base_power(owner, p.opp_char_base_x_or_more)
+            || p.self_rested_characters > 0
+                && self.rested_characters(owner) < usize::from(p.self_rested_characters)
+            || p.cost_zero_or_x_or_more_exists > 0
+                && !(self.any_character_cost_zero(Seat::BOTH)
+                    || self.any_character_costs(p.cost_zero_or_x_or_more_exists))
+            || p.cost_zero_exists && !self.any_character_cost_zero(Seat::BOTH)
+            || p.by_text_opp_cost_zero_exists && !self.any_character_cost_zero([owner.other()])
+            || p.don_x_less_than_opp > 0
+                && u16::from(self.don_on_field(owner)) + u16::from(p.don_x_less_than_opp)
+                    > u16::from(self.don_on_field(owner.other()))
+            || p.don_x_or_less > 0 && self.don_on_field(owner) > p.don_x_or_less
+            || p.hand_x_or_more > 0 && hand < usize::from(p.hand_x_or_more)
+            || p.power_x_or_more > 0 && self.power(source) < p.power_x_or_more)
+    }
+
+    /// How many Characters of `owner` are rested (sim `CanUseV3Action` 3212). A Leader, a Stage and
+    /// DON!! never count, and the card asking does when it is one.
+    pub(crate) fn rested_characters(&self, owner: Seat) -> usize {
+        self.zone_uids(owner, ZoneKind::Characters).iter().filter(|&&uid| self.card(uid).rested).count()
+    }
+
+    /// Sim `AnyCharacterCostXOrLessExists` 29490 with 0: some Character of one of `seats` has a
+    /// current cost of 0. The cost never goes below 0, so this is exactly 0 (CR 1-3-6-2).
+    pub(crate) fn any_character_cost_zero(&self, seats: impl IntoIterator<Item = Seat>) -> bool {
+        seats
+            .into_iter()
+            .any(|seat| self.zone_uids(seat, ZoneKind::Characters).iter().any(|&uid| self.cost(uid) == 0))
+    }
+
+    /// Sim 4150: one of `seat`'s opponent's Characters, never a Leader, has a power now of `x` or
+    /// more. A Character at a power below 0 is below any `x`.
+    pub(crate) fn opp_character_power(&self, seat: Seat, x: i32) -> bool {
+        self.zone_uids(seat.other(), ZoneKind::Characters).iter().any(|&uid| self.power(uid) >= x)
     }
 
     /// Sim `CountOfAttachedDon` 19375: the DON!! given to `owner`'s Leader and Characters, whichever
@@ -77,7 +110,7 @@ impl Game {
     /// or more, the card asking included. A Leader and a Stage never count, and the sim's
     /// `AllyCostCount` is 0 for every card that uses it. The cost is read when an ability is queued
     /// or offered (2903) and live for a passive (3702).
-    fn ally_character_costs(&self, owner: Seat, x: u8) -> bool {
+    pub(crate) fn ally_character_costs(&self, owner: Seat, x: u8) -> bool {
         self.zone_uids(owner, ZoneKind::Characters)
             .iter()
             .any(|&uid| i16::from(self.cost(uid)) >= i16::from(x))

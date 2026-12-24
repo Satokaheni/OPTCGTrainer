@@ -31,24 +31,8 @@ use crate::panel::{KeepsScroll, scrollbar};
 use crate::style::{self, Look};
 use crate::{Play, UiCommand, Whose};
 
-/// How far the window lies inside the table's edges, and below the buttons at the top of the
-/// margins, in points at 1280×800, grown by the row scale.
-pub const WINDOW_INSET: f32 = 16.0;
-
-/// Where the window's top was last laid, in points below the table's top, so a redraw doesn't
-/// move it for a frame. `place_window` keeps it.
-#[derive(Resource, Default)]
-pub(crate) struct WindowTop(pub f32);
-
-/// Where the window's right edge was last laid in a replay, in points from the table's right edge:
-/// the right margin's left edge, which the replay bar covers. `place_window` keeps it; it is 0
-/// until a replay has been laid out.
-#[derive(Resource, Default)]
-pub(crate) struct WindowRight(pub f32);
-
-/// A first guess at the window's top before any layout, in points: the table's edge and one row of
-/// buttons.
-const FIRST_TOP: f32 = 30.0;
+/// How far the window lies inside the table's edges, in points at 1280×800, grown by the row scale.
+pub const WINDOW_INSET: f32 = 6.0;
 
 /// The room around the window's parts and between them, in points at 1280×800.
 const PAD: f32 = 10.0;
@@ -153,30 +137,68 @@ pub(crate) fn open(play: &Play, board: &Board) -> Option<Window> {
     }
 }
 
-/// The window's panel over the table, `which` for, with its parts to fill.
-fn frame<'a>(table: &'a mut ChildSpawnerCommands, which: Window, d: &Draw) -> EntityCommands<'a> {
+/// The widest the window's words run before they wrap, in points at 1280×800: the window is as
+/// wide as its cards need, and a long title doesn't widen it.
+const WORDS: f32 = 320.0;
+/// The window's least width, in points at 1280×800: its title and buttons always fit.
+const LEAST_WIDTH: f32 = 300.0;
+
+/// The layer that centers the window over the middle of the board: over the mats, never the left
+/// part (my hand and the labels) or the right part, and it takes no clicks itself.
+#[derive(Component)]
+pub struct WindowLayer;
+
+/// The window's panel over the table, `which` for, filled by `fill`. It is as big as its parts
+/// need and no bigger, centered over the mats, so the board and my hand stay in view around it.
+/// More cards than fit scroll inside it.
+fn frame(
+    table: &mut ChildSpawnerCommands,
+    which: Window,
+    d: &mut Draw,
+    fill: impl FnOnce(&mut ChildSpawnerCommands, &mut Draw),
+) {
     let inset = d.row(WINDOW_INSET);
     let (pad, gap) = (d.row(PAD), d.row(GAP));
-    table.spawn((
-        PopUpWindow(which),
-        Node {
-            position_type: PositionType::Absolute,
-            left: inset,
-            // A replay's window stops at the right margin, under the replay bar.
-            right: d.window_right.filter(|_| d.play.replaying()).map_or(inset, px),
-            top: px(d.window_top.unwrap_or(FIRST_TOP + WINDOW_INSET * d.row_scale)),
-            bottom: inset,
-            flex_direction: FlexDirection::Column,
-            row_gap: gap,
-            padding: UiRect::all(pad),
-            border_radius: BorderRadius::all(px(8)),
-            ..default()
-        },
-        BackgroundColor(style::PANEL),
-        Outline::new(px(1), px(0), style::BUTTON),
-        // Over the banner (3).
-        GlobalZIndex(4),
-    ))
+    // In a replay the window lies below the replay bar.
+    let top = if d.play.replaying() { px(d.bar_height.round()) } else { px(0) };
+    let least = d.row(LEAST_WIDTH);
+    table
+        .spawn((
+            WindowLayer,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(d.left),
+                right: px(0),
+                top,
+                bottom: px(0),
+                padding: UiRect::all(inset),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            Pickable::IGNORE,
+            // Over the banner (3).
+            GlobalZIndex(4),
+        ))
+        .with_children(|layer| {
+            layer
+                .spawn((
+                    PopUpWindow(which),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: gap,
+                        padding: UiRect::all(pad),
+                        min_width: least,
+                        max_width: percent(100),
+                        max_height: percent(100),
+                        border_radius: BorderRadius::all(px(8)),
+                        ..default()
+                    },
+                    BackgroundColor(style::PANEL),
+                    Outline::new(px(1), px(0), style::BUTTON),
+                ))
+                .with_children(|w| fill(w, d));
+        });
 }
 
 /// The window over the table, in `table`, if the board holds one.
@@ -227,15 +249,15 @@ pub(crate) fn bar(margin: &mut ChildSpawnerCommands, d: &Draw) -> bool {
 fn trash_look(table: &mut ChildSpawnerCommands, whose: Whose, d: &mut Draw) {
     let (name, trash) = match whose {
         Whose::Mine => ("Your trash", &d.board.me.trash),
-        Whose::Bots => ("The bot's trash", &d.board.opp.trash),
+        Whose::Bots => ("The AI's trash", &d.board.opp.trash),
     };
     let title = format!("{name} ({}), oldest first", trash.len());
     // The window covers both piles, so the other trash has a button here.
     let (other, other_label) = match whose {
-        Whose::Mine => (Whose::Bots, format!("The bot's trash ({})", d.board.opp.trash.len())),
+        Whose::Mine => (Whose::Bots, format!("The AI's trash ({})", d.board.opp.trash.len())),
         Whose::Bots => (Whose::Mine, format!("Your trash ({})", d.board.me.trash.len())),
     };
-    frame(table, Window::Trash(whose), d).with_children(|w| {
+    frame(table, Window::Trash(whose), d, |w, d| {
         header(w, None, title, d, |h| {
             h.spawn((
                 style::small_button(other_label, Look::Plain),
@@ -265,7 +287,7 @@ fn trash_look(table: &mut ChildSpawnerCommands, whose: Whose, d: &mut Draw) {
 /// buttons.
 fn moment(table: &mut ChildSpawnerCommands, d: &mut Draw) {
     let Some(popup) = shown(d.board) else { return };
-    frame(table, Window::Moment(popup.kind), d).with_children(|w| {
+    frame(table, Window::Moment(popup.kind), d, |w, d| {
         header(w, popup.source.as_ref(), popup.title.clone(), d, |h| {
             h.spawn(Node {
                 flex_grow: 1.0,
@@ -283,15 +305,23 @@ fn moment(table: &mut ChildSpawnerCommands, d: &mut Draw) {
             w.spawn((
                 FlowLine,
                 style::text(flow.clone(), style::SMALL, style::TEXT),
+                Node {
+                    max_width: d.row(WORDS),
+                    ..default()
+                },
             ));
         }
         if let Some(step) = popup.step {
             steps(w, step);
         }
         if let Some(step) = &d.board.step {
-            w.spawn(style::text(step.text.clone(), style::SMALL, style::MUTED));
+            let narrow = Node {
+                max_width: d.row(WORDS),
+                ..default()
+            };
+            w.spawn((style::text(step.text.clone(), style::SMALL, style::MUTED), narrow.clone()));
             if let Some(effect) = &step.effect_text {
-                w.spawn(style::text(effect.clone(), style::SMALL, style::MUTED));
+                w.spawn((style::text(effect.clone(), style::SMALL, style::MUTED), narrow));
             }
         }
         match popup.kind {
@@ -329,7 +359,15 @@ fn header(
         if let Some(source) = source {
             card(h, source, Size::Hand, d, Click::Read);
         }
-        h.spawn((PopUpTitle, style::text(title, style::HEADING, style::TEXT)));
+        h.spawn((
+            PopUpTitle,
+            style::text(title, style::HEADING, style::TEXT),
+            Node {
+                max_width: d.row(WORDS),
+                flex_shrink: 1.0,
+                ..default()
+            },
+        ));
         after(h);
     });
 }
@@ -526,60 +564,4 @@ fn buttons(w: &mut ChildSpawnerCommands, popup: &PopUp, d: &mut Draw) {
             }
         }
     });
-}
-
-/// The buttons and chips at the top of the margins, which the window lies below.
-type AboveWindow = Or<(
-    With<crate::tools::ToolsButton>,
-    With<crate::tools::TurnChip>,
-    With<crate::tools::ReplayChip>,
-    With<crate::tools::NotSavedChip>,
-    With<crate::panel::LogButton>,
-)>;
-
-/// After layout: puts the window's top `WINDOW_INSET` (grown by the row scale) below the lowest of
-/// the tools button, the turn chip, the "Not saved" chip and the Log button, wherever they wrap to.
-/// It writes the node only when the top moved.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn place_window(
-    mut windows: Query<(&ChildOf, &mut Node), With<PopUpWindow>>,
-    above: Query<(&ComputedNode, &UiGlobalTransform), AboveWindow>,
-    tables: Query<(&ComputedNode, &UiGlobalTransform), Without<PopUpWindow>>,
-    scale: Res<crate::board_ui::TableScale>,
-    margins: Query<(&ComputedNode, &UiGlobalTransform), With<crate::board_ui::RightMargin>>,
-    play: Option<Res<crate::Play>>,
-    mut kept: ResMut<WindowTop>,
-    mut kept_right: ResMut<WindowRight>,
-) {
-    let replaying = play.is_some_and(|p| p.replaying());
-    let bottom = above
-        .iter()
-        .map(|(n, at)| (at.translation.y + n.size().y / 2.0) * n.inverse_scale_factor)
-        .fold(f32::MIN, f32::max);
-    for (parent, mut node) in &mut windows {
-        let Ok((table, at)) = tables.get(parent.parent()) else {
-            continue;
-        };
-        if bottom == f32::MIN {
-            continue;
-        }
-        let table_top =
-            (at.translation.y - table.size().y / 2.0) * table.inverse_scale_factor;
-        let top = (bottom - table_top + (WINDOW_INSET * scale.row).round()).round();
-        kept.0 = top;
-        if node.top != px(top) {
-            node.top = px(top);
-        }
-        // In a replay the window ends where the right margin begins.
-        if let (true, Some((margin, margin_at))) = (replaying, margins.iter().next()) {
-            let table_right = (at.translation.x + table.size().x / 2.0) * table.inverse_scale_factor;
-            let margin_left =
-                (margin_at.translation.x - margin.size().x / 2.0) * margin.inverse_scale_factor;
-            let right = (table_right - margin_left).round();
-            kept_right.0 = right;
-            if node.right != px(right) {
-                node.right = px(right);
-            }
-        }
-    }
 }

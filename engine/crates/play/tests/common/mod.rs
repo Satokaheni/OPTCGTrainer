@@ -62,7 +62,10 @@ pub fn temp_dir(tag: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock is after 1970")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("optcg-play-{tag}-{}-{nanos}", std::process::id()));
+    // The clock steps in microseconds: a count of the process makes each folder its own.
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let count = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("optcg-play-{tag}-{}-{nanos}-{count}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp folder");
     dir
 }

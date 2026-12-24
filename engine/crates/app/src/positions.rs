@@ -10,17 +10,24 @@ use optcg_core::testing::Scenario;
 use optcg_core::{Action, Seat};
 use optcg_play::session::{Session, Waiting};
 
+/// Cards of the Rocks deck (`decks/rocks.txt`), which is mine in every picture.
 const FILLERS: [&str; 5] = ["OP17-045", "OP17-052", "OP17-050", "OP08-051", "OP17-054"];
+/// Cards of the Buggy deck (`decks/buggy_user.txt`), which is the AI's.
+const AIS: [&str; 5] = ["OP09-056", "OP16-056", "ST25-001", "ST25-002", "ST25-005"];
+/// My Leader (Rocks) and the AI's (Buggy), and the names of their decks as a game of these decks
+/// would carry them.
+const LEADERS: [&str; 2] = ["OP17-039", "OP09-042"];
+const DECKS: [&str; 2] = ["rocks", "buggy_user"];
 
-/// The table every position starts from: Buggy and Rocks, a Character each, ten cards in each
-/// deck.
+/// The table every position starts from: Rocks (mine) and Buggy, a Character each, ten cards in
+/// each deck, every card of a side from its own side's deck.
 fn table(db: Arc<CardDb>, leaders: [&str; 2]) -> Scenario {
     Scenario::new(db, leaders)
         .deck(Seat::P0, &[FILLERS[0]; 10])
-        .deck(Seat::P1, &[FILLERS[0]; 10])
+        .deck(Seat::P1, &[AIS[0]; 10])
         .field(Seat::P0, &[FILLERS[0]])
-        .field(Seat::P1, &[FILLERS[1], FILLERS[2]])
-        .rested_field(Seat::P1, &[FILLERS[3]])
+        .field(Seat::P1, &[AIS[1], AIS[2]])
+        .rested_field(Seat::P1, &[AIS[3]])
 }
 
 /// Plays option `label` (its start is enough) for me; panics when it isn't offered.
@@ -88,8 +95,8 @@ pub fn moment(
 /// DON!!"), `dons` (P-060's "rest up to 2 of your opponent's active DON!!", nothing else in it), `held` (held DON!! on both sides, at my Main Phase), `cantrest` (OP14-033 Perona played: their Characters can't be rested) and `badge` (ST05-011's "DON!! −4"
 /// with DON!! given to my Leader and a Character).
 pub fn session(db: Arc<CardDb>, name: &str) -> Option<Session> {
-    let leaders = ["OP09-042", "OP17-039"];
-    Some(match name {
+    let leaders = LEADERS;
+    let session = match name {
         "pay" => moment(db, leaders, &["ST26-003"], (8, 2, 0), (2, 1), &["Play Nico Robin"]),
         "pay-left" => {
             let mut s = moment(db, leaders, &["ST26-003"], (8, 2, 0), (2, 1), &["Play Nico Robin"]);
@@ -149,7 +156,35 @@ pub fn session(db: Arc<CardDb>, name: &str) -> Option<Session> {
                 .build(),
             Seat::P0,
         ),
+        // Five Characters each, ten DON!! each, at my Main Phase: mine with some DON!! given to my
+        // Leader and a Character, the AI's five resting after its turn.
+        "five" => {
+            let mut s = Session::around(
+                Scenario::new(db, leaders)
+                    .deck(Seat::P0, &[FILLERS[0]; 10])
+                    .deck(Seat::P1, &[AIS[0]; 10])
+                    .field(Seat::P0, &FILLERS)
+                    .rested_field(Seat::P1, &AIS)
+                    .don(Seat::P0, 8, 2, 0)
+                    .don(Seat::P1, 6, 4, 0)
+                    .build(),
+                Seat::P0,
+            );
+            give(&mut s, 2, 3);
+            s
+        }
+        // Ten cards in my hand and twelve in the AI's, at my Main Phase.
+        "ten" => Session::around(
+            table(db, leaders)
+                .hand(Seat::P0, &[FILLERS[0], FILLERS[1], FILLERS[2], FILLERS[3], FILLERS[4], FILLERS[0], FILLERS[1], FILLERS[2], FILLERS[3], FILLERS[4]])
+                .hand(Seat::P1, &[AIS[0]; 12])
+                .don(Seat::P0, 5, 0, 5)
+                .build(),
+            Seat::P0,
+        ),
         "badge" => moment(db, ["ST05-011", "OP17-039"], &[], (8, 2, 0), (3, 2), &["Use"]),
         _ => return None,
-    })
+    };
+    // `dons` and `badge` use other Leaders of mine, so no deck of the pictures is theirs.
+    Some(if matches!(name, "dons" | "badge") { session } else { session.named(DECKS) })
 }

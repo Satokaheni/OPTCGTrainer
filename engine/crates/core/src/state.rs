@@ -57,6 +57,18 @@ pub struct CardState {
     /// Power added until the end of the next turn that isn't its owner's (the sim's
     /// `cardPowerToOppTurnEnd`, 10024), on top of what the card has this turn and this battle.
     pub power_to_opp_end: i32,
+    /// Power added until the end of its owner's turn, whoever's effect gave it (the sim's
+    /// `cardPowerToOwnersTurnEnd`, 10035, cleared at 24857 when its owner's turn ends).
+    ///
+    /// Not built, for no card can show it yet: EB03-055 Robin deals damage to the opponent in the opponent's own turn,
+    /// so a [Trigger] "until the end of your next turn" then runs in its owner's turn, and the sim would end that gift
+    /// with that same turn (24857 clears at the end of the owner's turn it is given in). The wave's own [Trigger]s
+    /// (OP07-018, OP07-099, ST10-016) run in the attacker's turn and last through the owner's next one, as the card says.
+    /// `DealDamage` isn't typed; when it is, this case needs a "later" mark of its own.
+    pub power_to_owners_end: i32,
+    /// It has no [Blocker] whatever else it has, until the next turn begins (the sim's
+    /// `bLoseBlocker`, cleared with the other once-per-turn marks, 8219).
+    pub lose_blocker: bool,
     /// On a Leader: its owner's [On Play] effects don't activate until the end of its owner's turn
     /// (the sim's `bNoOnPlayToTurnEnd`).
     pub no_on_play: bool,
@@ -109,6 +121,8 @@ impl CardState {
             can_attack_active: false,
             blocker_to_opp_end: false,
             power_to_opp_end: 0,
+            power_to_owners_end: 0,
+            lose_blocker: false,
             no_on_play: false,
             power_this_turn: 0,
             power_this_battle: 0,
@@ -504,6 +518,8 @@ impl Game {
         c.can_attack_active = false;
         c.blocker_to_opp_end = false;
         c.power_to_opp_end = 0;
+        c.power_to_owners_end = 0;
+        c.lose_blocker = false;
         c.no_on_play = false;
         c.power_this_turn = 0;
         c.power_this_battle = 0;
@@ -608,6 +624,8 @@ impl Game {
                     can_attack_active,
                     blocker_to_opp_end,
                     power_to_opp_end,
+                    power_to_owners_end,
+                    lose_blocker,
                     no_on_play,
                     power_this_turn,
                     power_this_battle,
@@ -641,6 +659,8 @@ impl Game {
                     can_attack_active: *can_attack_active,
                     blocker_to_opp_end: *blocker_to_opp_end,
                     power_to_opp_end: *power_to_opp_end,
+                    power_to_owners_end: *power_to_owners_end,
+                    lose_blocker: *lose_blocker,
                     no_on_play: *no_on_play,
                     power_this_turn: *power_this_turn,
                     power_this_battle: *power_this_battle,
@@ -702,6 +722,8 @@ impl Game {
                                 && !c.can_attack_active
                                 && !c.blocker_to_opp_end
                                 && c.power_to_opp_end == 0
+                                && c.power_to_owners_end == 0
+                                && !c.lose_blocker
                                 && !c.no_on_play,
                             "only cards on the field carry effects on them: {uid}"
                         );

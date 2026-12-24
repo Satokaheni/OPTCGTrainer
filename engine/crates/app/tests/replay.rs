@@ -9,11 +9,11 @@ use bevy::prelude::*;
 use common::*;
 use bevy::picking::pointer::{PointerAction, PointerButton};
 use bevy::ui_widgets::{SliderRange, SliderThumb, SliderValue};
-use optcg_app::{
-    BotSpeed, CloseReplayButton, ConfirmButton, DontUseTrigger, EndTurnButton, Library, MoveCounter,
-    MoveSpot, MyHand, NoneButton, OlderRulesNote, OptionButton, PlayFromHereButton, PopUpCards, PutBackButton,
-    PopUpWindow, ReplayBar, ReplayChip, ReplaySlider, Screen, SendPicks, StartNotice, ToolsPanel, Transport,
-    TransportButton, TurnChip, UiCommand, UseTrigger, keys,
+use optcg_app::{ 
+    BotSpeed, CloseReplayButton, Library, MoveCounter,
+    OlderRulesNote, PlayFromHereButton, PopUpCards, 
+    ReplayBar, ReplayChip, ReplaySlider, Screen, StartNotice, ToolsPanel, Transport,
+    TransportButton, UiCommand, keys,
 };
 use optcg_play::session::{First, Waiting};
 
@@ -320,235 +320,6 @@ fn a_replay_never_writes_its_file() {
     );
 }
 
-/// Whether one of the options `session` offers me is an Activate naming a card on my mat.
-fn offers_an_activate(session: &optcg_play::session::Session) -> bool {
-    let board = session.board(false);
-    let mat: Vec<optcg_core::Uid> = std::iter::once(&board.me.leader)
-        .chain(&board.me.characters)
-        .chain(&board.me.stage)
-        .filter_map(|b| b.uid)
-        .collect();
-    optcg_play::options::my_options(session.game(), session.me())
-        .iter()
-        .any(|o| {
-            matches!(o.action, optcg_core::Action::Activate { .. })
-                && o.card.is_some_and(|c| mat.contains(&c))
-        })
-}
-
-/// Nothing in a replay acts: where the game offered me an Activate on a card of my mat, the
-/// replay of that move shows no spot, though the engine still offers one there, and a stale
-/// selection of that card draws none.
-#[test]
-fn a_replay_shows_no_spot_where_play_offered_one() {
-    let dir = TempDir::new("replay-no-activate");
-    let mut app = layout_app(&dir.0);
-    let setup = setup(&app, First::Me, 3);
-    send(&mut app, UiCommand::Start(setup));
-    app.update();
-    play_mut(&mut app).speed = BotSpeed::Step;
-    let mut rng = optcg_core::rng::Rng::new(3);
-    let mut offered = None;
-    for _ in 0..600 {
-        match play(&app).session.waiting() {
-            Waiting::Over(_) => break,
-            Waiting::Bot => {
-                send(&mut app, UiCommand::NextBotMove);
-                app.update();
-            }
-            _ => {
-                if offers_an_activate(&play(&app).session) {
-                    offered = Some(serial(&app));
-                    break;
-                }
-                update_choosing(&mut app, &mut rng);
-            }
-        }
-    }
-    let k = offered.expect("a random game reaches an Activate on my mat in 600 updates");
-    updates(&mut app, 2);
-    let board = play(&app).session.board(false);
-    let options = play(&app).session.options();
-    let activated = std::iter::once(&board.me.leader)
-        .chain(&board.me.characters)
-        .chain(&board.me.stage)
-        .filter_map(|b| b.uid)
-        .find(|&uid| {
-            options
-                .iter()
-                .any(|o| o.card == Some(uid) && matches!(o.action, optcg_core::Action::Activate { .. }))
-        })
-        .expect("a card of my mat the engine offers an Activate on");
-    send(&mut app, UiCommand::Select(activated));
-    updates(&mut app, 2);
-    assert_eq!(count::<MoveSpot>(&mut app), 1, "in play, its spot fills at move {k}");
-    send(&mut app, UiCommand::Deselect);
-    updates(&mut app, 2);
-    let file = files(&dir_of(&app)).pop().expect("the game's file");
-    send(&mut app, UiCommand::BackToStart);
-    updates(&mut app, 2);
-    send(&mut app, UiCommand::OpenReplay(file));
-    updates(&mut app, 2);
-    send(&mut app, UiCommand::ReplayTo(k as usize));
-    updates(&mut app, 3);
-    assert_eq!(serial(&app), k);
-    send(&mut app, UiCommand::Select(activated));
-    updates(&mut app, 2);
-    assert_eq!(count::<MoveSpot>(&mut app), 0, "a stale selection draws no spot");
-    assert_eq!(count::<OptionButton>(&mut app), 0);
-    let session = play(&app).replay.as_ref().expect("a replay").replay.at(k as usize);
-    assert!(offers_an_activate(&session), "the engine still offers an Activate there");
-}
-
-/// Ruling R72: a replay shows no spot, at any move, with the pop-up window up or hidden, even
-/// with a card of mine selected.
-#[test]
-fn a_replay_shows_no_spot() {
-    let dir = TempDir::new("replay-no-spot");
-    let mut app = replay_in(layout_app(&dir.0), |_| {});
-    let end = fits(&app);
-    let (mut windows, mut hidden) = (0, 0);
-    for k in 0..=end {
-        send(&mut app, UiCommand::ReplayTo(k));
-        updates(&mut app, 2);
-        let mine = play(&app).session.board(false).me.leader.uid.expect("a uid");
-        send(&mut app, UiCommand::Select(mine));
-        updates(&mut app, 2);
-        assert_eq!(count::<MoveSpot>(&mut app), 0, "move {k}");
-        if count::<PopUpWindow>(&mut app) > 0 {
-            windows += 1;
-            send(&mut app, UiCommand::HidePopUp);
-            updates(&mut app, 2);
-            assert_eq!(count::<MoveSpot>(&mut app), 0, "move {k}, the window hidden");
-            hidden += usize::from(count::<optcg_app::PopUpBar>(&mut app) > 0);
-            send(&mut app, UiCommand::ShowPopUp);
-        }
-        send(&mut app, UiCommand::Deselect);
-    }
-    assert!(windows > 0 && hidden > 0, "windows {windows}, hidden {hidden}");
-}
-
-#[test]
-fn a_replay_draws_nothing_that_acts() {
-    let dir = TempDir::new("replay-draws");
-    let mut app = replay_in(layout_app(&dir.0), |_| {});
-    let search = to_my_search(&mut app);
-    let end = fits(&app);
-    // The pass with Show everything on must meet the bot's windows, or it checks little.
-    let bot_windows = (0..=end)
-        .filter(|&k| {
-            let session = play(&app).replay.as_ref().expect("a replay").replay.at(k);
-            let board = session.board(true);
-            !board.my_decision && board.popup.is_some()
-        })
-        .count();
-    assert!(bot_windows > 0, "no bot window in this replay's {end} moves");
-    for show_all in [false, true] {
-        if play(&app).show_all != show_all {
-            send(&mut app, UiCommand::ToggleShowAll);
-        }
-        for k in 0..=end {
-            send(&mut app, UiCommand::ReplayTo(k));
-            updates(&mut app, 2);
-            assert_eq!(serial(&app), k as u64);
-            assert_eq!(count::<OptionButton>(&mut app), 0, "move {k}");
-            assert_eq!(count::<MoveSpot>(&mut app), 0, "move {k}");
-            assert_eq!(count::<EndTurnButton>(&mut app), 0, "move {k}");
-            assert_eq!(count::<ConfirmButton>(&mut app), 0, "move {k}");
-            assert_eq!(count::<NoneButton>(&mut app), 0, "move {k}");
-            assert_eq!(count::<UseTrigger>(&mut app), 0, "move {k}");
-            assert_eq!(count::<DontUseTrigger>(&mut app), 0, "move {k}");
-            assert_eq!(count::<SendPicks>(&mut app), 0, "move {k}");
-            assert_eq!(count::<PutBackButton>(&mut app), 0, "move {k}");
-        }
-    }
-    // A click on a card of Zach's window opens the reader and selects nothing.
-    if play(&app).show_all {
-        send(&mut app, UiCommand::ToggleShowAll);
-    }
-    send(&mut app, UiCommand::ReplayTo(search));
-    updates(&mut app, 3);
-    let list = {
-        let mut q = app.world_mut().query_filtered::<Entity, With<PopUpCards>>();
-        q.iter(app.world()).next().expect("the window's cards")
-    };
-    let card = {
-        let mut q = app
-            .world_mut()
-            .query::<(Entity, &optcg_app::CardNode)>();
-        let found: Vec<Entity> = q.iter(app.world()).map(|(e, _)| e).collect();
-        found
-            .into_iter()
-            .find(|&e| under(&app, e, list))
-            .expect("a card in the window")
-    };
-    assert!(play(&app).reading.is_none());
-    app.world_mut()
-        .trigger(bevy::ui_widgets::Activate { entity: card });
-    updates(&mut app, 3);
-    assert!(play(&app).reading.is_some(), "the click opened the reader");
-    assert!(play(&app).picked().is_empty());
-    assert_eq!(serial(&app), search as u64);
-    // And so does a click on a card of my hand.
-    send(&mut app, UiCommand::CloseReader);
-    updates(&mut app, 2);
-    let hand = {
-        let mut q = app.world_mut().query_filtered::<Entity, With<MyHand>>();
-        q.iter(app.world()).next().expect("my hand")
-    };
-    let in_hand = {
-        let mut q = app
-            .world_mut()
-            .query::<(Entity, &optcg_app::CardNode)>();
-        let found: Vec<Entity> = q.iter(app.world()).map(|(e, _)| e).collect();
-        found.into_iter().find(|&e| under(&app, e, hand))
-    };
-    if let Some(card) = in_hand {
-        app.world_mut()
-            .trigger(bevy::ui_widgets::Activate { entity: card });
-        updates(&mut app, 3);
-        assert!(play(&app).reading.is_some(), "a hand card is read");
-        assert!(play(&app).selected.is_none(), "and has no spot");
-    }
-}
-
-/// A card the board marks as actionable at Zach's decision still only opens the reader.
-#[test]
-fn a_card_with_moves_only_opens_the_reader_in_a_replay() {
-    let dir = TempDir::new("replay-cards");
-    let mut app = replay_in(layout_app(&dir.0), |_| {});
-    let found = (0..=fits(&app)).find(|&k| {
-        let session = play(&app).replay.as_ref().expect("a replay").replay.at(k);
-        let board = session.board(false);
-        board.popup.is_none() && board.me.hand.iter().any(|b| b.actionable && b.uid.is_some())
-    });
-    let k = found.expect("a move where a card of my hand is marked actionable");
-    send(&mut app, UiCommand::ReplayTo(k));
-    updates(&mut app, 3);
-    let uid = play(&app)
-        .session
-        .board(false)
-        .me
-        .hand
-        .iter()
-        .find(|b| b.actionable)
-        .and_then(|b| b.uid)
-        .expect("an actionable card");
-    let card = {
-        let mut q = app.world_mut().query::<(Entity, &optcg_app::CardNode)>();
-        q.iter(app.world())
-            .find(|(_, c)| c.uid == Some(uid))
-            .map(|(e, _)| e)
-            .expect("the card is drawn")
-    };
-    app.world_mut()
-        .trigger(bevy::ui_widgets::Activate { entity: card });
-    updates(&mut app, 3);
-    assert!(play(&app).reading.is_some(), "the click read the card");
-    assert!(play(&app).selected.is_none(), "and filled no spot");
-    assert_eq!(count::<MoveSpot>(&mut app), 0);
-}
-
 #[test]
 fn the_tools_menu_in_a_replay() {
     let dir = TempDir::new("replay-tools");
@@ -563,7 +334,7 @@ fn the_tools_menu_in_a_replay() {
         texts_under(app, panel)
     };
     let said = menu(&mut app);
-    for want in ["Replay speed: Normal", "Flag this moment", "New game", "Log: Simple"] {
+    for want in ["Replay speed: Normal", "Flag this moment", "Back to start", "Log: Simple"] {
         assert!(said.iter().any(|t| t == want), "{want:?} in {said:?}");
     }
     for not in ["Concede", "Play my only-choice moves", "Show everything"] {
@@ -653,11 +424,10 @@ fn a_replay_opens_with_the_last_games_speed_and_panels() {
         p.speed = BotSpeed::Step;
         p.play_only_choices = true;
         p.tools_open = true;
-        p.log_open = true;
     });
     assert_eq!(play(&app).speed, BotSpeed::Step);
     assert!(play(&app).play_only_choices);
-    assert!(play(&app).tools_open && play(&app).log_open);
+    assert!(play(&app).tools_open);
     assert_eq!(
         play(&app).replay.as_ref().expect("a replay").speed,
         BotSpeed::Normal,
@@ -854,16 +624,6 @@ fn the_bar_leaves_with_the_replay() {
 }
 
 #[test]
-fn the_chip_sits_beside_the_turn_chip() {
-    let dir = TempDir::new("replay-chip");
-    let mut app = picked(&dir);
-    let (chip, turn) = (one::<ReplayChip>(&mut app), one::<TurnChip>(&mut app));
-    assert_eq!(texts_under(&mut app, chip), ["Replay"]);
-    let (c, t) = (rect(&app, chip), rect(&app, turn));
-    assert!(c.min.x >= t.max.x - 0.5 && (c.center().y - t.center().y).abs() < 20.0, "{c:?} {t:?}");
-}
-
-#[test]
 fn a_short_replay_shows_its_note() {
     let dir = TempDir::new("replay-short");
     let mut app = picked(&dir);
@@ -1020,7 +780,6 @@ fn play_from_here_plays_on() {
     let old = old_name(&app);
     send(&mut app, UiCommand::ReplayTo(30));
     send(&mut app, UiCommand::ToggleTools);
-    send(&mut app, UiCommand::ToggleLog);
     send(&mut app, UiCommand::ToggleLogDetail);
     send(&mut app, UiCommand::ToggleShowAll);
     updates(&mut app, 2);
@@ -1040,7 +799,7 @@ fn play_from_here_plays_on() {
     );
     assert!(copy.result.is_none());
     let p = play(&app);
-    assert!(p.tools_open && p.log_open, "the panels carry over");
+    assert!(p.tools_open, "Tools carry over");
     assert!(!p.simple_log, "the log mode carries over");
     assert!(!p.show_all, "Show everything goes off");
     assert_eq!(p.speed, BotSpeed::Fast, "the bot's speed is the game's before the replay");

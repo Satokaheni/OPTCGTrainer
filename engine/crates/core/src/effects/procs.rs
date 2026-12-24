@@ -266,6 +266,9 @@ impl Game {
                 self.queue_matching(uid, |p| p.my_leader_attacks);
             }
         }
+        // Sim 10536: the attacker became rested, after its own [When Attacking] and before the attacked
+        // player's effects, whether or not an effect did it. A cancelled attack never gets here.
+        self.queue_on_rest(attacker);
         let leader_attacked = self.db.def(self.card(target).card).kind == CardKind::Leader;
         let opp = me.other();
         for z in [ZoneKind::Characters, ZoneKind::Stage, ZoneKind::Leader] {
@@ -274,6 +277,18 @@ impl Game {
                     p.on_opponent_attack || (p.my_leader_attacked && leader_attacked)
                 });
             }
+        }
+    }
+
+    /// Sim `QueueUpYouRestedCharacterActions` 17217: a Character of the card's owner has just become
+    /// rested, so its own [On Rest] effects wait, those whose conditions hold now. [Your Turn] is
+    /// among them, so the opponent's effect that rests it in the opponent's turn starts nothing. The
+    /// sim calls it for a Character only (1306), for a rest by an effect (1568, 1592) and for the
+    /// attack (10536), never for a Blocker's rest, a card played rested, DON!!, a Leader, a Stage or
+    /// the Refresh Phase.
+    pub(crate) fn queue_on_rest(&mut self, uid: Uid) {
+        if self.kind_of(uid) == CardKind::Character {
+            self.queue_matching(uid, |p| p.on_rest);
         }
     }
 

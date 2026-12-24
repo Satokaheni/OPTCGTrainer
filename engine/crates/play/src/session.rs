@@ -8,12 +8,12 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use optcg_cards::{CardDb, CardIdx, DeckError, Unsupported};
+use optcg_cards::{CardDb, CardDef, CardIdx, DeckError, Unsupported};
 use optcg_core::bot::{RandomBot, first_player};
 use optcg_core::effects::{ORDER_BASE, OptionalUse};
 use optcg_core::save::{ReplayError, SavedGame};
 use optcg_core::{
-    Action, ButtonKind, EndReason, Event, Game, Illegal, Outcome, Seat, Uid, ZoneKind,
+    Action, ButtonKind, EndReason, Event, Game, Illegal, Outcome, Phase, Seat, Uid, ZoneKind,
 };
 
 use crate::board::{Board, build_board};
@@ -25,6 +25,7 @@ use crate::popup::bot_window;
 use crate::playtest::{FORMAT, Flag, Playtest};
 use crate::repeat::{is_cancel, is_order, order_skips, pointless};
 use crate::step::{self, many_picks, step_key};
+use crate::warning::{EventWarned, event_words};
 use crate::whynot::why_not_lines;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +66,8 @@ pub enum ChooseError {
     WrongOrder,
     /// The card can't be given DON!! now, or not that many.
     CantGiveDon,
+    /// The card can't attack now, or not that target.
+    CantAttack,
     /// The cards sent for a step that picks several (ruling R39) aren't a set it takes.
     Picks(PickError),
     /// This session shows a replay: nothing can be played in it.
@@ -96,6 +99,7 @@ impl fmt::Display for ChooseError {
             ChooseError::Illegal(why) => write!(f, "The game refused it: {why}"),
             ChooseError::WrongOrder => write!(f, "That order isn't the cards being put back."),
             ChooseError::CantGiveDon => write!(f, "That card can't be given that many DON!!."),
+            ChooseError::CantAttack => write!(f, "That card can't attack that card now."),
             ChooseError::Picks(why) => write!(f, "Those cards can't be picked together: {why:?}."),
             ChooseError::ReadOnly => write!(f, "This is a replay, so nothing can be played in it."),
         }
@@ -138,7 +142,7 @@ impl fmt::Display for ResumeError {
             ResumeError::Replay(e) => write!(f, "{e}"),
             ResumeError::BotDisagrees { step } => write!(
                 f,
-                "the bot would choose differently at move {step}, so this game can't continue as saved"
+                "the AI would choose differently at move {step}, so this game can't continue as saved"
             ),
         }
     }
@@ -187,6 +191,8 @@ pub struct Session {
     /// What the board's trial found at the decision with this serial: the effects it would skip
     /// (their keys), or none. It doesn't depend on Ask me again, which is read after it.
     trial: Mutex<Option<(u64, Option<Vec<Key>>)>>,
+    /// The card of mine being played into a full area, while a Character must make room for it.
+    deploying: Option<Uid>,
 }
 
 /// An effect of a card: the turn, the card's number without its art, and the index of the action.
@@ -281,6 +287,7 @@ impl Session {
             used: Vec::new(),
             again: Vec::new(),
             trial: Mutex::new(None),
+            deploying: None,
         })
     }
 
@@ -353,6 +360,7 @@ impl Session {
             used: Vec::new(),
             again: Vec::new(),
             trial: Mutex::new(None),
+            deploying: None,
         })
     }
 
@@ -436,7 +444,7 @@ impl Session {
         match self.deciding() {
             Some(seat) if seat == self.me => Waiting::Me,
             Some(_) => Waiting::Bot,
-            None => Waiting::Over(self.playtest.result.clone().unwrap_or_default()),
+            None => Waiting::Over(ai_words(self.playtest.result.as_deref().unwrap_or_default())),
         }
     }
 
@@ -446,6 +454,24 @@ impl Session {
             return Vec::new();
         }
         my_options(&self.game, self.me)
+    }
+
+    /// The warning for option `index` of decision `serial`, when it plays an Event of mine whose effect would do
+    /// nothing now (`Game::event_warning`). `printed` gives a card's printed words, for the warning's own.
+    pub fn event_warning(&self, serial: u64, index: usize, printed: &dyn Fn(&CardDef) -> Option<String>) -> Option<EventWarned> {
+        if self.read_only || self.deciding() != Some(self.me) || serial != self.serial() {
+            return None;
+        }
+        let action = self.game.decision().options.get(index)?;
+        let found = self.game.event_warning(action)?;
+        let def = self.game.db().def(self.game.card(found.card).card);
+        let effect = printed(def).or_else(|| def.text.as_ref().map(|t| t.effect.clone())).unwrap_or_default();
+        Some(EventWarned {
+            card: found.card,
+            counter: found.counter,
+            why: found.why,
+            text: event_words(&def.name, found.why, found.counter, &effect),
+        })
     }
 
     /// Zach's decision only: the bot's option count depends on its hidden cards, so this is
@@ -571,6 +597,67 @@ impl Session {
             given += 1;
         }
         Ok(given)
+    }
+
+    /// The cards `attacker` can attack now: the engine's own targets, read on a copy of the game
+    /// after `Attack(attacker)`. Empty unless I decide and that attack is offered.
+    pub fn attack_targets(&self, attacker: Uid) -> Vec<Uid> {
+        if self.read_only || self.deciding() != Some(self.me) {
+            return Vec::new();
+        }
+        let attack = Action::Attack(attacker);
+        if !self.game.decision().options.contains(&attack) {
+            return Vec::new();
+        }
+        let mut copy = self.game.clone();
+        if copy.apply(&attack).is_err() || copy.outcome().is_some() || copy.decision().actor != self.me {
+            return Vec::new();
+        }
+        copy.decision()
+            .options
+            .iter()
+            .filter_map(|a| match *a {
+                Action::Pick(t) if t < ORDER_BASE => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Declares the attack of `attacker` on `target`: `Attack(attacker)` and then `Pick(target)`,
+    /// both moves of mine, recorded like any other.
+    ///
+    /// Before any move, it refuses a replay, a decision that isn't mine, a stale `serial`, an
+    /// attacker that can't attack and a target the attack doesn't offer; those refusals change
+    /// nothing. If a card asks something between the two moves, it stops after the first and the
+    /// question is asked as any other.
+    pub fn attack(&mut self, serial: u64, attacker: Uid, target: Uid) -> Result<(), ChooseError> {
+        if self.read_only {
+            return Err(ChooseError::ReadOnly);
+        }
+        if self.deciding() != Some(self.me) {
+            return Err(ChooseError::NotMyDecision);
+        }
+        if serial != self.serial() {
+            return Err(ChooseError::Stale {
+                now: self.serial(),
+                got: serial,
+            });
+        }
+        let attack = Action::Attack(attacker);
+        let index = self.game.decision().options.iter().position(|&a| a == attack);
+        let Some(index) = index.filter(|_| self.attack_targets(attacker).contains(&target)) else {
+            return Err(ChooseError::CantAttack);
+        };
+        self.apply_move(index, Mover::Me).map_err(ChooseError::Illegal)?;
+        let pick = Action::Pick(target);
+        let index = match self.deciding() {
+            Some(seat) if seat == self.me => self.game.decision().options.iter().position(|&a| a == pick),
+            _ => None,
+        };
+        if let Some(index) = index {
+            self.apply_move(index, Mover::Me).map_err(ChooseError::Illegal)?;
+        }
+        Ok(())
     }
 
     /// Plays `picks`, cards of my step that picks several (ruling R39), in that order, each as a
@@ -954,7 +1041,7 @@ impl Session {
             && self
                 .game
                 .effect_step(decision.actor)
-                .is_some_and(|s| s.effect.don_minus > 0);
+                .is_some_and(|s| s.effect.don_minus > 0 || s.effect.optional_return_don);
         let line = match (mover, action) {
             (Mover::Bot, Action::PickDon(spot)) if !price_pick => {
                 format!("Bot: {}", step::don_choice_line(&self.game, self.me, decision.actor, spot))
@@ -962,6 +1049,11 @@ impl Session {
             _ => line,
         };
         let events = self.game.apply(&action)?;
+        self.deploying = match action {
+            Action::Deploy(uid) if self.game.phase() == Phase::DeploySwap => Some(uid),
+            _ if self.game.phase() == Phase::DeploySwap => self.deploying,
+            _ => None,
+        };
         self.playtest.saved.choices.push(index as u32);
         if let Some(ask) = asked.filter(|_| mover != Mover::Bot) {
             self.answered(turn, &ask, &action);
@@ -1033,6 +1125,14 @@ impl Session {
         if self.read_only && !board.my_decision {
             board.popup = bot_window(&self.game, self.me, show_all);
         }
+        // The question names the card that waits for room, which only I know in my own play.
+        if let Some(uid) = self.deploying
+            && self.game.phase() == Phase::DeploySwap
+            && self.deciding() == Some(self.me)
+        {
+            let name = &self.game.db().def(self.game.card(uid).card).name;
+            board.status = format!("Field is full: trash a Character to make room for {name}");
+        }
         board
     }
 
@@ -1087,6 +1187,12 @@ impl Session {
 
     pub fn playtest(&self) -> &Playtest {
         &self.playtest
+    }
+
+    /// The names of the two decks whose cards this game holds, `[mine, the AI's]`: the game's own
+    /// record, so a label made from it can't name another deck than the one on its side.
+    pub fn deck_names(&self) -> &[String; 2] {
+        &self.playtest.deck_names
     }
 
     /// Writes the file to `dir/<file_name>`, whole or not at all.
@@ -1151,6 +1257,13 @@ impl Session {
         self.apply_move(index, Mover::Bot).is_ok()
     }
 
+    /// This session with `names` for its decks, `[mine, the AI's]`. For tests only.
+    #[cfg(feature = "testing")]
+    pub fn named(mut self, names: [&str; 2]) -> Session {
+        self.playtest.deck_names = names.map(str::to_owned);
+        self
+    }
+
     /// A session around `game`, which a test built for a position random games don't reach.
     /// Its file records no deal, so it can't be resumed. For tests only.
     #[cfg(feature = "testing")]
@@ -1177,6 +1290,7 @@ impl Session {
             used: Vec::new(),
             again: Vec::new(),
             trial: Mutex::new(None),
+            deploying: None,
         }
     }
 }
@@ -1217,6 +1331,12 @@ fn next_placement(offered: Option<&[Uid]>, rest: &[Uid]) -> Option<Placement> {
     })
 }
 
+/// `text` as the page says it: "AI" where a game saved before said "the bot". The file keeps its
+/// words.
+pub fn ai_words(text: &str) -> String {
+    text.replace("the bot", "the AI").replace("The bot", "The AI")
+}
+
 /// The result line, as Zach reads it.
 fn result_text(me: Seat, outcome: Outcome) -> String {
     let loser_words =
@@ -1228,12 +1348,12 @@ fn result_text(me: Seat, outcome: Outcome) -> String {
     };
     let why = match (outcome.reason, outcome.winner) {
         (EndReason::LifeOut, Some(w)) => {
-            loser_words(w.other(), "your Life ran out", "the bot's Life ran out")
+            loser_words(w.other(), "your Life ran out", "the AI's Life ran out")
         }
         (EndReason::DeckOut, Some(w)) => {
-            loser_words(w.other(), "your deck ran out", "the bot's deck ran out")
+            loser_words(w.other(), "your deck ran out", "the AI's deck ran out")
         }
-        (EndReason::Concede, Some(w)) => loser_words(w.other(), "you conceded", "the bot conceded"),
+        (EndReason::Concede, Some(w)) => loser_words(w.other(), "you conceded", "the AI conceded"),
         (EndReason::DeckOut, None) => "both decks ran out".to_owned(),
         (EndReason::LifeOut | EndReason::Concede, None) => "both players lost at once".to_owned(),
     };

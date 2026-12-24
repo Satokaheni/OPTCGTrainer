@@ -1,8 +1,16 @@
 # Your decks on the board: what works, what needs you
 
-Written 2026-12-20, seventh update on 2026-12-24, just after midnight. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update7.tgz`, the older ones in `.engine-before-update6.tgz` and before.
+Written 2026-12-20, eighth update on 2026-12-24, late morning. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update8.tgz`, the older ones in `.engine-before-update7.tgz` and before.
 
 ## What's new
+
+**In the eighth update (2026-12-24, late morning):**
+- **The new playing page you approved.** Your hand sits in the left column, in one row. The AI's hand is at the top right. The panel on the right is always open: the question, the card you clicked with its moves as buttons, and the Log (the Tools take the Log's place while open). To attack, click your card, then one of its green targets: there is no Attack button. Windows (searches, a trash, [Trigger]) cover only the mats.
+- **A warning before an Event that would do nothing:** when its price can't be paid or its condition isn't met, the question says so in the card's own words, with **Play it anyway** and **Don't play**. **Don't play** changes nothing. The three Rayleigh Events warn this way too, and you can still play them, as you decided.
+- **Wave 7, 131 more cards, is built in the engine but none is playable yet.** A card unlocks only when recorded sim games prove it, and the 1,400 games you allowed are used up. The ai training session has the two ways forward with their numbers; it's your call.
+- **Most word fixes promised in the seventh update are in:** "cost of 1" instead of "1 or less" on Braham (OP06-111) and Saint Mjosgard (OP05-089) (Curly Dadan is still to do, below), the DON!! cost bound on Kalgara (OP08-098) and Shirahoshi (OP11-022), "rested" in 24 texts that lacked it, and {Shandian Warrior} where the sim said "Shandora". All 33 changed texts were read against the printed cards.
+- **Usopp (OP10-081)** still waits: his place is part of that same choice.
+- **Checked before it went in:** every test (1,990 engine, 460 board, 50 and 180 Python), all 7,076 recorded sim games with nothing unexplained, 3,000 windows checked for a hidden card being shown, 1,200 random games (600 with the 64 Events that can warn, 600 with wave 7's cards), 400 whole games played by clicks on the new page with nothing stuck, your 8 saved games and 150 older saves, and a redraw takes 2 to 3 ms on your Mac (a smooth screen needs under 33).
 
 **In the seventh update (2026-12-24, just after midnight):**
 - **1,152 cards with effects,** 45 more. No new sim games were needed: these were proven by the games we already had once their corrections were in.
@@ -135,14 +143,18 @@ X Calibur (OP11-020) plays exactly as printed. Only our text file held the words
 - One click pays a DON!!, without a second click to confirm, because "DON!! −10" would take 20 clicks. A double click pays only one. If you'd rather confirm each one, that's a small change.
 - There is no filter for rarity, and sets go by their code. The sim's card list has neither rarity nor set names.
 
+## Known, not fixed yet
+
+- **The page's memory grows by about 10 MB for each new game** you play in one sitting (Play again), so 100 games would add about 1 GB. Closing the app frees it. The cause isn't found yet.
+- **Small slips in the words we show** (the cards play right): Kalgara (OP08-098) and Jewelry Bonney (EB05-001) say "1" where the card says "up to 1"; Issho (OP14-021) says "Character or Stages"; Spandine (EB01-043) lists four types where the card says "a type including CP"; Namule says "the owner's deck" for your own deck; Fire Fist (OP05-019, OP15-020) says "1 of your Leaders"; Curly Dadan (OP02-005) still says "a cost of 1 or less" where the card says "a cost of 1". They come with the next round of cards.
+
 ## What nobody could check for you
 
-- A game with a real mouse. Everything was tested by programs and looked at in pictures.
+- A game with a real mouse, on the new page too. Everything was tested by programs and looked at in pictures.
 - Quitting with Cmd+Q while a deck has unsaved changes. A crash was tested, and a closed window should behave the same.
 - On the board, a Character that gained [Banish] or [Double Attack] has no sign for it. Only Blocker has one. Do you want signs for those too?
 
 ## What comes next
 
-- **The new playing page:** you approved its look on 2026-12-23. It is being built now, with the warning before an Event that would do nothing, then reviewed. It isn't in your app until then.
-- **More cards: wave 7,** the next round of cards, with the word fixes above. Trouble Archipelago (OP03-072) needs one more sim game; new recordings need your word.
+- **Unlocking wave 7's 131 cards** (and 340 more Standard cards that are built but not proven): new sim games, or another way; the ai training session has asked you which. Trouble Archipelago (OP03-072) needs one more sim game; new recordings need your word.
 - **Your alternate card pictures,** one per card, Leaders included, come after the cards.

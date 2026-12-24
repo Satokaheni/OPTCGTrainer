@@ -493,7 +493,7 @@ pub(crate) fn build_board_as(game: &Game, me: Seat, viewer: Seat, show_all: bool
         if view.my_turn {
             "Your turn"
         } else {
-            "The bot's turn"
+            "The AI's turn"
         },
         phase_words(view.phase),
         if game.outcome().is_some() {
@@ -501,7 +501,7 @@ pub(crate) fn build_board_as(game: &Game, me: Seat, viewer: Seat, show_all: bool
         } else if my_decision {
             "You decide"
         } else {
-            "The bot decides"
+            "The AI decides"
         },
     );
     let arrange = arrange(game, &boxes, me);

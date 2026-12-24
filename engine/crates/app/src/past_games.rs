@@ -312,7 +312,7 @@ const SEPARATOR: &str = " · ";
 fn plain_result(result: Option<&str>) -> String {
     match result {
         None => "Unfinished".to_owned(),
-        Some(words) => words.replace("the bot", "the AI").replace("The bot", "The AI"),
+        Some(words) => optcg_play::session::ai_words(words),
     }
 }
 

@@ -1236,7 +1236,7 @@ fn no_tested_list_holds_a_held_back_card() {
     let folder = optcg_cards::repo_path("engine/cards");
     let text = fs::read_to_string(folder.join("held-back.txt")).expect("held-back.txt");
     let held: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_whitespace().next()).collect();
-    assert_eq!(held.len(), 32 + 7 + 1 - 3, "32 of the newer format (ten left with the cards that follow their words), the seven old cards kept out of the first wave, and OP10-081 Usopp, whose data and print differ; ST09-015, OP08-054 and OP10-081 follow their print now and are out");
+    assert_eq!(held.len(), 32 + 7 + 1 - 3 + 2, "32 of the newer format (ten left with the cards that follow their words), the seven old cards kept out of the first wave, and OP10-081 Usopp, whose data and print differ; ST09-015, OP08-054 and OP10-081 follow their print now and are out; EB01-030 Loguetown and OP08-050 Namule (wave 7) put a hand card face down in the deck");
     let db = optcg_cards::testing::set_db("1.46b");
     assert!(held.iter().all(|id| db.idx(id).is_some()), "each is a card of the newest set");
     // A hand card that goes face down into the deck, at the bottom or on top, or on top of the Life

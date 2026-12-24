@@ -50,8 +50,8 @@ fn the_fourteen_pieces_free_103_cards() {
     if let Ok(path) = std::env::var("WAVE6_FREED") {
         std::fs::write(path, freed.join("\n")).expect("the list is written");
     }
-    assert_eq!(freed.len(), 103, "the cards of the 1.46b set that have all their pieces and use one of the fourteen");
-    assert_eq!(standard.len(), 96, "of them, the Standard ones");
+    assert_eq!(freed.len(), 106, "the cards of the 1.46b set that have all their pieces and use one of the fourteen (103 when the wave was built, wave 7 freed 3 that need one of its pieces too)");
+    assert_eq!(standard.len(), 98, "of them, the Standard ones");
     for leader in ["EB02-010", "OP06-022", "OP07-059", "OP08-021", "P-163"] {
         assert!(freed.iter().any(|f| f == leader), "{leader} has every piece");
     }

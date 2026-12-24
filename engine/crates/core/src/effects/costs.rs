@@ -40,8 +40,12 @@ impl Game {
             .into_iter()
             .any(|z| self.in_zone(a.source, z));
         if step.effect.rest_self && on_field {
+            let was_active = !self.card(a.source).rested;
             self.card_mut(a.source).rested = true;
             ev.push(Event::Rested { uid: a.source });
+            if was_active {
+                self.queue_on_rest(a.source);
+            }
         }
         None
     }
@@ -68,6 +72,7 @@ impl Game {
             // has them is playable yet.
             self.card_mut(uid).rested = true;
             ev.push(Event::RestedByEffect { uid });
+            self.queue_on_rest(uid);
         }
         for spot in Self::don_picks(a) {
             if let DonSpot::Active { seat, .. } = spot {

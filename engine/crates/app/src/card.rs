@@ -243,8 +243,8 @@ impl Size {
 /// What a click on a box does.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Click {
-    /// A card with moves (`has_moves`) is selected, and its moves fill the spot. Any other card,
-    /// one without a uid included, opens the reader (ruling R56). In a step that picks several
+    /// A face-up card is shown in the panel, with its moves when it has some (a card with no uid
+    /// by its card), and a click on a green target attacks it. In a step that picks several
     /// cards, a click on one of its cards selects or unselects it instead (ruling R39), unless it
     /// can't join the selection, and then it opens the reader. A right click on any card opens
     /// the reader.
@@ -267,18 +267,6 @@ impl Click {
     }
 }
 
-/// Whether a click on `b` has moves to offer: one of my options names it, it is a card of the
-/// step that picks several, selected or not, or it has an effect I can ask about again, or have
-/// asked to be (ruling R73). Such a card is selected, and fills the spot; any other
-/// opens the reader.
-pub(crate) fn has_moves(b: &CardBox, d: &Draw) -> bool {
-    b.actionable
-        || matches!((b.uid, &d.picks), (Some(uid), Some(picks)) if picks.cards.contains(&uid))
-        || b.uid.is_some_and(|uid| {
-            d.play.session.can_ask_again(uid) || d.play.session.asks_again(uid)
-        })
-}
-
 /// One card box in its slot. A rested Leader or Character is turned sideways in a square slot.
 /// Returns the box's entity.
 pub(crate) fn card(
@@ -291,32 +279,43 @@ pub(crate) fn card(
     spawn_card(p, b, size, d, click, None, None)
 }
 
-/// A hand-size card in a row whose cards overlap once it is full (`fan_slot`), with `tag` in
-/// words at its top left. Returns the box's entity.
+/// Where a hand card lies in its row: the width of its strip, which the next card covers the rest
+/// of, how far it leans and how far it sinks.
+#[derive(Clone, Copy)]
+pub(crate) struct Fanned {
+    pub slot: f32,
+    pub lean: f32,
+    pub sink: f32,
+    /// How large the card is drawn, as a share of `HAND`: a crowded hand draws smaller cards, with
+    /// their chips.
+    pub scale: f32,
+    /// The chips say the power and the counter in thousands ("4K", "+1K"), for strips too narrow
+    /// for the whole numbers.
+    pub compact: bool,
+}
+
+/// A power or counter in thousands: 4000 is "4K", 6500 is "6.5K". A number that isn't a whole
+/// number of hundreds is written out.
+pub(crate) fn thousands(n: i32) -> String {
+    match (n % 1000, n % 100) {
+        (0, _) => format!("{}K", n / 1000),
+        (h, 0) => format!("{}.{}K", n / 1000, h / 100),
+        _ => n.to_string(),
+    }
+}
+
+/// A hand-size card in a row whose cards overlap (`hands`), with `tag` in words at its top left.
+/// Its strip, not the card, takes the clicks, so a card raised under the mouse hides none of the
+/// strips beside it. Returns the box's entity.
 pub(crate) fn fanned(
     p: &mut ChildSpawnerCommands,
     b: &CardBox,
     d: &mut Draw,
     click: Click,
     tag: Option<&str>,
-    last: bool,
+    fan: Fanned,
 ) -> Entity {
-    spawn_card(p, b, Size::Hand, d, click, tag, Some(last))
-}
-
-/// The slot of a card `width` by `height` in a row whose cards overlap once it is full: as wide as
-/// the card until then, then narrower, the card keeping its size, so the next card covers its
-/// right part. The last card's slot never gives way, so it shows whole.
-pub(crate) fn fan_slot(width: Val, height: Val, last: bool) -> Node {
-    Node {
-        width,
-        min_width: px(0),
-        height,
-        flex_shrink: if last { 0.0 } else { 1.0 },
-        justify_content: JustifyContent::FlexStart,
-        align_items: AlignItems::Center,
-        ..default()
-    }
+    spawn_card(p, b, Size::Hand, d, click, tag, Some(fan))
 }
 
 /// A right click on the box it is on opens the reader on `card`. Only boxes that show a face get
@@ -346,14 +345,15 @@ enum Pick {
 /// What a box's outline says: it is chosen for the step and waits for it to end, it is selected for
 /// a step that picks several, its moves are in the spot, or it has moves or can be selected; else
 /// nothing.
-fn look(open: bool, pick: Option<Pick>, click: Click, actionable: bool, chosen: bool) -> BoxLook {
+fn look(open: bool, pick: Option<Pick>, click: Click, actionable: bool, chosen: bool, strike: bool) -> BoxLook {
     let (width, color) = match (pick, open) {
         // Chosen for the step I'm answering, which does it when it ends (ruling R74).
         _ if chosen => (4.0, style::PICKED),
         (Some(Pick::Selected), _) => (4.0, style::PICKED),
         (Some(Pick::Selectable), _) => (2.0, style::ACTIONABLE),
         (Some(Pick::Closed), _) => (0.0, Color::NONE),
-        (None, true) => (4.0, style::SELECTED),
+        (None, true) => (4.0, style::POINTED),
+        (None, false) if strike => (3.0, style::ACTIONABLE),
         (None, false) if actionable && matches!(click, Click::Moves) => (2.0, style::ACTIONABLE),
         (None, false) => (0.0, Color::NONE),
     };
@@ -367,14 +367,18 @@ fn spawn_card(
     d: &mut Draw,
     click: Click,
     tag: Option<&str>,
-    fan: Option<bool>,
+    fan: Option<Fanned>,
 ) -> Entity {
     let (w, h) = size.dims();
-    // Nothing in a replay is played: every card, a window's too, only opens the reader. What
-    // the card looks like (`shown`) is kept apart from what a click does (`click`).
+    let share = fan.map_or(1.0, |f| f.scale);
+    let compact = fan.is_some_and(|f| f.compact);
+    let (w, h) = (w * share, h * share);
+    // Nothing in a replay is played: a card of a window only opens the reader, and any other
+    // card is shown in the panel, with no moves. What the card looks like (`shown`) is kept apart
+    // from what a click does (`click`).
     let shown = click;
     let replaying = d.play.replaying();
-    let click = if replaying && click != Click::Through {
+    let click = if replaying && click == Click::Select {
         Click::Read
     } else {
         click
@@ -404,19 +408,30 @@ fn spawn_card(
         }
         _ => None,
     };
-    // Only a card with moves fills the spot; a card I can't take opens the reader like any other.
-    let moves = has_moves(b, d);
+    // Any face-up card is shown in the panel by a click, with its moves when it has some. A card
+    // with no uid is shown by its card. A target of the attack I declared is attacked at once.
     let selects = match (click, b.uid, pick) {
-        (Click::Moves, Some(uid), None) if moves => Some(uid),
+        (Click::Moves, Some(uid), None) => Some(uid),
         _ => None,
     };
+    let pointed = Pointed {
+        card: b.card,
+        uid: b.uid,
+    };
+    let shows = matches!((click, b.uid, pick), (Click::Moves, None, None));
+    let strike = b
+        .uid
+        .filter(|_| click == Click::Moves && pick.is_none())
+        .and_then(|uid| d.strikes.get(&uid).cloned());
     let faded = shown == Click::Select
         && b.uid.is_some()
         && !matches!(pick, Some((_, Pick::Selected | Pick::Selectable)));
     let filled = matches!(pick, Some((_, Pick::Selected))) && shown == Click::Select;
-    let open = selects.is_some() && b.uid == d.selected && d.spot.is_none();
+    let open = (selects.is_some() && b.uid == d.selected)
+        || (shows && d.play.shown == Some(pointed));
     let chosen = b.uid.is_some_and(|uid| d.board.cards_chosen.contains(&uid));
-    let look = look(open, pick.map(|(_, state)| state), click, b.actionable, chosen);
+    let lit = b.actionable && d.strikes.is_empty();
+    let look = look(open, pick.map(|(_, state)| state), click, lit, chosen, strike.is_some());
     // A small card in the banner stays upright, dimmed when rested, so its slot keeps its width.
     let turned = b.rested
         && matches!(b.kind, CardKind::Leader | CardKind::Character)
@@ -465,7 +480,14 @@ fn spawn_card(
     let small = size == Size::Banner;
     let statuses = if small { Vec::new() } else { Status::of(b) };
     let slot_node = match fan {
-        Some(last) => fan_slot(len(w), len(h), last),
+        Some(fan) => Node {
+            width: px(fan.slot),
+            height: len(h),
+            flex_shrink: 0.0,
+            justify_content: JustifyContent::FlexStart,
+            align_items: AlignItems::Center,
+            ..default()
+        },
         None => Node {
             width: len(if turned { h } else { w }),
             height: len(h),
@@ -477,7 +499,9 @@ fn spawn_card(
     };
     let serial = d.buttons.serial;
     let mut entity = Entity::PLACEHOLDER;
-    p.spawn(slot_node).with_children(|slot| {
+    let mut slot_entity = p.spawn(slot_node);
+    let slot_id = slot_entity.id();
+    slot_entity.with_children(|slot| {
         if don > 0 {
             tucked_don(slot, don, edges, up, don_icon, given, points);
         }
@@ -501,6 +525,12 @@ fn spawn_card(
             BackgroundColor(style::CARD_FACE),
             if turned {
                 UiTransform::from_rotation(Rot2::degrees(90.0))
+            } else if let Some(fan) = fan {
+                UiTransform {
+                    translation: Val2::px(0.0, fan.sink),
+                    rotation: Rot2::degrees(fan.lean),
+                    ..UiTransform::IDENTITY
+                }
             } else {
                 UiTransform::IDENTITY
             },
@@ -508,27 +538,54 @@ fn spawn_card(
         if let Some(image) = image {
             e.insert(image);
         }
+        // What takes the clicks: the card, or in a fan its strip, the part of the row that is its
+        // own, so a card raised under the mouse covers none of the strips beside it.
+        let hit = match fan {
+            Some(fan) => {
+                e.insert(Pickable::IGNORE);
+                let card = e.id();
+                e.commands_mut().entity(slot_id).insert((
+                    Hovered::default(),
+                    crate::hands::HandStrip {
+                        card,
+                        lean: fan.lean,
+                        sink: fan.sink,
+                        scale: d.row_scale,
+                    },
+                ));
+                slot_id
+            }
+            None => e.id(),
+        };
+        let mut on = e.commands_mut().entity(hit);
         // A right click reads any card that shows its face, whatever a left click does.
-        e.insert(read_on_right_click(Pointed {
-            card: b.card,
-            uid: b.uid,
-        }));
+        on.insert(read_on_right_click(pointed));
         // A card that is selected or can be selected toggles on a click; a closed one reads.
         let toggles =
             !replaying && matches!(pick, Some((_, Pick::Selected | Pick::Selectable)));
         if let (Some((uid, _)), true) = (pick, toggles) {
-            e.insert((
+            on.insert((
                 Button,
                 observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
                     out.write(UiCommand::TogglePick { serial, uid });
                 }),
             ));
         }
-        match selects {
-            // A click on a card with moves selects it, and a click on the selected card empties
-            // the spot.
-            Some(uid) => {
-                e.insert((
+        match (strike, selects) {
+            // A target of an attack is attacked by a click.
+            (Some(command), _) => {
+                on.insert((
+                    Button,
+                    SpotCard,
+                    observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+                        out.write(command.clone());
+                    }),
+                ));
+            }
+            // A click on a face-up card shows it in the panel, and a click on the card shown
+            // empties the panel.
+            (None, Some(uid)) => {
+                on.insert((
                     Button,
                     SpotCard,
                     observe(
@@ -544,14 +601,26 @@ fn spawn_card(
                     ),
                 ));
             }
-            // Any other card, with no uid or no moves or closed to the selection, opens large.
-            // A back is never here.
+            (None, None) if shows => {
+                on.insert((
+                    Button,
+                    SpotCard,
+                    observe(
+                        move |_: On<Activate>,
+                              play: Res<Play>,
+                              mut out: MessageWriter<UiCommand>| {
+                            out.write(if play.shown == Some(pointed) {
+                                UiCommand::Deselect
+                            } else {
+                                UiCommand::Show(pointed)
+                            });
+                        },
+                    ),
+                ));
+            }
+            // Any other card, closed to the selection, opens large. A back is never here.
             _ if !toggles && click.acts() => {
-                let pointed = Pointed {
-                    card: b.card,
-                    uid: b.uid,
-                };
-                e.insert((
+                on.insert((
                     Button,
                     observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
                         out.write(UiCommand::Read(pointed));
@@ -568,7 +637,7 @@ fn spawn_card(
                 plain_face(e, b, stripe);
             }
             if !turned && !small {
-                chips(e, b, size, tag);
+                chips(e, b, size, tag, share, compact);
             }
             if filled {
                 e.spawn((
@@ -624,7 +693,7 @@ fn spawn_card(
                 },
                 Pickable::IGNORE,
             ))
-            .with_children(|over| chips(over, b, size, tag));
+            .with_children(|over| chips(over, b, size, tag, share, compact));
         }
         if don > 0 {
             // The count straddles the edge the DON!! peek out from.
@@ -651,9 +720,6 @@ fn spawn_card(
             if let Some((serial, index, spot)) = given {
                 count.insert((Pickable::default(), crate::don::lit(serial, index, spot)));
             }
-        }
-        if open {
-            d.spot = selects;
         }
     });
     entity
@@ -775,12 +841,13 @@ fn plain_face(e: &mut ChildSpawnerCommands, b: &CardBox, stripe: Color) {
 /// power at the bottom left, and over it, on a hand-size card, its counter in amber ("+1000"), short enough for one line, so both
 /// stay clear of the symbols and show on a fanned hand card. The counter only counts from the
 /// hand, so other boxes don't show it. A chip wraps to the box's width.
-fn chips(e: &mut ChildSpawnerCommands, b: &CardBox, size: Size, tag: Option<&str>) {
+fn chips(e: &mut ChildSpawnerCommands, b: &CardBox, size: Size, tag: Option<&str>, share: f32, compact: bool) {
     let tags: Vec<&str> = tag
         .into_iter()
         .chain(b.sick.then_some("just played"))
         .collect();
-    let counter = (size == Size::Hand && b.counter > 0).then(|| format!("+{}", b.counter));
+    let counter = (size == Size::Hand && b.counter > 0)
+        .then(|| if compact { format!("+{}", thousands(b.counter)) } else { format!("+{}", b.counter) });
     let fighter = matches!(b.kind, CardKind::Leader | CardKind::Character);
     let column = || {
         (
@@ -811,24 +878,31 @@ fn chips(e: &mut ChildSpawnerCommands, b: &CardBox, size: Size, tag: Option<&str
     .with_children(|o| {
         o.spawn(column()).with_children(|top| {
             for tag in &tags {
-                chip(top, tag, style::TEXT);
+                chip(top, tag, style::TEXT, share, false);
             }
         });
         o.spawn(column()).with_children(|bottom| {
             if let Some(counter) = &counter {
-                chip(bottom, counter, style::DON);
+                chip(bottom, counter, style::DON, share, compact);
             }
             if fighter {
-                chip(bottom, &b.power.to_string(), style::TEXT);
+                chip(bottom, &if compact { thousands(b.power) } else { b.power.to_string() }, style::TEXT, share, compact);
             }
         });
     });
 }
 
-fn chip(p: &mut ChildSpawnerCommands, text: &str, fg: Color) {
+/// The room at the sides of a chip's words, in points at 1280×800, in a card's usual chips and in
+/// the compact ones of a crowded hand.
+pub(crate) const CHIP_PAD: f32 = 3.0;
+pub(crate) const CHIP_PAD_COMPACT: f32 = 1.5;
+
+/// A chip over a card, its words `share` as large as usual: a card of a crowded hand is smaller,
+/// and its chips with it, so the strip that shows holds them whole.
+fn chip(p: &mut ChildSpawnerCommands, text: &str, fg: Color, share: f32, compact: bool) {
     p.spawn((
         Node {
-            padding: UiRect::axes(px(3), px(0)),
+            padding: UiRect::axes(px(((if compact { CHIP_PAD_COMPACT } else { CHIP_PAD }) * share).round()), px(0)),
             border_radius: BorderRadius::all(px(3)),
             max_width: percent(100),
             ..default()
@@ -836,7 +910,7 @@ fn chip(p: &mut ChildSpawnerCommands, text: &str, fg: Color) {
         BackgroundColor(style::CHIP),
         Pickable::IGNORE,
         children![(
-            style::text(text.to_owned(), style::TINY, fg),
+            style::text(text.to_owned(), style::TINY * share, fg),
             Pickable::IGNORE
         )],
     ));

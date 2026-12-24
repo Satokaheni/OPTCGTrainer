@@ -1,6 +1,6 @@
-//! The tools: the button at the top left of the table that opens the tools menu, the turn chip and
-//! the "Not saved" chip beside it, and the menu itself, which slides in at the window's left edge
-//! and pushes the table aside (ruling R57).
+//! The tools: the **Tools** and **Concede** buttons at the foot of the right part, the turn chip
+//! on the side whose turn it is, and the tools themselves, which open in the panel in place of the
+//! log. The table doesn't move, and the question stays in view.
 
 use std::time::Duration;
 
@@ -12,23 +12,19 @@ use crate::board_ui::Draw;
 use crate::style::{self, Look};
 use crate::{Play, UiCommand};
 
-/// The button at the top left of the left margin that opens and closes the tools menu.
+/// The button at the foot of the right part that opens and closes Tools.
 #[derive(Component)]
 pub struct ToolsButton;
 
-/// The tools menu, at the window's left edge while it is open.
+/// The tools, in the panel in place of the log while they are open.
 #[derive(Component)]
 pub struct ToolsPanel;
 
-/// The "Not saved" chip beside the turn chip, while the last save failed.
-#[derive(Component)]
-pub struct NotSavedChip;
-
-/// "Turn 3 · Your turn", beside the tools button.
+/// "Turn 7", under the label of the side whose turn it is.
 #[derive(Component)]
 pub struct TurnChip;
 
-/// "Replay", beside the turn chip, while a replay is open.
+/// "Replay", at the top of the left part, while a replay is open.
 #[derive(Component)]
 pub struct ReplayChip;
 
@@ -48,6 +44,7 @@ fn chip(text: impl Into<String>, color: Color) -> impl Bundle {
         Node {
             padding: UiRect::axes(px(8), px(3)),
             border_radius: BorderRadius::all(px(10)),
+            align_self: AlignSelf::FlexStart,
             ..default()
         },
         BackgroundColor(style::CHIP),
@@ -55,79 +52,85 @@ fn chip(text: impl Into<String>, color: Color) -> impl Bundle {
     )
 }
 
-/// "Turn 3 · Your turn": the turn part of the status line.
-fn turn_words(d: &Draw) -> String {
-    format!(
-        "Turn {} · {}",
-        d.board.turn,
-        if d.board.my_turn {
-            "Your turn"
-        } else {
-            "The bot's turn"
-        }
-    )
+/// "Turn 7", on the side whose turn it is.
+pub(crate) fn turn_chip(p: &mut ChildSpawnerCommands, d: &Draw) {
+    p.spawn((TurnChip, chip(format!("Turn {}", d.board.turn), style::TEXT)));
 }
 
-/// The tools button at the top of the left margin, with the turn chip beside it, and the "Not
-/// saved" chip when the last save failed. The row wraps in a narrow margin.
-pub(crate) fn header(p: &mut ChildSpawnerCommands, d: &Draw) {
+/// "Replay", at the top of the left part, while a replay is open.
+pub(crate) fn replay_chip(p: &mut ChildSpawnerCommands) {
+    p.spawn((ReplayChip, chip("Replay", style::TEXT)));
+}
+
+/// The Tools button and **Concede**, at the foot of the right part. Tools is chosen while it is
+/// open. Concede asks twice: the first click turns it into "Concede? Click again". A replay has no
+/// Concede, and neither has a finished game.
+pub(crate) fn foot(p: &mut ChildSpawnerCommands, d: &Draw) {
+    let play = d.play;
     p.spawn(Node {
-        flex_wrap: FlexWrap::Wrap,
-        align_items: AlignItems::Center,
         column_gap: d.row(6.0),
-        row_gap: d.row(4.0),
         flex_shrink: 0.0,
         ..default()
     })
-    .with_children(|h| {
-        h.spawn((
+    .with_children(|row| {
+        row.spawn((
             ToolsButton,
-            style::small_button(
-                "Tools",
-                if d.play.tools_open {
-                    Look::Chosen
-                } else {
-                    Look::Plain
-                },
-            ),
+            style::small_button("Tools", if play.tools_open { Look::Chosen } else { Look::Plain }),
             observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
                 out.write(UiCommand::ToggleTools);
             }),
         ));
-        h.spawn((TurnChip, chip(turn_words(d), style::TEXT)));
-        if d.play.replaying() {
-            h.spawn((ReplayChip, chip("Replay", style::TEXT)));
-        }
-        if d.save_problem.is_some() {
-            h.spawn((NotSavedChip, chip("Not saved", style::WARNING)));
+        if play.replay.is_none() && !matches!(play.session.waiting(), Waiting::Over(_)) {
+            if d.concede_armed {
+                tool(row, "Concede? Click again", true, UiCommand::Concede);
+            } else {
+                row.spawn((
+                    ConcedeButton,
+                    style::small_button("Concede", Look::Plain),
+                    observe(
+                        |_: On<Activate>,
+                         time: Res<Time<Real>>,
+                         mut arm: ResMut<ConcedeArm>,
+                         mut play: ResMut<Play>| {
+                            arm.at = Some(time.elapsed());
+                            play.dirty = true;
+                        },
+                    ),
+                ));
+            }
         }
     });
 }
 
-/// The menu's own node, `width` points wide. `fill` draws its contents.
-pub(crate) fn panel(width: f32) -> impl Bundle {
+/// The Concede button, before its first click.
+#[derive(Component)]
+pub struct ConcedeButton;
+
+/// The tools' own node, in place of the log while Tools are open. `fill` draws its contents.
+pub(crate) fn panel() -> impl Bundle {
     (
         ToolsPanel,
         Node {
-            width: px(width),
-            flex_shrink: 0.0,
+            flex_grow: 1.0,
             min_height: px(0),
             flex_direction: FlexDirection::Column,
             overflow: Overflow::clip(),
-            padding: UiRect::all(px(10)),
+            padding: UiRect::all(px(8)),
             row_gap: px(6),
             ..default()
         },
-        BackgroundColor(style::PANEL),
+        BackgroundColor(style::BACKGROUND),
     )
 }
 
-/// The tools, top to bottom, then why the game is not saved, when it isn't.
+/// The tools, top to bottom: Show everything, the only-choice switch, the AI's speed, the log's
+/// detail, Flag this moment, the game's seed to read, Back to start, then why the game is not
+/// saved, when it isn't.
 pub(crate) fn fill(menu: &mut ChildSpawnerCommands, d: &Draw) {
     let play = d.play;
     menu.spawn(style::text("Tools", style::HEADING, style::TEXT));
-    // A replay has no Show everything here (its bar has the switch), no only-choice switch and
-    // no Concede: nothing in it is played.
+    // A replay has no Show everything here (its bar has the switch) and no only-choice switch:
+    // nothing in it is played.
     let replay = play.replay.as_ref();
     if replay.is_none() {
         tool(
@@ -147,7 +150,7 @@ pub(crate) fn fill(menu: &mut ChildSpawnerCommands, d: &Draw) {
         menu,
         match replay {
             Some(replay) => format!("Replay speed: {}", replay.speed.label()),
-            None => format!("Bot speed: {}", play.speed.label()),
+            None => format!("AI speed: {}", play.speed.label()),
         },
         false,
         UiCommand::CycleSpeed,
@@ -159,25 +162,11 @@ pub(crate) fn fill(menu: &mut ChildSpawnerCommands, d: &Draw) {
         UiCommand::ToggleLogDetail,
     );
     tool(menu, "Flag this moment", false, UiCommand::OpenFlag);
-    if replay.is_none() && !matches!(play.session.waiting(), Waiting::Over(_)) {
-        if d.concede_armed {
-            tool(menu, "Concede? Click again", true, UiCommand::Concede);
-        } else {
-            menu.spawn((
-                style::small_button("Concede", Look::Plain),
-                observe(
-                    |_: On<Activate>,
-                     time: Res<Time<Real>>,
-                     mut arm: ResMut<ConcedeArm>,
-                     mut play: ResMut<Play>| {
-                        arm.at = Some(time.elapsed());
-                        play.dirty = true;
-                    },
-                ),
-            ));
-        }
-    }
-    tool(menu, "New game", false, UiCommand::BackToStart);
+    menu.spawn((
+        SeedLine,
+        style::text(format!("Seed: {}", play.setup.seed), style::SMALL, style::MUTED),
+    ));
+    tool(menu, "Back to start", false, UiCommand::BackToStart);
     if let Some(problem) = d.save_problem {
         menu.spawn(style::text(
             problem.to_owned(),
@@ -186,6 +175,10 @@ pub(crate) fn fill(menu: &mut ChildSpawnerCommands, d: &Draw) {
         ));
     }
 }
+
+/// The game's seed, in Tools, to read.
+#[derive(Component)]
+pub struct SeedLine;
 
 /// How long `Concede? Click again` waits for the second click.
 const CONCEDE_WINDOW: Duration = Duration::from_secs(3);

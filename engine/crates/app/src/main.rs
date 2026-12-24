@@ -71,6 +71,9 @@ struct Cli {
     /// With --screenshot: plays on, after --moves, until an effect asks me to choose cards.
     #[arg(long, requires = "screenshot")]
     effect_step: bool,
+    /// With --screenshot: plays on, after --moves, until a window of this kind is up for me.
+    #[arg(long, value_name = "KIND", value_parser = ["search", "put-back", "trigger", "trash-pick", "pick"], requires = "screenshot")]
+    window: Option<String>,
     /// With --screenshot: plays on, after --moves, until I'm asked whether to use a Life card's
     /// [Trigger].
     #[arg(long, requires = "screenshot")]
@@ -242,6 +245,16 @@ fn main() -> AppExit {
             ]
             .into_iter()
             .filter_map(|(on, until)| on.then_some(until))
+            .chain(cli.window.as_deref().map(|kind| {
+                use optcg_play::popup::PopUpKind as K;
+                Until::Window(match kind {
+                    "search" => K::Search,
+                    "put-back" => K::PutBack,
+                    "trigger" => K::Trigger,
+                    "trash-pick" => K::TrashPick,
+                    _ => K::Pick,
+                })
+            }))
             .chain(cli.put_back.map(Until::PutBack))
             .chain(cli.tray.map(Until::Tray))
             .chain(cli.hand.map(Until::Hand))

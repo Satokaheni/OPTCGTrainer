@@ -421,7 +421,8 @@ pub fn note_passives(g: &Game, uses: &mut GameUses) {
                     // A passive [Banish] is used by a hit that it banished and a passive [Double
                     // Attack] by its second damage (the engine notes both there), and a field buff
                     // by a card it buffs: in force with nothing to act on is not a use.
-                    if effect.banish || effect.double_attack || effect.field_power_buff != 0 && !g.field_buff_applies(uid, action) {
+                    // A passive [Unblockable] by the Block Step it kept a Blocker out of (the engine notes it there).
+                    if effect.banish || effect.double_attack || effect.unblockable || effect.field_power_buff != 0 && !g.field_buff_applies(uid, action) {
                         continue;
                     }
                     let hand_only = effect.hand_cost_change != 0 || effect.hand_counter_change != 0;

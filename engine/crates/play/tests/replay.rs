@@ -573,7 +573,7 @@ fn the_bots_searches_open_a_window_only_with_show_everything() {
         assert!(!window.cards.is_empty(), "move {k}: the cards the bot looks at");
         let title = &window.title;
         assert!(
-            title.ends_with("cards of the bot's deck") || title.ends_with("card of the bot's deck"),
+            title.ends_with("cards of the AI's deck") || title.ends_with("card of the AI's deck"),
             "move {k}: {title}"
         );
         let words = title.rsplit("the top ").next().unwrap_or_default();

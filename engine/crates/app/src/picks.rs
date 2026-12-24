@@ -66,6 +66,16 @@ pub(crate) fn name_in_a_game(library: &Library, file_name: &str) -> String {
     }
 }
 
+/// The two deck names a board's labels show, mine first: those the game itself names
+/// (`Session::deck_names`, the decks whose cards it holds) as `name_in_a_game` shows them. A game
+/// built around a table with no names shows its Leader's name.
+pub(crate) fn deck_labels(library: &Library, board: &optcg_play::board::Board, names: &[String; 2]) -> [String; 2] {
+    let shown = |name: &String, leader: &optcg_play::board::CardBox| {
+        if name.is_empty() { leader.name.clone() } else { name_in_a_game(library, name) }
+    };
+    [shown(&names[0], &board.me.leader), shown(&names[1], &board.opp.leader)]
+}
+
 /// The decks of `side`'s dropdown that the engine can play, as places in `Library.decks`.
 pub(crate) fn playable(library: &Library, side: Whose) -> Vec<usize> {
     offered(library, side)

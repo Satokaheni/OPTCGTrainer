@@ -35,6 +35,7 @@ use optcg_play::board::{CardBox, SideBoard};
 use crate::board_ui::Draw;
 use crate::card::{CardNode, Click, MAT, PEEK, Size, card};
 use crate::don::{self, ChosenDon, CostWords, HeldDon};
+use crate::frame::EmptyPlace;
 use crate::style;
 use crate::{Pointed, UiCommand, Whose};
 
@@ -232,9 +233,18 @@ pub(crate) fn mat(col: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose
     ))
     .with_children(|m| {
         zone(m, whose, ZoneName::Characters, d).with_children(|z| {
-            z.spawn(centered()).with_children(|row| {
+            z.spawn(characters_row(whose)).with_children(|row| {
                 for b in &side.characters {
                     card(row, b, Size::Mat(whose), d, Click::Moves);
+                }
+                for _ in side.characters.len()..CHARACTERS as usize {
+                    row.spawn(Node {
+                        width: d.mat(MAT.1),
+                        flex_shrink: 0.0,
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    })
+                    .with_children(|slot| empty_place(slot, ZoneName::Characters, d));
                 }
             });
         });
@@ -279,10 +289,13 @@ fn leader_row(
             zone(r, whose, ZoneName::Leader, d).with_children(|z| {
                 card(z, &side.leader, Size::Mat(whose), d, Click::Moves);
             });
-            r.spawn((half(whose), Pickable::IGNORE)).with_children(|h| {
+            r.spawn((far_half(whose), Pickable::IGNORE)).with_children(|h| {
                 zone(h, whose, ZoneName::Stage, d).with_children(|z| {
                     for b in &side.stage {
                         card(z, b, Size::Mat(whose), d, Click::Moves);
+                    }
+                    if side.stage.is_empty() {
+                        empty_place(z, ZoneName::Stage, d);
                     }
                 });
                 zone(h, whose, ZoneName::Deck, d).with_children(|z| {
@@ -330,15 +343,86 @@ fn cost_row(m: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mu
         });
 }
 
-/// The cards of a wide zone, centered in it.
-fn centered() -> Node {
+/// The Characters row: the cards from the mat's inner side, then the empty places, so a place
+/// keeps its slot whether or not a card lies there.
+fn characters_row(whose: Whose) -> Node {
     Node {
         flex_grow: 1.0,
-        justify_content: JustifyContent::Center,
+        flex_direction: across(whose),
+        justify_content: JustifyContent::FlexStart,
         align_items: AlignItems::Center,
         column_gap: px(CHARACTER_GAP),
         ..default()
     }
+}
+
+/// The faint colors of an empty place: its dashes and its name.
+const FAINT: Color = Color::srgba(0.70, 0.76, 0.95, 0.28);
+const FAINT_TEXT: Color = Color::srgba(0.70, 0.76, 0.95, 0.45);
+/// A dash's length and the room between dashes, and their thickness, in points.
+const DASH: f32 = 6.0;
+const DASH_GAP: f32 = 5.0;
+const DASH_THICK: f32 = 1.5;
+
+/// An empty place for a Character, the Stage or the Trash: a card-sized dashed outline with the
+/// place's name in it. Only drawn where no card lies.
+fn empty_place(p: &mut ChildSpawnerCommands, zone: ZoneName, d: &Draw) {
+    let name = match zone {
+        ZoneName::Characters => "Character",
+        ZoneName::Stage => "Stage",
+        ZoneName::Trash => "Trash",
+        _ => return,
+    };
+    let (w, h) = (
+        crate::mat::length(MAT.0, d.mat_scale),
+        crate::mat::length(MAT.1, d.mat_scale),
+    );
+    p.spawn((
+        EmptyPlace(zone),
+        Node {
+            width: px(w),
+            height: px(h),
+            flex_shrink: 0.0,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(|e| {
+        let dash = |left: f32, top: f32, width: f32, height: f32| {
+            (
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(left),
+                    top: px(top),
+                    width: px(width),
+                    height: px(height),
+                    ..default()
+                },
+                BackgroundColor(FAINT),
+                Pickable::IGNORE,
+            )
+        };
+        let mut x = 0.0;
+        while x < w {
+            let len = DASH.min(w - x);
+            e.spawn(dash(x, 0.0, len, DASH_THICK));
+            e.spawn(dash(x, h - DASH_THICK, len, DASH_THICK));
+            x += DASH + DASH_GAP;
+        }
+        let mut y = 0.0;
+        while y < h {
+            let len = DASH.min(h - y);
+            e.spawn(dash(0.0, y, DASH_THICK, len));
+            e.spawn(dash(w - DASH_THICK, y, DASH_THICK, len));
+            y += DASH + DASH_GAP;
+        }
+        e.spawn((
+            style::text(name, style::TINY, FAINT_TEXT),
+            Pickable::IGNORE,
+        ));
+    });
 }
 
 /// One side of the Leader, as wide as the other, its zones from the Leader outward.
@@ -350,6 +434,15 @@ fn half(whose: Whose) -> Node {
         flex_direction: across(whose),
         column_gap: px(6),
         ..default()
+    }
+}
+
+/// The half of the Leader row beyond the Leader: its Stage next to the Leader and its Deck at the
+/// mat's outer edge, in the column the Trash is in, one row up.
+fn far_half(whose: Whose) -> Node {
+    Node {
+        justify_content: JustifyContent::SpaceBetween,
+        ..half(whose)
     }
 }
 
@@ -802,11 +895,7 @@ fn trash(z: &mut ChildSpawnerCommands, trash: &[CardBox], whose: Whose, d: &mut 
                 card(w, top, Size::Mat(whose), d, Click::Through);
             }
             None => {
-                w.spawn(Node {
-                    width: d.mat(MAT.0),
-                    height: d.mat(MAT.1),
-                    ..default()
-                });
+                empty_place(w, ZoneName::Trash, d);
             }
         }
         count(w, trash.len());

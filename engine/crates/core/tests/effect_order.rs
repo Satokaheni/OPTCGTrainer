@@ -50,7 +50,7 @@ fn leader(g: &Game, seat: Seat) -> Uid {
 }
 
 /// (flag, line in `DoV3ActionStep`, the text on that line).
-const SIM_FLAGS: [(&str, usize, &str); 51] = [
+const SIM_FLAGS: [(&str, usize, &str); 54] = [
     ("StartTopDeck", 695, "effect.StartTopDeck > 0"),
     (
         "StartTopDeckFromTrash",
@@ -64,6 +64,7 @@ const SIM_FLAGS: [(&str, usize, &str); 51] = [
     ("CleanUpTopDeck", 819, "effect.CleanUpTopDeck)"),
     ("Heal", 837, "effect.Heal > 0"),
     ("TrashTopLife", 842, "effect.TrashTopLife)"),
+    ("TrashOppLife", 894, "effect.TrashOppLife > 0"),
     ("FlipTopLifeUp", 903, "effect.FlipTopLifeUp > 0"),
     ("GainActiveDon", 943, "effect.GainActiveDon > 0"),
     ("GainRestedDon", 956, "effect.GainRestedDon > 0"),
@@ -89,11 +90,13 @@ const SIM_FLAGS: [(&str, usize, &str); 51] = [
     ("ChangeCost", 1600, "effect.ChangeCost != 0"),
     ("ChangeCostToOppEnd", 1629, "effect.ChangeCostToOppEnd != 0"),
     ("BuffPower", 1639, "effect.BuffPower != 0"),
+    ("BuffPowerToOwnersEnd", 1655, "effect.BuffPowerToOwnersEnd != 0"),
     ("BuffPowerToOppEnd", 1687, "effect.BuffPowerToOppEnd != 0"),
     ("BuffCombatPower", 1703, "effect.BuffCombatPower != 0"),
     ("SetBasePower", 1780, "effect.SetBasePower != 0"),
     ("GainBanish", 1820, "effect.GainBanish)"),
     ("GainBlockerToOppEnd", 1838, "effect.GainBlockerToOppEnd)"),
+    ("LoseBlocker", 1847, "effect.LoseBlocker)"),
     ("GainRush", 1934, "effect.GainRush)"),
     ("GainUnblockable", 1974, "effect.GainUnblockable)"),
     ("GainCanAttackActive", 1983, "effect.GainCanAttackActive)"),

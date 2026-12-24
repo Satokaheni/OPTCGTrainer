@@ -260,6 +260,13 @@ impl Event {
                 whose(viewer, owner(uid)),
                 whose(viewer, owner(uid)),
             ),
+            // `seat` is the owner of the Life cards. When the effect is the other player's (TrashOppLife) the line says
+            // whose effect it was, not that the Life's owner did it.
+            Event::LifeTrashed { by, seat, uid: Some(_), .. } if owner(by) != seat => format!(
+                "{}'s effect trashed the top card of {} Life cards.",
+                name(by),
+                if seat == viewer { "your" } else { "your opponent's" },
+            ),
             Event::LifeTrashed { seat, uid: Some(_), .. } => format!(
                 "{} trashed the top card of {} Life cards.",
                 who(viewer, seat),

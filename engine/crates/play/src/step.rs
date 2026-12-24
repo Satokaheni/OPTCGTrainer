@@ -25,6 +25,8 @@ pub struct StepLine {
 pub(crate) enum Deed {
     MakeRoom,
     Play,
+    /// Played rested (`DeploysRested`: "from your trash rested").
+    PlayRested,
     Trash,
     /// K.O. (an effect's, never a battle's).
     Ko,
@@ -82,6 +84,10 @@ pub(crate) enum Deed {
     /// Set active and given [Blocker] until the end of the opponent's next turn, which one effect
     /// does together (OP10-099).
     ActivateAndBlocker,
+    /// Can't activate [Blocker] during this turn.
+    LoseBlocker,
+    /// Given power until the end of its owner's next turn, whoever gives it.
+    PowerToOwnersEnd(i32),
 }
 
 impl Deed {
@@ -98,7 +104,8 @@ impl Deed {
         let negate_and_power = e.silence && e.buff_power != 0;
         let power_and_unblockable = e.buff_power != 0 && e.gain_unblockable && !e.silence && !e.freeze;
         let mut deeds = [
-            (e.deploy_character, Deed::Play),
+            (e.deploy_character && !e.deploys_rested, Deed::Play),
+            (e.deploy_character && e.deploys_rested, Deed::PlayRested),
             (e.trash_card, Deed::Trash),
             (e.ko_card, Deed::Ko),
             (e.send_to_hand, Deed::ToHand),
@@ -139,6 +146,8 @@ impl Deed {
             (e.cant_rest, Deed::CantRest(next_turn)),
             (e.change_cost_to_opp_end != 0, Deed::CostToOppEnd(i32::from(e.change_cost_to_opp_end), next_turn)),
             (e.become_defender_character, Deed::Redirect),
+            (e.lose_blocker, Deed::LoseBlocker),
+            (e.buff_power_to_owners_end != 0, Deed::PowerToOwnersEnd(e.buff_power_to_owners_end)),
         ]
         .into_iter()
         .filter_map(|(on, deed)| on.then_some(deed));
@@ -154,6 +163,7 @@ impl Deed {
         Some(match self {
             Deed::MakeRoom => format!("Trash {name} to make room"),
             Deed::Play => format!("Play {name}"),
+            Deed::PlayRested => format!("Play {name} rested"),
             Deed::Trash => format!("Trash {name}"),
             Deed::Ko => format!("K.O. {name}"),
             Deed::ToHand if from? == From::Field => format!("Return {name} to the hand"),
@@ -204,6 +214,8 @@ impl Deed {
             Deed::ActivateAndBlocker => {
                 format!("Set {name} active and give it [Blocker] until the end of your opponent's next turn")
             }
+            Deed::LoseBlocker => format!("Stop {name} from activating [Blocker] during this turn"),
+            Deed::PowerToOwnersEnd(n) => format!("Give {name} {} power until the end of its owner's next turn", signed(n)),
         })
     }
 
@@ -212,6 +224,7 @@ impl Deed {
         match self {
             Deed::MakeRoom => MAKE_ROOM.to_owned(),
             Deed::Play => format!("play {noun}{whence}"),
+            Deed::PlayRested => format!("play {noun}{whence} rested"),
             Deed::Trash => format!("trash {noun}{whence}"),
             Deed::Ko => format!("K.O. {noun}{whence}"),
             Deed::ToHand if from == From::Field => format!("return {noun} to the owner's hand"),
@@ -274,6 +287,10 @@ impl Deed {
             Deed::ActivateAndBlocker => format!(
                 "set {noun}{whence} active and give it [Blocker] until the end of your opponent's next turn"
             ),
+            Deed::LoseBlocker => format!("stop {noun} from activating [Blocker] during this turn"),
+            Deed::PowerToOwnersEnd(n) => {
+                format!("give {noun} {} power until the end of the owner's next turn", signed(n))
+            }
         }
     }
 
@@ -282,6 +299,7 @@ impl Deed {
         match self {
             Deed::MakeRoom | Deed::Trash => format!("Trash {cards}"),
             Deed::Play => format!("Play {cards}"),
+            Deed::PlayRested => format!("Play {cards} rested"),
             Deed::Ko => format!("K.O. {cards}"),
             Deed::ToHand if from == Some(From::Field) => format!("Return {cards} to the hand"),
             Deed::ToHand => format!("Add {cards} to your hand"),
@@ -327,6 +345,10 @@ impl Deed {
             Deed::RevealToLife => format!("Reveal {cards} and add them to the top of your Life cards face down"),
             Deed::ActivateAndBlocker => {
                 format!("Set {cards} active and give them [Blocker] until the end of your opponent's next turn")
+            }
+            Deed::LoseBlocker => format!("Stop {cards} from activating [Blocker] during this turn"),
+            Deed::PowerToOwnersEnd(n) => {
+                format!("Give {cards} {} power until the end of their owner's next turn", signed(n))
             }
         }
     }
@@ -474,6 +496,8 @@ fn all(words: &[String]) -> String {
 
 const KINDS: [&str; 4] = ["Leader", "Character", "Event", "Stage"];
 const COLORS: [&str; 6] = ["red", "green", "blue", "purple", "black", "yellow"];
+/// The sim's attribute numbers (`strikeType`): 0 Strike, 1 Slash, 2 Ranged, 3 Special, 4 Wisdom, 5 none.
+const ATTRIBUTES: [&str; 6] = ["Strike", "Slash", "Ranged", "Special", "Wisdom", "None"];
 
 /// A set's category name with its words apart: "BlackbeardPirates" is "Blackbeard Pirates".
 fn split_words(name: &str) -> String {
@@ -522,9 +546,9 @@ fn type_name(db: &CardDb, category: u16, source_text: &str) -> Option<String> {
 /// The names the sets' category lists give some types, with what the cards print and the texts
 /// write in braces. Found by comparing every name `type_name` can write for a category of the
 /// 1.46b cards with the braces in `data/card_text*.jsonl` and the types printed on the cards.
-/// Sixteen names of the list stand in no text, so they can't be checked (the test
+/// Fifteen names of the list stand in no text, so they can't be checked (the test
 /// `no_type_name_differs_from_the_texts` lists them).
-const PRINTED_TYPES: [(&str, &str); 9] = [
+const PRINTED_TYPES: [(&str, &str); 10] = [
     ("Buggys Delivery", "Buggy's Delivery"),
     ("Fish Man", "Fish-Man"),
     ("Smile", "SMILE"),
@@ -534,6 +558,7 @@ const PRINTED_TYPES: [(&str, &str); 9] = [
     ("Sword", "SWORD"),
     ("Holy Knights Of God", "Holy Knights of God"),
     ("Gran Tesoro", "Grantesoro"),
+    ("Shandora Warrior", "Shandian Warrior"),
 ];
 
 /// `name`, a set's or the board's name of a type, as the cards print it.
@@ -663,6 +688,23 @@ fn noun(t: &Target, exact: bool, from: From, db: &CardDb, source_text: &str) -> 
     if t.has_trigger {
         with.push("a [Trigger]".to_owned());
     }
+    if t.cost_don_or_less {
+        with.push("a cost equal to or less than the number of DON!! cards on your field".to_owned());
+    }
+    if t.has_blocker {
+        with.push("[Blocker]".to_owned());
+    }
+    if t.power_zero {
+        with.push("0 power or less".to_owned());
+    }
+    if t.by_text_power_is_zero {
+        with.push("0 power".to_owned());
+    }
+    if !t.only_strike_types.is_empty() {
+        let attributes: Vec<String> =
+            t.only_strike_types.iter().map(|&a| format!("<{}>", ATTRIBUTES.get(usize::from(a)).copied().unwrap_or("None"))).collect();
+        with.push(format!("the {} attribute", either(&attributes)));
+    }
     let with_clause = if with.is_empty() {
         String::new()
     } else {
@@ -769,6 +811,13 @@ fn noun(t: &Target, exact: bool, from: From, db: &CardDb, source_text: &str) -> 
         format!("{count} {adjectives}{kind}card{s}")
     };
     let mut out = head;
+    // OP11-022 Shirahoshi: "{Neptunian} type Character card or [Megalo] with a cost equal to or less than the number of
+    // DON!! cards on your field": the print puts the name before the bound.
+    let names_first = t.cost_don_or_less && !t.name_overrides.is_empty();
+    if names_first {
+        let names: Vec<String> = t.name_overrides.iter().map(|n| format!("[{n}]")).collect();
+        out.push_str(&format!(" or {}", either(&names)));
+    }
     if !with_placed {
         out.push_str(&with_clause);
     }
@@ -779,7 +828,7 @@ fn noun(t: &Target, exact: bool, from: From, db: &CardDb, source_text: &str) -> 
     if t.not_self {
         out.push_str(" other than this card");
     }
-    if !t.name_overrides.is_empty() {
+    if !t.name_overrides.is_empty() && !names_first {
         let names: Vec<String> = t.name_overrides.iter().map(|n| format!("[{n}]")).collect();
         out.push_str(&format!(" or {}", either(&names)));
     }
@@ -939,6 +988,13 @@ pub fn question(
             String::new()
         }
     };
+    if step.effect.optional_return_don {
+        // "You may return 1 or more DON!! cards": after the first, as many more as the player likes.
+        return StepLine {
+            text: format!("{head}: choose as many more DON!! as you like to return to your DON!! deck, then press Done."),
+            effect_text: None,
+        };
+    }
     if step.effect.don_minus > 0 {
         let which = if t.attached_don && !t.don_area_card {
             " given to your cards"
@@ -1168,7 +1224,7 @@ pub(crate) fn words(game: &Game, seat: Seat, action: &Action, engine: &str) -> W
         Action::Button {
             kind: ButtonKind::V3Choice,
             choice,
-        } => same(life_choice(game, choice).unwrap_or_else(|| plain_choice(engine))),
+        } => same(life_choice(game, choice).or_else(|| max_don(game, choice, engine)).unwrap_or_else(|| plain_choice(engine))),
         Action::PickDon(spot) => same(don_words(game, seat, spot)),
         _ => same(engine.to_owned()),
     }
@@ -1196,7 +1252,7 @@ fn don_words(game: &Game, seat: Seat, spot: DonSpot) -> String {
     };
     let effect = game.effect_step(seat).map(|s| s.effect);
     let e = effect.as_ref();
-    if e.is_some_and(|e| e.don_minus > 0) {
+    if e.is_some_and(|e| e.don_minus > 0 || e.optional_return_don) {
         format!("Return {kind}{owner} to your DON!! deck")
     } else if e.is_some_and(|e| e.rest) {
         format!("Rest {kind}{owner}")
@@ -1256,6 +1312,21 @@ fn plain_choice(engine: &str) -> String {
     type_words(name).map_or_else(|| spaced(name), str::to_owned)
 }
 
+/// `Choice.MaxDon` ("add 4 DON!!"): rested where the step it jumps to adds them rested (EB05-033), active where it
+/// adds them active.
+fn max_don(game: &Game, choice: i8, engine: &str) -> Option<String> {
+    if !engine.ends_with("Choice.MaxDon") {
+        return None;
+    }
+    let at = game.effect()?;
+    let def = game.db().def(game.card(at.card).card);
+    let steps = &def.actions.get(usize::from(at.action))?.steps;
+    let target = usize::from(steps.get(usize::from(at.step))?.effect.choices.get(usize::try_from(choice).ok()?)?.jump_to_step);
+    let e = &steps.get(target)?.effect;
+    let n = e.gain_rested_don.max(e.gain_active_don);
+    Some(if e.gain_active_don > 0 { format!("Add {n} DON!! and set them active") } else { format!("Add {n} DON!! and rest them") })
+}
+
 /// A button whose branch adds a card to the top or the bottom of the Life cards ("MoveToTop" and
 /// "MoveToBottom" mean the deck on other cards): the words of the step it jumps to.
 fn life_choice(game: &Game, choice: i8) -> Option<String> {
@@ -1264,6 +1335,9 @@ fn life_choice(game: &Game, choice: i8) -> Option<String> {
     let steps = &def.actions.get(usize::from(at.action))?.steps;
     let target = usize::from(steps.get(usize::from(at.step))?.effect.choices.get(usize::try_from(choice).ok()?)?.jump_to_step);
     let e = &steps.get(target)?.effect;
+    if e.trash_opp_life > 0 {
+        return Some("Trash 1 card from the top of your opponent's Life cards".to_owned());
+    }
     let (top, up) = match (e.send_to_top_life, e.send_to_bottom_life) {
         (true, false) => (true, e.forced_face_up),
         (false, true) => (false, e.forced_face_up),
@@ -1336,8 +1410,13 @@ fn choice_words(name: &str) -> Option<&'static str> {
         "CardToTop" => "Place at the top of the deck",
         "Trash2" => "Trash 2 cards from your hand",
         "Trash1Life" => "Trash 1 card from the top of your Life cards",
+        "Trash0Life" => "Don't trash a Life card",
         "0ActiveDon" => "Don't add a DON!!",
         "1ActiveDon" => "Add 1 DON!! and set it active",
+        "2ActiveDon" => "Add 2 DON!! and set them active",
+        "MaxDon" => "Add 4 DON!! and rest them",
+        "BottomThisFirst" => "Place this card at the bottom of the deck first",
+        "BottomHandFirst" => "Place the hand card at the bottom of the deck first",
         "Gain0Life" => "Don't add a card to your Life",
         "Deploy" => "Play it",
         "AddToTopLife" => "Add it to the top of your Life cards face up",
@@ -1665,7 +1744,7 @@ mod listed {
             [
                 "Eldoraggo Pirates", "Franky Family", "Germa Kingdom", "Gods Priests", "Hot Spring Island",
                 "Kouzuki Family", "Kurozumi Family", "New Giant Warrior Pirates", "Nine Red Scabbards",
-                "Pirate Fest", "Pirate King", "Prodence Kingdom", "Shandora Warrior", "Straw Hat Chase",
+                "Pirate Fest", "Pirate King", "Prodence Kingdom", "Straw Hat Chase",
                 "Tontatta", "Usopps Pirate Crew",
             ],
             "the names no text writes: nothing to check them against"
@@ -1750,6 +1829,21 @@ mod listed {
                     }
                     if t.has_trigger {
                         wants.push("a [Trigger]".to_owned());
+                    }
+                    if t.cost_don_or_less {
+                        wants.push("cost equal to or less than the number of DON!! cards".to_owned());
+                    }
+                    if t.has_blocker {
+                        wants.push("[Blocker]".to_owned());
+                    }
+                    if t.power_zero {
+                        wants.push("0 power or less".to_owned());
+                    }
+                    if t.by_text_power_is_zero {
+                        wants.push("0 power".to_owned());
+                    }
+                    for &a in &t.only_strike_types {
+                        wants.push(format!("<{}>", ATTRIBUTES.get(usize::from(a)).copied().unwrap_or("None")));
                     }
                     if t.not_self {
                         wants.push("other than this card".to_owned());

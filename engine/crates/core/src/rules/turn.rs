@@ -77,6 +77,7 @@ impl Game {
             c.banish = false;
             c.double_attack = false;
             c.can_attack_active = false;
+            c.lose_blocker = false;
         }
         self.history = Default::default();
         ev.push(Event::TurnStarted {
@@ -170,6 +171,9 @@ impl Game {
                 c.power_to_opp_end = 0;
             }
             c.no_on_play &= !owners_turn;
+            if owners_turn {
+                c.power_to_owners_end = 0;
+            }
         }
         self.begin_turn(seat.other(), ev);
     }

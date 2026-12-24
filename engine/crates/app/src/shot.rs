@@ -318,7 +318,6 @@ fn step(
             }
             play.show_all = shot.spec.show_all;
             play.tools_open = shot.spec.tools;
-            play.log_open = shot.spec.log;
             if shot.spec.hide {
                 if play.session.board(play.show_all).popup.is_some() {
                     play.popup_hidden = Some(play.session.serial());
@@ -459,7 +458,6 @@ fn step(
             }
             play.show_all = shot.spec.show_all;
             play.tools_open = shot.spec.tools;
-            play.log_open = shot.spec.log;
             if shot.spec.trash.is_some() {
                 play.trash = shot.spec.trash;
             }
@@ -558,6 +556,7 @@ fn holds(play: &Play, until: Until) -> bool {
         Until::Activate => {
             mine && !crate::buttons::activations(&board, &play.session.options()).is_empty()
         }
+        Until::Window(kind) => mine && board.popup.as_ref().is_some_and(|p| p.kind == kind),
         Until::EffectStep => board.step.is_some() && !play.session.nothing_to_choose(),
         Until::Tray(n) => mine && board.tray.is_some_and(|t| t.cards.len() >= n),
         Until::BotEffect => play.session.waiting() == Waiting::Bot && board.resolving.is_some(),

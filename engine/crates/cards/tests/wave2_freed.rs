@@ -39,8 +39,8 @@ fn the_eleven_pieces_free_a_known_number_of_cards() {
     }
     assert_eq!(
         freed.len(),
-        339,
-        "the cards of the 1.46b set that have all their pieces and use one of the eleven (257 before wave 3 freed 31 that need one of its pieces too, wave 4 12 more, wave 5 20 more, and wave 6 19 more)"
+        374,
+        "the cards of the 1.46b set that have all their pieces and use one of the eleven (257 before wave 3 freed 31 that need one of its pieces too, wave 4 12 more, wave 5 20 more, wave 6 19 more, and wave 7 35 more)"
     );
     for leader in ["EB01-021", "OP06-042", "OP08-057", "OP11-021", "OP14-080", "OP16-060", "OP17-020", "OP17-058", "OP18-022", "OP18-079", "ST12-001"] {
         assert!(freed.iter().any(|f| f == leader), "{leader} has every piece");

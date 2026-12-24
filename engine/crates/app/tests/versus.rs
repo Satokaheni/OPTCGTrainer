@@ -585,10 +585,16 @@ fn with_no_playable_deck_random_is_grey() {
 // ---- what a game says of its decks -----------------------------------------------------------------
 
 /// What each player's label in the left margin says, one text per line.
+/// The label's words: who and the deck, and a note of random. The turn chip under it is not one.
 fn label_words(app: &mut App, whose: Whose) -> Vec<String> {
     let mut q = app.world_mut().query::<(Entity, &PlayerLabel)>();
     let label = q.iter(app.world()).find(|(_, l)| l.0 == whose).map(|(e, _)| e).expect("a label");
-    words_under(app, label)
+    words_under(app, label).into_iter().filter(|w| !w.starts_with("Turn ")).collect()
+}
+
+/// How the page names a training deck of a saved game: "buggy_user" is "Buggy".
+fn shown(file_name: &str) -> String {
+    optcg_play::decks::readable_name(file_name)
 }
 
 fn both_labels(app: &mut App) -> [String; 2] {
@@ -625,12 +631,12 @@ fn the_game_names_both_decks() {
     updates(&mut fx.app, 3);
     assert_eq!(screen(&fx.app), Screen::Playing);
     assert_eq!(label_words(&mut fx.app, Whose::Mine).join(" "), "You · Blackbeard");
-    assert_eq!(label_words(&mut fx.app, Whose::Bots).join(" "), "Bot · buggy_user (picked at random)");
+    assert_eq!(label_words(&mut fx.app, Whose::Bots).join(" "), "AI · Buggy (picked at random)");
     send(&mut fx.app, UiCommand::BackToStart);
     updates(&mut fx.app, 3);
     send(&mut fx.app, UiCommand::Start(setup));
     updates(&mut fx.app, 3);
-    assert_eq!(label_words(&mut fx.app, Whose::Bots).join(" "), "Bot · buggy_user", "a game of picked decks says nothing");
+    assert_eq!(label_words(&mut fx.app, Whose::Bots).join(" "), "AI · Buggy", "a game of picked decks says nothing");
 }
 
 #[test]
@@ -650,7 +656,7 @@ fn the_started_game_shows_its_decks_and_saves_the_real_ones() {
             assert_eq!(bots, "buggy_user", "the AI's Buggy is the training deck");
         }
         let note = if random { " (picked at random)" } else { "" };
-        assert_eq!(both_labels(&mut fx.app), [format!("You · {mine}"), format!("Bot · {bots}{note}")]);
+        assert_eq!(both_labels(&mut fx.app), [format!("You · {}", shown(&mine)), format!("AI · {}{note}", shown(&bots))]);
 
         let (_, text, playtest) = saved_file(&fx);
         assert_eq!(playtest.deck_names, [mine.clone(), bots.clone()], "the file names the real decks");
@@ -673,7 +679,7 @@ fn continue_and_replay_show_the_names_from_the_file() {
         let mut fx = fixture(SMALL, 0);
         start_from_the_page(&mut fx, random);
         let names = names_in(&fx.app);
-        let labels = [format!("You · {}", names[0]), format!("Bot · {}", names[1])];
+        let labels = [format!("You · {}", shown(&names[0])), format!("AI · {}", shown(&names[1]))];
         play_mut(&mut fx.app).speed = BotSpeed::Step;
         send(&mut fx.app, UiCommand::NextBotMove);
         updates(&mut fx.app, 3);
@@ -719,14 +725,14 @@ fn play_again_keeps_the_decks_also_when_they_were_picked_at_random() {
         let seed = play(&fx.app).setup.seed;
         send(&mut fx.app, UiCommand::Concede);
         updates(&mut fx.app, 3);
-        click(&mut fx.app, "Play again (same decks, new seed)");
+        click(&mut fx.app, "Play again");
         updates(&mut fx.app, 3);
         assert_eq!(names_in(&fx.app), names, "the same decks");
         assert_ne!(play(&fx.app).setup.seed, seed, "a new seed");
         let note = if random { " (picked at random)" } else { "" };
         assert_eq!(
             both_labels(&mut fx.app),
-            [format!("You · {}", names[0]), format!("Bot · {}{note}", names[1])],
+            [format!("You · {}", shown(&names[0])), format!("AI · {}{note}", shown(&names[1]))],
             "the labels still tell where the decks came from"
         );
         let (file, text, playtest) = saved_file(&fx);

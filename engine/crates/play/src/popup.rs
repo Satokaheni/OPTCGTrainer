@@ -191,12 +191,12 @@ impl Moment<'_> {
         }
     }
 
-    /// "your deck" when the deciding seat is the viewer, else "the bot's deck".
+    /// "your deck" when the deciding seat is the viewer, else "the AI's deck".
     fn deck_owner(&self) -> &'static str {
         if self.seen.me == self.seen.viewer {
             "your deck"
         } else {
-            "the bot's deck"
+            "the AI's deck"
         }
     }
 
@@ -272,7 +272,7 @@ impl Moment<'_> {
             .shown()
             .first()
             .is_some_and(|&u| self.game.card(u).owner != self.seen.viewer);
-        let deck = if theirs { "the bot's deck" } else { "your deck" };
+        let deck = if theirs { "the AI's deck" } else { "your deck" };
         if n == 1 {
             format!("the top card of {deck}")
         } else {
@@ -301,7 +301,7 @@ impl Moment<'_> {
         }
         let what = match seats[..] {
             [seat] if seat == self.seen.viewer => "your trash",
-            [_] => "the bot's trash",
+            [_] => "the AI's trash",
             _ => "both trashes",
         };
         let cards = seats

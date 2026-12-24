@@ -167,9 +167,11 @@ pub fn keys(
         out.write(UiCommand::ReplayTo(to));
     } else if esc && play.reading.is_some() {
         out.write(UiCommand::CloseReader);
-    } else if esc && play.selected.is_some() {
+    } else if esc && (play.selected.is_some() || play.shown.is_some()) {
         out.write(UiCommand::Deselect);
     } else if esc && play.trash.is_some() {
         out.write(UiCommand::ShowTrash(None));
+    } else if esc && play.tools_open {
+        out.write(UiCommand::ToggleTools);
     }
 }

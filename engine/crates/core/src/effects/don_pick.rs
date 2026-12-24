@@ -20,7 +20,7 @@ impl Game {
     /// Picks of `spot` made in the current slot that the table doesn't show yet. A `DonMinus` pick
     /// returns its DON!! at once, so nothing is pending there.
     fn pending(step: &v3::Step, a: &ActiveEffect, spot: DonSpot) -> u8 {
-        if step.effect.don_minus > 0 {
+        if step.effect.don_minus > 0 || step.effect.optional_return_don {
             return 0;
         }
         a.dons.get(a.slot).map_or(0, |d| d.iter().filter(|&&s| s == spot).count() as u8)
@@ -35,6 +35,10 @@ impl Game {
             && t.only_categories.is_empty()
             && t.only_colors.is_empty()
             && t.only_types.is_empty()
+            && t.only_strike_types.is_empty()
+            && !t.power_zero
+            && !t.by_text_power_is_zero
+            && !t.has_blocker
     }
 
     /// Whose DON!! the step may name. A price in DON!! and "set active" are the resolving player's

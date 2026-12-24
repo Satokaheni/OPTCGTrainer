@@ -15,6 +15,9 @@ pub enum ButtonKind {
     SelectEnemyTargets,
     SelectTrashTargets,
     SelectTargets,
+    /// The button that ends the picking of DON!! to return, "up to" as many as the player wants
+    /// (sim `SelectOptionalReturnDon` 33010). The sim shows it on that step only.
+    SelectOptionalReturnDon,
     Cancel,
     FinalizeTopDeck,
     V3Choice,
@@ -24,7 +27,7 @@ pub enum ButtonKind {
 }
 
 impl ButtonKind {
-    pub const ALL: [ButtonKind; 17] = [
+    pub const ALL: [ButtonKind; 18] = [
         ButtonKind::StartingHandKeep,
         ButtonKind::StartingHandMulligan,
         ButtonKind::ResolveAttack,
@@ -36,6 +39,7 @@ impl ButtonKind {
         ButtonKind::SelectEnemyTargets,
         ButtonKind::SelectTrashTargets,
         ButtonKind::SelectTargets,
+        ButtonKind::SelectOptionalReturnDon,
         ButtonKind::Cancel,
         ButtonKind::FinalizeTopDeck,
         ButtonKind::V3Choice,
@@ -57,6 +61,7 @@ impl ButtonKind {
             ButtonKind::SelectEnemyTargets => "SelectEnemyTargets",
             ButtonKind::SelectTrashTargets => "SelectTrashTargets",
             ButtonKind::SelectTargets => "SelectTargets",
+            ButtonKind::SelectOptionalReturnDon => "SelectOptionalReturnDon",
             ButtonKind::Cancel => "Cancel",
             ButtonKind::FinalizeTopDeck => "FinalizeTopDeck",
             ButtonKind::V3Choice => "V3Choice",

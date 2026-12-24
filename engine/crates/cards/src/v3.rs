@@ -148,6 +148,36 @@ pub struct Proc {
     pub pre_ally_ko_effect_only: bool,
     /// Empty: any Character. Otherwise the ally replacements cover only Characters of these types.
     pub pre_ally_category: Vec<u16>,
+    /// 0: no condition. Otherwise the owner needs at least this many rested Characters, the card
+    /// itself counting when it is one (sim `CanUseV3Action` 3212, `V3PassiveInEffect` 3642).
+    pub self_rested_characters: u8,
+    /// 0: no condition. Otherwise some Character of either player has a current cost of 0 or of
+    /// this many or more (sim `CanUseV3Action` 2851, `V3PassiveInEffect` 3658).
+    pub cost_zero_or_x_or_more_exists: u8,
+    /// Some Character of either player, the card's own included, has a current cost of 0 (sim
+    /// `CanUseV3Action` 2847, `V3PassiveInEffect` 3654, `AnyCharacterCostXOrLessExists` 29490).
+    pub cost_zero_exists: bool,
+    /// Ours (`engine/cards/by-text.jsonl`): one of the owner's opponent's Characters has a current
+    /// cost of 0, where the card's words say "your opponent has a Character with a cost of 0".
+    pub by_text_opp_cost_zero_exists: bool,
+    /// 0: no condition. Otherwise the owner's DON!! on the field, plus this, may not be more than
+    /// the opponent's (sim `CanUseV3Action` 2802, `V3PassiveInEffect` 3570).
+    pub don_x_less_than_opp: u8,
+    /// 0: no condition. Otherwise the owner may have this many DON!! on the field or fewer, none
+    /// included (sim `CanUseV3Action` 2798, `V3PassiveInEffect` 3582).
+    pub don_x_or_less: u8,
+    /// Queued when this Character is rested, by its owner's own cost or effect, or the attack (sim
+    /// `QueueUpYouRestedCharacterActions` 17217).
+    pub on_rest: bool,
+    /// 0: no condition. Otherwise the card's own power now is this or more, a negative one staying
+    /// negative (sim `CanUseV3Action` 3150, `V3PassiveInEffect` 3332).
+    pub power_x_or_more: i32,
+    /// 0: no condition. Otherwise the owner's hand holds this many cards or more (sim
+    /// `CanUseV3Action` 2871, `V3PassiveInEffect` 3566).
+    pub hand_x_or_more: u8,
+    /// A replacement effect for the owner's Characters whose printed power is this or less (sim
+    /// `AllyMatchesPreConditions` 18986, `GetCardOriginalPower`). 0: any.
+    pub pre_ally_original_power_or_lower: i32,
     /// Ours (`engine/cards/by-text.jsonl`): a [Trigger] that says "Activate this card's [On Play] effect".
     /// It does nothing while the owner's [On Play] effects are negated (the official answer on OP09-081
     /// with OP08-106 Nami).
@@ -222,6 +252,21 @@ pub struct Details {
     /// 0: no condition. Otherwise the Leader of the effect card's owner has at least this many
     /// printed colours (sim 3895).
     pub leader_color_count_or_more: u8,
+    /// 0: no condition. Otherwise the resolving player has at least this many rested Characters
+    /// when the step starts (sim `CanUseV3ActionStep` 3791).
+    pub self_rested_characters: u8,
+    /// 0: no condition. Otherwise the resolving player's opponent has a Character, never a Leader,
+    /// whose power now is this or more when the step starts (sim 4150, 29708).
+    pub opp_power_x_or_more: i32,
+    /// The step runs only while the resolving player's Leader doesn't stop [On Play] effects (sim
+    /// 3965, `CanUseOnPlayAbilities` 34074).
+    pub can_use_on_plays: bool,
+    /// 0: no condition. Otherwise the resolving player's Life cards, counted from the top down to
+    /// the first face-up one, number at least this many when the step starts (sim 4115).
+    pub facedown_life: u8,
+    /// 0: no condition. Otherwise the resolving player has a Character, the card itself counted,
+    /// whose current cost is this or more when the step starts (sim 4131).
+    pub ally_cost_or_more: u8,
     /// 0: no condition. Otherwise some Character of either player has a current cost of at least
     /// this (sim 3867, `CharacterCostXOrMoreExists` 29587).
     pub character_cost_x_or_more: u8,
@@ -314,6 +359,18 @@ pub struct Target {
     /// 0: no condition. Otherwise the card's printed power with the changes of its base power, no
     /// DON!! and no gifts, is this or more, in any area (sim 4494, `GetCardOriginalPower` 29868).
     pub original_power_x_or_more: i32,
+    /// Only the guide text of the sim's prompt counts it (sim 32058): nothing reads it.
+    pub override_ui_target_count: u8,
+    /// Empty: no condition. Otherwise one of the card's attributes is one of these (sim 4405,
+    /// `CardMatchesStrikeTypes` 14283): 0 Strike, 1 Slash, 2 Ranged, 3 Special, 4 Wisdom.
+    pub only_strike_types: Vec<u8>,
+    /// The card's power now is 0 or less (sim 4413).
+    pub power_zero: bool,
+    /// Ours (`engine/cards/by-text.jsonl`): the card's power now is exactly 0 (OP06-103 Kawamatsu,
+    /// "with 0 power"; the official answer: a Character below 0 can't be chosen).
+    pub by_text_power_is_zero: bool,
+    /// The card has [Blocker], one it was given and `LoseBlocker` counted (sim 4585).
+    pub has_blocker: bool,
 }
 
 /// One button of a choice step: pressing it continues the effect at `jump_to_step`.
@@ -521,6 +578,18 @@ pub struct Effect {
     /// Read only as a passive's first step: the card has [Double Attack] while it is in force (sim
     /// `CardHasDoubleAttack` 27260).
     pub double_attack: bool,
+    /// The chosen opposing Characters can't be given [Blocker] or use one until the turn ends,
+    /// whatever else they have (sim 1960, `CardHasBlocker` 13682).
+    pub lose_blocker: bool,
+    /// The step asks one DON!! at a time, as many as the player wants, to return to the DON!! deck
+    /// (sim 17410, `SelectOptionalReturnDon` 33010).
+    pub optional_return_don: bool,
+    /// Power added to the chosen cards until the end of their owner's turn (sim 1768, 10035).
+    pub buff_power_to_owners_end: i32,
+    /// The resolving player's opponent trashes this many Life cards from the top (sim 1001, 15240).
+    pub trash_opp_life: u8,
+    /// Passive: the card can't be blocked while it is in force (sim 10578).
+    pub unblockable: bool,
     /// A non-empty list makes this step a choice between buttons.
     pub choices: Vec<Choice>,
 }
@@ -640,6 +709,16 @@ impl Proc {
             pre_ally_send_to_bottom_life: s.take("PreAllySendToBottomLife"),
             pre_ally_ko_effect_only: s.take("PreAllyKOEffectOnly"),
             pre_ally_category: s.take("PreAllyCategory"),
+            self_rested_characters: s.take("SelfRestedCharacters"),
+            cost_zero_or_x_or_more_exists: s.take("CostZeroOrXOrMoreExists"),
+            cost_zero_exists: s.take("CostZeroExists"),
+            by_text_opp_cost_zero_exists: s.take("ByTextOppCostZeroExists"),
+            don_x_less_than_opp: s.take("DonXLessThanOpp"),
+            don_x_or_less: s.take("DonXOrLess"),
+            on_rest: s.take("OnRest"),
+            power_x_or_more: s.take("PowerXOrMore"),
+            hand_x_or_more: s.take("HandXOrMore"),
+            pre_ally_original_power_or_lower: s.take("PreAllyOriginalPowerOrLower"),
             by_text_activates_on_play: s.take("ByTextActivatesOnPlay"),
         }
     }
@@ -699,6 +778,11 @@ impl Details {
             category_in_play_count: s.take("CategoryInPlayCount"),
             field_is_only_category: s.take("FieldIsOnlyCategory"),
             leader_color_count_or_more: s.take("LeaderColorCountOrMore"),
+            self_rested_characters: s.take("SelfRestedCharacters"),
+            opp_power_x_or_more: s.take("OppPowerXOrMore"),
+            can_use_on_plays: s.take("CanUseOnPlays"),
+            facedown_life: s.take("FacedownLife"),
+            ally_cost_or_more: s.take("AllyCostOrMore"),
             character_cost_x_or_more: s.take("CharacterCostXOrMore"),
         }
     }
@@ -745,6 +829,11 @@ impl Target {
             name_overrides: s.take("NameOverrides"),
             require_previous_targets: s.take("RequirePreviousTargets"),
             cost_don_or_less: s.take("CostDonOrLess"),
+            override_ui_target_count: s.take("OverrideUITargetCount"),
+            only_strike_types: s.take("OnlyStrikeTypes"),
+            power_zero: s.take("PowerZero"),
+            by_text_power_is_zero: s.take("ByTextPowerIsZero"),
+            has_blocker: s.take("HasBlocker"),
             original_power_x_or_more: s.take("OriginalPowerXOrMore"),
         }
     }
@@ -842,6 +931,11 @@ impl Effect {
             trash_top_life: s.take("TrashTopLife"),
             gain_can_attack_active: s.take("GainCanAttackActive"),
             double_attack: s.take("DoubleAttack"),
+            lose_blocker: s.take("LoseBlocker"),
+            optional_return_don: s.take("OptionalReturnDon"),
+            buff_power_to_owners_end: s.take("BuffPowerToOwnersEnd"),
+            trash_opp_life: s.take("TrashOppLife"),
+            unblockable: s.take("Unblockable"),
             choices,
         }
     }
@@ -1302,12 +1396,46 @@ mod tests {
         let raw = json!({
             "InternalDesc": "SEARCHER",
             "proc": {"OnBlock": true},
-            "steps": [{"details": {"LeaderActive": true}, "target": [{"PowerZero": true}], "effect": {"WinTheGame": true}}]
+            "steps": [{"details": {"LeaderActive": true}, "target": [{"NotBlocker": true}], "effect": {"WinTheGame": true}}]
         });
         let (action, unsupported) = convert(&raw);
         assert_eq!(action.desc, "SEARCHER");
         assert_eq!(action.steps.len(), 1);
         assert_eq!(action.steps[0].targets.len(), 1);
         assert_eq!(unsupported, settings_of(&raw));
+    }
+
+    /// Wave 7: the twenty-two settings are typed, each into its own field, and nothing is left over.
+    #[test]
+    fn wave7_settings_are_typed() {
+        let raw = json!({
+            "proc": {"OnRest": true, "SelfRestedCharacters": 2, "CostZeroOrXOrMoreExists": 8, "CostZeroExists": true,
+                "DonXLessThanOpp": 2, "DonXOrLess": 6, "PowerXOrMore": 7000, "HandXOrMore": 5,
+                "PreAllyOriginalPowerOrLower": 7000},
+            "steps": [{
+                "details": {"SelfRestedCharacters": 3, "OppPowerXOrMore": 7000, "CanUseOnPlays": true,
+                    "FacedownLife": 1, "AllyCostOrMore": 8},
+                "target": [{"OverrideUITargetCount": 2, "OnlyStrikeTypes": [3, 4], "PowerZero": true}],
+                "effect": {"LoseBlocker": true, "OptionalReturnDon": true, "BuffPowerToOwnersEnd": -2000,
+                    "TrashOppLife": 1, "Unblockable": true}
+            }]
+        });
+        let (action, unsupported) = convert(&raw);
+        assert!(unsupported.is_empty(), "{unsupported:?}");
+        let p = &action.proc;
+        assert!(p.on_rest && p.cost_zero_exists);
+        assert_eq!(
+            (p.self_rested_characters, p.cost_zero_or_x_or_more_exists, p.don_x_less_than_opp, p.don_x_or_less, p.power_x_or_more, p.hand_x_or_more, p.pre_ally_original_power_or_lower),
+            (2, 8, 2, 6, 7000, 5, 7000)
+        );
+        let step = &action.steps[0];
+        let d = &step.details;
+        assert_eq!((d.self_rested_characters, d.opp_power_x_or_more, d.facedown_life, d.ally_cost_or_more), (3, 7000, 1, 8));
+        assert!(d.can_use_on_plays);
+        let t = &step.targets[0];
+        assert_eq!((t.override_ui_target_count, t.only_strike_types.clone(), t.power_zero), (2, vec![3, 4], true));
+        let e = &step.effect;
+        assert!(e.lose_blocker && e.optional_return_don && e.unblockable);
+        assert_eq!((e.buff_power_to_owners_end, e.trash_opp_life), (-2000, 1));
     }
 }

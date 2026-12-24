@@ -516,9 +516,10 @@ fn print_game(leader: &str) -> Scenario {
         .don(P0, 6, 4, 0)
 }
 
-/// ST38-001 Mr.0(Crocodile), print: "[Activate: Main] [Once Per Turn] K.O. 1 of your {Baroque Works} or {Former
-/// Baroque Works} type Characters with a base cost of 3 or more: Draw 1 card." The bound the by-text line adds is in
-/// the question's words, as the print has it.
+/// ST38-001 Mr.0(Crocodile), print (`data/card_text_1.46b.jsonl`): "[Activate: Main] [Once Per Turn] You may K.O. 1 of your
+/// Characters with a type including "Baroque Works" and a base cost of 3 or more: Draw 1 card." The question's own words
+/// are a paraphrase of that ("1 of your {Baroque Works} or {Former Baroque Works} type Characters ..."); the bound the
+/// data lacks and the engine enforces ("a base cost of 3 or more") is in them, as the print has it.
 #[test]
 fn st38_001_says_the_base_cost_it_asks_for() {
     let mut g = print_game("ST38-001").field(P0, &["OP02-063", FILLER]).build();

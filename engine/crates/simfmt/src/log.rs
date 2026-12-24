@@ -478,7 +478,10 @@ impl<'a> Writer<'a> {
                 1
             }
             Event::LifeTrashed { by, seat, uid, slot } => {
-                let line = format!("{} {}: Trashes Top Life", who(seat), self.name_link(by));
+                // The actor is the owner of the effect: TrashOppLife trashes the other player's Life card.
+                let actor = self.g.card(by).owner;
+                let what = if actor == seat { "Trashes Top Life" } else { "Trashes Opponent's Top Life" };
+                let line = format!("{} {}: {what}", who(actor), self.name_link(by));
                 self.text(line);
                 if let Some(uid) = uid {
                     self.taken_from = Some((uid, usize::from(slot)));

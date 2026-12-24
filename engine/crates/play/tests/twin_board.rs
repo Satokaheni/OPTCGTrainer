@@ -11,6 +11,8 @@ mod wave4_decks;
 mod wave5_decks;
 #[path = "../../core/tests/common/wave6_decks.rs"]
 mod wave6_decks;
+#[path = "../../core/tests/common/wave7_decks.rs"]
+mod wave7_decks;
 #[path = "../../core/tests/common/legacy1_decks.rs"]
 mod legacy1_decks;
 
@@ -104,6 +106,21 @@ fn labels(s: &Session) -> Vec<String> {
     s.options().iter().map(|o| o.label.clone()).collect()
 }
 
+/// How many warnings before an Event that would do nothing the twin games compared.
+static WARNINGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The warning of each option, as the screen would show it: its words, which use and why. A card is told by its
+/// name there, never by its uid.
+fn warnings(s: &Session) -> Vec<Option<(bool, optcg_core::effects::EventNothing, String)>> {
+    let found: Vec<_> = s
+        .options()
+        .iter()
+        .map(|o| s.event_warning(s.serial(), o.index, &|_| None).map(|w| (w.counter, w.why, w.text)))
+        .collect();
+    WARNINGS.fetch_add(found.iter().flatten().count(), std::sync::atomic::Ordering::Relaxed);
+    found
+}
+
 /// The two games are twins no more: everybody saw the same cards go to the trash in another order,
 /// as the rest of a look does, which follows the places the cards had (the core crate's twin test
 /// ends there too). The cards are all open then, so the order tells nothing that is hidden.
@@ -146,6 +163,9 @@ fn same(s1: &Session, s2: &Session, u: Uid, v: Uid, from: usize) -> Result<(), S
     }
     if labels(s1) != labels(s2) {
         return Err(format!("the options differ: {:?} / {:?}", labels(s1), labels(s2)));
+    }
+    if warnings(s1) != warnings(s2) {
+        return Err(format!("the warnings differ: {:?} / {:?}", warnings(s1), warnings(s2)));
     }
     Ok(())
 }
@@ -273,7 +293,7 @@ fn the_screen_twins(decks: Decks) {
             n += 1;
         }
     }
-    println!("games {games} twins {twins} moves compared {moves}");
+    println!("games {games} twins {twins} moves compared {moves} warnings compared {}", WARNINGS.load(std::sync::atomic::Ordering::Relaxed));
     assert!(twins > 30, "{twins} twins");
     assert!(failures.is_empty(), "{} failures, the first:\n{}", failures.len(), failures.join("\n"));
 }
@@ -308,4 +328,9 @@ fn the_screen_does_not_tell_which_like_copy_was_used_in_wave_6_decks() {
 #[test]
 fn the_screen_does_not_tell_which_like_copy_was_used_in_old_format_decks() {
     the_screen_twins(legacy1_decks::decks);
+}
+
+#[test]
+fn the_screen_does_not_tell_which_like_copy_was_used_in_wave_7_decks() {
+    the_screen_twins(wave7_decks::decks);
 }

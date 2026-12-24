@@ -163,6 +163,7 @@ impl Case {
             battle_boosts: &self.boosts,
             trigger_trash: &self.triggers,
             sim_line: false,
+            sim_action: None,
             names_line: false,
             site,
         }
@@ -188,6 +189,7 @@ impl Case {
             battle_boosts: &self.boosts,
             trigger_trash: &self.triggers,
             sim_line: false,
+            sim_action: None,
             names_line: false,
             site,
         };
@@ -211,6 +213,7 @@ impl Case {
             battle_boosts: &self.boosts,
             trigger_trash: &self.triggers,
             sim_line: false,
+            sim_action: None,
             names_line: false,
             site: Site::LeftOut(what),
         };
@@ -3933,6 +3936,7 @@ fn d062_excuses(game: &RecordedGame, index: usize, table: &Value, card: i64) -> 
         battle_boosts: &[],
         trigger_trash: &[],
         sim_line: false,
+        sim_action: None,
         names_line: false,
         site: Site::EngineExtra { action: &action },
     };
@@ -3964,4 +3968,381 @@ fn d062_ko_with_no_target_is_excused_above_the_cost_and_not_at_it() {
     assert!(d062_excuses(&game, 216, &table, 90), "cost 3 is out of reach of cost 2 or less");
     table["players"][1]["characters"][2]["cost"] = json!(2);
     assert!(!d062_excuses(&game, 216, &table, 90), "exactly cost 2: the sim lists it");
+}
+
+/// Wave 7: the order question of replacements whose price can't be paid, for "rest 2 of your cards instead"
+/// (OP15-035 Laboon, OP16-033 Morley: the active Leader, Stage and Characters plus the active DON!! number fewer than
+/// two) and for ST29-008 Nami ("turn 1 card from the top of your Life cards face-up", the top card already face up).
+/// The sim queues them and asks the order click; the engine offers nothing.
+#[test]
+fn d039_wave7_also_skips_the_order_question_of_laboon_with_too_few_active_cards_and_nami_with_the_top_card_up() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let with = |ids: [&str; 2], f: &dyn Fn(&mut Value, usize)| {
+        let mut c = order_of_nicos();
+        let i = c.index;
+        c.rec.moves[i].state["action_choices"] = json!([{"id": ids[0]}, {"id": ids[1]}]);
+        let actor = c.recorded["actor"].as_u64().expect("an actor") as usize;
+        f(&mut c.recorded, actor);
+        c
+    };
+    let all_rested_with = |dons: u64| {
+        move |t: &mut Value, a: usize| {
+            t["players"][a]["don_active"] = json!(dons);
+            t["players"][a]["leader"]["rested"] = json!(true);
+            if let Some(list) = t["players"][a]["characters"].as_array_mut() {
+                list.iter_mut().for_each(|c| c["rested"] = json!(true));
+            }
+            t["players"][a]["stage"] = json!([]);
+        }
+    };
+    let who = |c: &Case| c.who_in(&db, Site::RecordedOnly);
+    assert_eq!(who(&with(["OP15-035", "OP15-035"], &all_rested_with(1))), Some("D039"), "Laboon, one active DON!! and nothing else standing");
+    assert_eq!(who(&with(["OP15-035", "OP15-035"], &all_rested_with(2))), None, "two active DON!! pay");
+    let up = |top_up: bool| {
+        move |t: &mut Value, a: usize| {
+            let (mut first, second) = (card_json(7, "OP02-061", false), card_json(8, "OP02-062", false));
+            first["face_up"] = json!(top_up);
+            let mut second = second;
+            second["face_up"] = json!(false);
+            t["players"][a]["life"] = json!([first, second]);
+        }
+    };
+    assert_eq!(who(&with(["ST29-008", "ST29-008"], &up(true))), Some("D039"), "Nami with the top card face up");
+    assert_eq!(who(&with(["ST29-008", "ST29-008"], &up(false))), None, "Nami with it face down");
+}
+
+// Wave 7: the cards by their print that follow the words a second step further ----------------------
+
+fn named(id: &str, c: &Case, db: &optcg_cards::CardDb, site: Site<'_>, sim_line: bool) -> bool {
+    named_in(id, c, db, site, sim_line, None)
+}
+
+/// [`named`] where the same game on the sim's cards runs the effect's ability `sim_action`.
+fn named_in(id: &str, c: &Case, db: &optcg_cards::CardDb, site: Site<'_>, sim_line: bool, sim_action: Option<u8>) -> bool {
+    let ctx = MatchCtx {
+        db,
+        rec: &c.rec,
+        index: c.index,
+        recorded_table: &c.recorded,
+        engine_table: &c.engine,
+        engine_options: &c.options,
+        engine_effect: c.effect.as_ref(),
+        resolving_trigger: None,
+        outcome: None,
+        ordering: None,
+        battle_boosts: &c.boosts,
+        trigger_trash: &c.triggers,
+        sim_line,
+        sim_action,
+        names_line: false,
+        site,
+    };
+    MATCHERS.iter().find(|(i, _)| *i == id).unwrap_or_else(|| panic!("no matcher {id}")).1(&ctx)
+}
+
+/// A Character of seat 0 whose [On Play] is at its step `step`, asking for one of its options, in the recorded table.
+fn asking(id: &str, step: u8, own: Vec<Value>, theirs: Vec<Value>) -> Case {
+    let mut c = buggy_main();
+    let mut asker = card_json(5, id, false);
+    asker["cost"] = json!(3);
+    let mut mine = vec![asker];
+    mine.extend(own);
+    c.recorded["players"][0]["characters"] = json!(mine);
+    c.recorded["players"][1]["characters"] = json!(theirs);
+    c.recorded["effect"] = json!({"card": 5, "step": step, "targets": []});
+    c.effect = Some(EngineEffect { card: 5, card_id: id.to_owned(), action: 0, step, targets: Vec::new() });
+    c
+}
+
+/// OP09-014 Limejuice ("up to 1 [Blocker] Character that has 4000 power or less"): the sim also lists a Character that
+/// has no [Blocker] (the data reads the power only); the extra option is excused where the card has no [Blocker] passive
+/// in force, and a card with one (Doflamingo) is no extra the words rule out.
+#[test]
+fn d068_excuses_a_card_without_blocker_for_limejuice_and_not_one_with_it() {
+    let sim_db = optcg_cards::testing::set_db("1.46b");
+    let (mohji, wall) = (card_json(77, "OP02-060", false), card_json(78, "OP09-031", false));
+    let c = asking("OP09-014", 0, vec![], vec![mohji, wall]);
+    let click = |uid: i64| json!({"kind": "click", "card": uid});
+    assert!(named("D068", &c, &sim_db, Site::RecordedExtra { action: &click(77) }, false), "Mohji has no [Blocker]");
+    assert!(!named("D068", &c, &sim_db, Site::RecordedExtra { action: &click(78) }, false), "Doflamingo has one");
+    let mut negated = c.clone();
+    negated.recorded["players"][1]["characters"][1]["silenced"] = json!(true);
+    assert!(named("D068", &negated, &sim_db, Site::RecordedExtra { action: &click(78) }, false), "a negated [Blocker] is none");
+}
+
+/// OP06-103 Kawamatsu ("Characters with 0 power", the official answer: a Character at below 0 can't be chosen): the sim
+/// also lists a Character below 0; it is excused only for a recorded power below 0.
+#[test]
+fn d068_excuses_a_character_below_zero_for_kawamatsu_and_no_other() {
+    let sim_db = optcg_cards::testing::set_db("1.46b");
+    let with_power = |p: i64| {
+        let mut ch = card_json(77, "OP02-060", false);
+        ch["power"] = json!(p);
+        asking("OP06-103", 1, vec![ch], vec![])
+    };
+    let click = json!({"kind": "click", "card": 77});
+    assert!(named("D068", &with_power(-1000), &sim_db, Site::RecordedExtra { action: &click }, false));
+    assert!(!named("D068", &with_power(1000), &sim_db, Site::RecordedExtra { action: &click }, false), "1000 power is the engine's to refuse too");
+}
+
+/// EB01-045 Brook ("your opponent has a Character with a cost of 0"): the sim gives [Rush] for an own Character at cost 0
+/// alone; the engine doesn't. The game stops there when the recorded table is the engine's but for Brook's attack
+/// mark. Not when the opponent has a cost-0 Character too (the engine would give [Rush] as well), and not when nobody has.
+#[test]
+fn d069_stops_at_brooks_rush_for_an_own_cost_zero_character_alone() {
+    let sim_db = optcg_cards::testing::set_db("1.46b");
+    let zero = || {
+        let mut z = card_json(6, "OP02-060", false);
+        z["cost"] = json!(0);
+        z
+    };
+    let case = |own: bool, theirs: bool| {
+        let mut c = asking("EB01-045", 0, if own { vec![zero()] } else { vec![] }, if theirs { vec![zero()] } else { vec![] });
+        c.recorded["effect"] = Value::Null;
+        c.effect = None;
+        c.engine = c.recorded.clone();
+        c.engine["players"][0]["characters"][0]["sick"] = json!(true);
+        c
+    };
+    assert!(named("D069", &case(true, false), &sim_db, Site::WholeDecision, true), "an own cost-0 Character alone");
+    assert!(!named("D069", &case(true, true), &sim_db, Site::WholeDecision, true), "the opponent has one too");
+    assert!(!named("D069", &case(false, false), &sim_db, Site::WholeDecision, true), "nobody has one");
+    assert!(!named("D069", &case(true, false), &sim_db, Site::WholeDecision, false), "the same game on the sim's cards must give the recorded decision");
+}
+
+// Wave 7, fix round 1 ---------------------------------------------------------------------------
+
+/// The Block Step of an attack by `attacker` (uid 5 of seat 0) on seat 1's Leader, seat 1 with two Characters that have a
+/// [Blocker] passive (OP09-031 Doflamingo, uids 77 and 78). `engine` and `recorded` are the Blockers each side lists.
+fn block_step(attacker: &str, recorded: &[i64], engine: &[i64]) -> Case {
+    let mut c = buggy_main();
+    for t in [&mut c.recorded, &mut c.engine] {
+        t["phase"] = json!("Attack_WaitOnBlocker");
+        t["attacker"] = json!(5);
+        t["players"][0]["characters"] = json!([card_json(5, attacker, false)]);
+        t["players"][1]["characters"] = json!([card_json(77, "OP09-031", false), card_json(78, "OP09-031", false)]);
+    }
+    let i = c.index;
+    c.rec.moves[i].actions = std::iter::once(json!({"kind": "button", "name": "NoBlocker"}))
+        .chain(recorded.iter().map(|&u| json!({"kind": "click", "card": u})))
+        .collect();
+    c.options = std::iter::once(Action::Button { kind: optcg_core::ButtonKind::NoBlocker, choice: -1 })
+        .chain(engine.iter().map(|&u| Action::Pick(u as Uid)))
+        .collect();
+    c
+}
+
+/// D077 excuses only a passive [Unblockable] whose condition can change (Karoo's power, ST01-012's DON!!), and only where
+/// one side lists no Blocker and the other lists exactly the ready Blockers. Not Onigumo, whose [Unblockable] has no
+/// condition, either way; not a list of Karoo's that differs by one Blocker; not an attacker without the passive.
+#[test]
+fn d077_excuses_only_the_all_or_nothing_difference_of_a_conditional_unblockable() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let click = |uid: i64| json!({"kind": "click", "card": uid});
+    let (a77, a78) = (click(77), click(78));
+    let karoo = block_step("OP18-004", &[], &[77, 78]);
+    assert!(named("D077", &karoo, &set, Site::EngineExtra { action: &a77 }, false), "Karoo: the engine lists both Blockers, the sim none");
+    let mut karoo = block_step("OP18-004", &[77, 78], &[]);
+    for t in [&mut karoo.recorded, &mut karoo.engine] {
+        t["players"][0]["characters"][0]["power"] = json!(7000);
+    }
+    assert!(named("D077", &karoo, &set, Site::RecordedExtra { action: &a77 }, false), "Karoo at 7000: the sim lists them, the engine none (read live)");
+    karoo.recorded["players"][0]["characters"][0]["power"] = json!(6000);
+    assert!(!named("D077", &karoo, &set, Site::RecordedExtra { action: &a77 }, false), "Karoo at 6000: the engine's none contradicts its own reading");
+    // The live reading from the table: with it on, the engine listing every Blocker is the engine that forgot the keyword.
+    let at = |id: &str, field: &str, n: i64| {
+        let mut c = block_step(id, &[], &[77, 78]);
+        for t in [&mut c.recorded, &mut c.engine] {
+            t["players"][0]["characters"][0][field] = json!(n);
+        }
+        c
+    };
+    assert!(!named("D077", &at("OP18-004", "power", 8000), &set, Site::EngineExtra { action: &a77 }, false), "Karoo at 8000, the engine lists both");
+    assert!(named("D077", &at("OP18-004", "power", 5000), &set, Site::EngineExtra { action: &a77 }, false), "Karoo at 5000, below the threshold");
+    assert!(!named("D077", &at("ST01-012", "don", 2), &set, Site::EngineExtra { action: &a77 }, false), "ST01-012 with 2 DON!! given");
+    assert!(named("D077", &at("ST01-012", "don", 1), &set, Site::EngineExtra { action: &a77 }, false), "ST01-012 with 1");
+    let onigumo = block_step("OP18-098", &[], &[77, 78]);
+    assert!(!named("D077", &onigumo, &set, Site::EngineExtra { action: &a77 }, false), "Onigumo, the engine lists Blockers");
+    let onigumo = block_step("OP18-098", &[77, 78], &[]);
+    assert!(!named("D077", &onigumo, &set, Site::RecordedExtra { action: &a78 }, false), "Onigumo, the sim lists Blockers");
+    let both = block_step("OP18-004", &[77], &[77, 78]);
+    assert!(!named("D077", &both, &set, Site::EngineExtra { action: &a78 }, false), "Karoo, the sim lists 77, the engine 77 and 78");
+    let one = block_step("OP18-004", &[], &[77]);
+    assert!(!named("D077", &one, &set, Site::EngineExtra { action: &a77 }, false), "Karoo, the engine lists only one of the two ready Blockers");
+    let dof = block_step("OP09-031", &[], &[77, 78]);
+    assert!(!named("D077", &dof, &set, Site::EngineExtra { action: &a77 }, false), "Doflamingo attacking");
+}
+
+// The wave's cards by their print, whose skipped step the sim still ran: the drawn cards, the power, the question.
+
+/// The recorded table of a card of seat 0 whose step `step` the sim ran (`recorded`) and the engine's, which the words
+/// stopped before it (`engine`): `own` Characters beside it, `theirs` Characters of the opponent's.
+fn skipped_step(id: &str, step: u8, own: Vec<Value>, theirs: Vec<Value>) -> Case {
+    let mut c = asking(id, step, own, theirs);
+    c.engine = c.recorded.clone();
+    c.engine["effect"] = Value::Null;
+    c.effect = None;
+    c
+}
+
+fn at_cost(uid: i64, id: &str, cost: i64) -> Value {
+    let mut c = card_json(uid, id, false);
+    c["cost"] = json!(cost);
+    c
+}
+
+fn plain_cards(first: i64, n: usize) -> Vec<Value> {
+    (0..n).map(|i| card_json(first + i as i64, "OP02-060", false)).collect()
+}
+
+/// OP08-086 Ginrummy ("your opponent has a Character with a cost of 0: draw 2 cards and trash 2"): with an own cost-0 Character
+/// alone the sim drew 2 and asks for the trash; the engine's hand is two cards short and its deck two longer, and it asks
+/// nothing. The game stops there only where the tables differ by exactly those two cards; one card off is a fault.
+#[test]
+fn d069_stops_at_ginrummys_two_drawn_cards_and_no_other_difference_of_the_hand() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let case = |drew: usize| {
+        let mut c = skipped_step("OP08-086", 0, vec![at_cost(6, "OP02-060", 0)], vec![]);
+        c.recorded["effect"] = json!({"card": 5, "step": 1, "targets": []});
+        c.recorded["players"][0]["hand"] = json!(plain_cards(100, 2));
+        c.recorded["players"][0]["deck"] = json!(plain_cards(200, 3));
+        c.engine["players"][0]["hand"] = json!(plain_cards(100, 2 - drew.min(2)));
+        c.engine["players"][0]["deck"] = json!(plain_cards(200, 3 + drew));
+        c
+    };
+    assert!(named("D069", &case(2), &set, Site::WholeDecision, true), "two cards drawn by the sim");
+    assert!(!named("D069", &case(1), &set, Site::WholeDecision, true), "one card is not what the step draws");
+}
+
+/// OP17-066 Orochi ("If you have a Character with a cost of 10 or more", the owner's own): the sim counted the opponent's
+/// cost-10 Character (rec6/out3 game 6, decision 101: its owner's highest cost 5, the opponent's 10) and drew 2.
+#[test]
+fn d069_stops_at_orochis_draw_when_only_the_opponent_has_the_cost_ten() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let case = |own_cost: i64, drew: usize| {
+        let mut c = skipped_step("OP17-066", 1, vec![at_cost(6, "OP02-060", own_cost)], vec![at_cost(7, "OP02-060", 10)]);
+        c.recorded["effect"] = json!({"card": 5, "step": 2, "targets": []});
+        c.recorded["players"][0]["hand"] = json!(plain_cards(100, 2));
+        c.recorded["players"][0]["deck"] = json!(plain_cards(200, 3));
+        c.engine["players"][0]["hand"] = json!(plain_cards(100, 2 - drew));
+        c.engine["players"][0]["deck"] = json!(plain_cards(200, 3 + drew));
+        c
+    };
+    assert!(named("D069", &case(5, 2), &set, Site::WholeDecision, true), "only the opponent has cost 10");
+    assert!(!named("D069", &case(10, 2), &set, Site::WholeDecision, true), "the owner has one too: the engine would draw");
+    assert!(!named("D069", &case(5, 1), &set, Site::WholeDecision, true), "one card is not the two drawn");
+}
+
+/// OP06-090 Hogback ("return 2 cards from your trash"): with one card in the look list the sim moved it and asked for the
+/// next; the engine's effect ended at the price. Two cards in the list are no case.
+#[test]
+fn d069_stops_at_hogbacks_look_list_shorter_than_his_price() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let case = |listed: usize| {
+        let mut c = skipped_step("OP06-090", 2, vec![], vec![]);
+        c.recorded["effect"] = json!({"card": 5, "step": 2, "targets": []});
+        c.recorded["shown"] = json!(plain_cards(300, listed));
+        if listed >= 2 {
+            // The price is paid: the engine is at the very same step of the effect.
+            c.engine = c.recorded.clone();
+            c.effect = Some(EngineEffect { card: 5, card_id: "OP06-090".to_owned(), action: 0, step: 2, targets: Vec::new() });
+        }
+        c
+    };
+    assert!(named("D069", &case(1), &set, Site::WholeDecision, true), "one card listed");
+    assert!(!named("D069", &case(2), &set, Site::WholeDecision, true), "two cards pay the price");
+}
+
+/// OP07-087 Baskerville (+3000 power with an own cost-0 Character alone) and P-065 Chopper (+2000 until the start of the
+/// next turn): the sim's power is the engine's plus exactly that, and the game stops; another amount is a fault.
+#[test]
+fn d069_stops_at_the_power_baskerville_and_chopper_get_from_the_sim_and_no_other() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    for (id, plus) in [("OP07-087", 3000i64), ("P-065", 2000)] {
+        let case = |given: i64| {
+            let mut c = skipped_step(id, 0, vec![at_cost(6, "OP02-060", 0)], vec![]);
+            c.recorded["effect"] = Value::Null;
+            c.recorded["players"][0]["characters"][0]["power"] = json!(3000 + given);
+            c.engine = c.recorded.clone();
+            c.engine["players"][0]["characters"][0]["power"] = json!(3000);
+            c
+        };
+        assert!(named("D069", &case(plus), &set, Site::WholeDecision, true), "{id}: exactly {plus} more");
+        assert!(!named("D069", &case(plus + 1000), &set, Site::WholeDecision, true), "{id}: another amount");
+    }
+}
+
+// Taken over from the review's probes (d016_perona_by_data) -------------------------------------
+
+/// Game 1000006 move 8 doctored as `kyo_cant_pay`, with OP15-090 Perona in Kyo's place ("If your Character with 7000
+/// base power or less would be removed from the field by your opponent's effect, you may trash 1 card from your hand
+/// instead") and `hand` cards in her owner's hand; the recorded answer is Cancel.
+fn perona_prompt(hand: usize) -> Case {
+    let mut c = Case::new(1000006, 8);
+    c.rec.moves[7].state["effect"] = json!({"card": 30, "step": 0, "targets": []});
+    for k in [7usize, 8] {
+        if let Some(list) = c.rec.moves[k].state["players"][1]["characters"].as_array_mut() {
+            for ch in list.iter_mut().filter(|ch| ch["uid"] == json!(-80)) {
+                ch["id"] = json!("OP15-090");
+            }
+        }
+    }
+    let m = &mut c.rec.moves[8];
+    kyo_prompt(&mut m.state, -80, hand, &[-80]);
+    m.actions = if hand > 0 { vec![cancel(), hand_click(&m.state)] } else { vec![cancel()] };
+    m.chosen = 0;
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[8].state, c.rec.version);
+    c
+}
+
+/// D016 finds OP15-090 Perona by her data (worker's concern 8: no test). With an empty hand the sim's prompt is skipped
+/// (the engine asks nothing); with one card she can pay, and nothing is excused.
+#[test]
+fn d016_perona_by_data() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let empty = perona_prompt(0);
+    let one = perona_prompt(1);
+    assert_eq!(empty.who_in(&set, Site::RecordedOnly), Some("D016"));
+    assert_eq!(one.who_in(&set, Site::RecordedOnly), None);
+}
+
+/// Limejuice's D068 reading is the engine's live one for a passive [Blocker] that has a condition of its own: Cosette
+/// (OP06-072) under a {GERMA 66} Leader has it only with 2 or more DON!! fewer than the opponent's. Below the border the
+/// engine rightly doesn't list her, and the sim's extra option is excused; at the border she is listed by both.
+#[test]
+fn d068_reads_a_blockers_own_condition_for_limejuice() {
+    let sim_db = optcg_cards::testing::set_db("1.46b");
+    let click = json!({"kind": "click", "card": 77});
+    let case = |own_deck: i64| {
+        let mut c = asking("OP09-014", 0, vec![], vec![card_json(77, "OP06-072", false)]);
+        c.recorded["players"][1]["leader"]["id"] = json!("OP06-042");
+        c.recorded["players"][1]["don_deck"] = json!(own_deck);
+        c.recorded["players"][0]["don_deck"] = json!(0);
+        c
+    };
+    assert!(named("D068", &case(0), &sim_db, Site::RecordedExtra { action: &click }, false), "10 against 10: no [Blocker]");
+    assert!(!named("D068", &case(3), &sim_db, Site::RecordedExtra { action: &click }, false), "7 against 10: she has it");
+}
+
+/// The narrowed rule takes the ability the recorded effect belongs to from the same game on the sim's cards
+/// (`MatchCtx::sim_action`). OP06-013 and EB05-025's changed [Trigger] (ability 1) shares steps 1 and 2 with their
+/// unchanged [On Play] (ability 0); OP10-071's changed [On Your Opponent's Attack] (ability 1) shares step 1 with its [On Play].
+/// Without the ability, a step is the changed one only if every ability that has it changed there.
+#[test]
+fn d069_asks_the_ability_the_recorded_effect_belongs_to() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let said = |id: &str, step: u8, action: Option<u8>| named_in("D069", &skipped_step(id, step, vec![], vec![]), &set, Site::WholeDecision, true, action);
+    for id in ["OP06-013", "EB05-025"] {
+        for step in [1u8, 2] {
+            assert!(said(id, step, Some(1)), "{id} [Trigger] at step {step}");
+            assert!(!said(id, step, Some(0)), "{id} [On Play] at step {step}");
+        }
+    }
+    assert!(said("OP10-071", 1, Some(1)), "OP10-071 [On Your Opponent's Attack] at its changed step");
+    assert!(!said("OP10-071", 1, Some(0)), "OP10-071 [On Play] at step 1");
+    assert!(said("OP12-058", 1, Some(1)) && said("OP12-058", 1, Some(0)), "OP12-058: both abilities differ at step 1");
+    for step in [0u8, 1, 2] {
+        assert!(!said("OP10-071", step, None), "OP10-071 at step {step} with no ability to name");
+    }
+    assert!(said("OP06-090", 2, None), "Hogback has one ability");
 }

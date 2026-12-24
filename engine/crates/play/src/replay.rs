@@ -99,6 +99,10 @@ impl Replay {
                 if !ok && is_reveal_of(&line.text, shown) {
                     return true;
                 }
+                // A game saved before the engine said an Event does nothing has no such line: it is the only new one.
+                if !ok && says_nothing_happens(&line.text) {
+                    return true;
+                }
                 at = skip_flags(saved_log, at + 1);
                 ok
             });
@@ -278,6 +282,12 @@ fn ends_as_saved(session: &mut Session, playtest: &Playtest, from: usize, names:
             .iter()
             .zip(left)
             .all(|(line, saved)| names.same(saved, &line.text, line.kind))
+}
+
+/// The line the engine writes when an Event is paid and trashed and its effect does nothing: its price can't be
+/// paid or its condition isn't met (CR 8-5-2). Older saved files lack it.
+fn says_nothing_happens(text: &str) -> bool {
+    text.ends_with(", so nothing happens.")
 }
 
 /// The index of the first line from `from` on that isn't a flag line: flags are written by the

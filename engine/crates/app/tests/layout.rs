@@ -10,14 +10,12 @@ mod common;
 use bevy::prelude::*;
 use common::*;
 use optcg_app::{
-    AtRandom, PlayerLabel, AttachedDon, AttackArrow, Banner, BotHand, BotSpeed, CardBack, MoveSpot, CardNode,
-    BANNER_CARD, BannerCard, CostDon, DeckPile, DonDeckPile, EndTurnButton, HiddenLists, KnownCard, LeftMargin,
-    LifeCard, LogSection, Mat, MyHand, OptionButton, PromptLines, PutBackButton, PutBackCard,
-    RightMargin, SIDE_PANEL, SidePanel, StatusBadge, StepText, TOOLS_PANEL, ToolsPanel,
+    CardPanel, LeftPart, RightPart, AttachedDon, AttackArrow, Banner, BotHand, BotSpeed, CardBack, CardNode,
+    BANNER_CARD, BannerCard, CostDon, DeckPile, DonDeckPile, EndTurnButton, KnownCard, LifeCard, Mat, MyHand, OptionButton, PromptLines, PutBackButton, PutBackCard,
+    StatusBadge, StepText,
     TrashPile, TuckedDon, UiCommand, Whose, Zone, ZoneName,
-    LogButton, POPUP_CARD, PopUpBar, PopUpCards, PopUpTitle, PopUpWindow,
-    HideButton, ToolsButton, TurnChip, WINDOW_INSET,
-    CloseReplayButton, OlderRulesNote, PlayFromHereButton, ReplayBar, ReplaySlider, TransportButton,
+    POPUP_CARD, PopUpBar, PopUpCards, PopUpTitle, PopUpWindow,
+    HideButton, CloseReplayButton, OlderRulesNote, PlayFromHereButton, ReplayBar, ReplaySlider, TransportButton,
 };
 use optcg_cards::CardIdx;
 use optcg_core::rng::Rng;
@@ -29,8 +27,6 @@ use optcg_play::session::{First, GameSetup, Session, Waiting};
 /// points tall, and the DON!! cards and the small piles 44.
 const BEFORE_FULL: f32 = 76.0;
 const BEFORE_SMALL: f32 = 44.0;
-/// My hand's cards at 1280×800 since Task 8: 69×95, five points apart.
-const HAND: Vec2 = Vec2::new(69.0, 95.0);
 const HAND_GAP: f32 = 5.0;
 const WINDOW: Rect = Rect {
     min: Vec2::ZERO,
@@ -180,10 +176,10 @@ fn mat_cards_stay_large() {
     let mut seen = 0;
     walk(&GAMES, |app| {
         assert!(
-            !play(app).tools_open && !play(app).log_open,
-            "both panels are closed"
+            !play(app).tools_open,
+            "Tools are closed"
         );
-        let menus = entities::<With<MoveSpot>>(app);
+        let menus = entities::<With<CardPanel>>(app);
         for (whose, name) in [Whose::Mine, Whose::Bots].into_iter().flat_map(|w| {
             [
                 ZoneName::Characters,
@@ -243,14 +239,13 @@ fn check(app: &mut App) {
     check_in(app, SMALLEST);
 }
 
-/// The 25% floors at one position: every card on the mats and in my hand is at least 25% taller
-/// than before, and so are the decks, Life cards and DON!! cards.
+/// The 25% floors at one position: every card on the mats is at least 25% taller than before, and so are the
+/// decks, Life cards and DON!! cards. (My hand's cards are told by hands.rs.)
 fn check_floors(app: &mut App) {
     let at = format!("move {}", serial(app));
     let zones = entities::<With<Zone>>(app);
-    let hand = one::<MyHand>(app);
     for card in entities::<With<CardNode>>(app) {
-        let table = zones.iter().any(|&z| under(app, card, z)) || under(app, card, hand);
+        let table = zones.iter().any(|&z| under(app, card, z));
         if !table || app.world().get::<LifeCard>(card).is_some() {
             continue;
         }
@@ -321,7 +316,7 @@ fn check_in(app: &mut App, shape: Shape) {
             assert!(!overlap(*ra, *rb), "{at}: {a} {ra:?} overlaps {b} {rb:?}");
         }
     }
-    // The banner lies between the mats, and cuts what it holds at its sides.
+    // The question cuts what reaches past it, and it lies in the right part, clear of the mats.
     let clips = app
         .world()
         .get::<Node>(banner_entity)
@@ -333,14 +328,8 @@ fn check_in(app: &mut App, shape: Shape) {
         OverflowAxis::Clip,
         "{at}: the banner cuts what reaches past it"
     );
-    let (bots, mine_mat) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
-    if banner.min.y < bots.max.y - 0.5 || banner.max.y > mine_mat.min.y + 0.5 {
-        let content = texts_under(app, banner_entity);
-        panic!(
-            "{at}: the banner {banner:?} leaves the room between the mats {bots:?} {mine_mat:?}; \
-             it holds {content:?}"
-        );
-    }
+    let right = rect_of::<RightPart>(app);
+    assert!(inside(right, banner), "{at}: the question {banner:?} is in the right part {right:?}");
 }
 
 /// What shows of `entity`: its rectangle, cut by each ancestor that clips or scrolls, up to the
@@ -396,17 +385,12 @@ fn cards_under(app: &mut App, root: Entity) -> Vec<RowCard> {
     cards
 }
 
-/// My hand's card boxes, row by row from the top, each row left to right.
+/// My hand's card boxes: one row, left to right (a fanned hand's cards lean, so they are told by their places).
 fn hand_rows(app: &mut App) -> Vec<Vec<RowCard>> {
     let hand = one::<MyHand>(app);
-    let mut rows: Vec<Vec<RowCard>> = Vec::new();
-    for card in cards_under(app, hand) {
-        match rows.last_mut() {
-            Some(row) if (row[0].3.center().y - card.3.center().y).abs() < 1.0 => row.push(card),
-            _ => rows.push(vec![card]),
-        }
-    }
-    rows
+    let mut row = cards_under(app, hand);
+    row.sort_by(|a, b| a.3.center().x.partial_cmp(&b.3.center().x).expect("numbers"));
+    if row.is_empty() { Vec::new() } else { vec![row] }
 }
 
 /// The small cards in the banner (ruling R61), in reading order.
@@ -424,18 +408,13 @@ fn windowed(board: &optcg_play::board::Board) -> bool {
     board.popup.is_some()
 }
 
-/// What the banner's cards are (rulings R31, R34 and R61): the card resolving, either seat's,
-/// until the game is over; then, while I decide and no window shows them, the cards the effect
-/// shows me. Nothing of the bot's effect but its card.
+/// What the question's cards are: while I decide and no window shows them, the cards the effect shows me. The card
+/// resolving is in the panel, not here.
 fn wanted_banner(app: &App) -> Vec<(Option<Uid>, CardIdx)> {
     let board = play(app).session.board(false);
     let over = matches!(play(app).session.waiting(), Waiting::Over(_));
-    let mut want: Vec<(Option<Uid>, CardIdx)> = board
-        .resolving
-        .iter()
-        .filter(|_| !over)
-        .map(|b| (b.uid, b.card))
-        .collect();
+    let _ = over;
+    let mut want: Vec<(Option<Uid>, CardIdx)> = Vec::new();
     if board.my_decision && !windowed(&board) {
         want.extend(
             board
@@ -463,23 +442,21 @@ fn check_banner_cards(app: &mut App, shape: Shape) {
     let banner = rect(app, banner_entity);
     let words = rect_of::<PromptLines>(app);
     let want = Vec2::new(BANNER_CARD.0, BANNER_CARD.1) * shape.scale();
-    for (i, &(e, _, card, r)) in cards.iter().enumerate() {
+    for &(e, _, card, r) in cards.iter() {
         assert!(
             near(r.size(), want),
             "{at}: card {card:?} in the banner is {:?}, want {want:?}",
             r.size()
         );
         assert!(
-            r.min.y >= banner.min.y - 0.5 && r.max.y <= banner.max.y + 0.5,
-            "{at}: card {card:?} at {r:?} is outside the banner {banner:?}"
+            r.min.y >= banner.min.y - 0.5,
+            "{at}: card {card:?} at {r:?} starts above the question {banner:?}"
         );
-        assert!(i > 0 || whole(app, e), "{at}: the first card shows whole");
+        // The question scrolls what it can't hold, so a card under long words may lie out of view until scrolled to;
+        // what shows of it lies under the words, never over them.
         let v = visible(app, e);
-        if v.width() > 0.5 {
-            assert!(
-                v.max.x <= words.min.x + 0.5,
-                "{at}: card {card:?} at {v:?} reaches the words {words:?}"
-            );
+        if v.height() > 0.5 && v.width() > 0.5 {
+            assert!(v.min.y >= words.max.y - 0.5, "{at}: card {card:?} at {v:?} lies over the words {words:?}");
         }
     }
 }
@@ -487,8 +464,6 @@ fn check_banner_cards(app: &mut App, shape: Shape) {
 /// What a check of the margins met.
 #[derive(Default)]
 struct Met {
-    /// Hand cards that the next card of their row covers in part.
-    fanned: usize,
     /// Positions with my hand in two rows.
     two_rows: usize,
     /// Positions with End turn offered.
@@ -517,10 +492,8 @@ fn board_end_turn(app: &mut App) -> Option<Entity> {
 /// the margins shows whole inside its margin, End turn on one line.
 fn check_margins(app: &mut App, shape: Shape, met: &mut Met) {
     let at = format!("{:?} move {}", shape.0, serial(app));
-    let scale = shape.scale();
-    let hand_size = HAND * scale;
     let board = play(app).session.board(false);
-    let (left_entity, right_entity) = (one::<LeftMargin>(app), one::<RightMargin>(app));
+    let (left_entity, right_entity) = (one::<LeftPart>(app), one::<RightPart>(app));
     let (left, right) = (rect(app, left_entity), rect(app, right_entity));
     for (name, margin) in [("left", left), ("right", right)] {
         assert!(
@@ -547,7 +520,6 @@ fn check_margins(app: &mut App, shape: Shape, met: &mut Met) {
     );
 
     let rows = hand_rows(app);
-    let n = board.me.hand.len();
     assert_eq!(
         rows.iter().flatten().map(|c| c.1).collect::<Vec<_>>(),
         board.me.hand.iter().map(|b| b.uid).collect::<Vec<_>>(),
@@ -555,38 +527,29 @@ fn check_margins(app: &mut App, shape: Shape, met: &mut Met) {
     );
     assert!(rows.len() <= 2, "{at}: my hand takes {} rows", rows.len());
     met.two_rows += usize::from(rows.len() == 2);
-    let least = if n <= 10 { 24.0 } else { 10.0 } * scale;
     for row in &rows {
         let boxes: Vec<Entity> = row.iter().map(|c| c.0).collect();
-        for (c, strip) in row.iter().zip(strips(app, &boxes, false)) {
-            assert!(
-                near(c.3.size(), hand_size),
-                "{at}: a hand card is {:?}, want {hand_size:?}",
-                c.3.size()
-            );
+        for (c, _strip) in row.iter().zip(strips(app, &boxes, false)) {
             assert!(
                 inside(left, c.3),
                 "{at}: a hand card {:?} leaves the left margin {left:?}",
                 c.3
             );
-            assert!(
-                strip >= least - 0.5,
-                "{at}: a hand card shows {strip} points of {n}"
-            );
-            met.fanned += usize::from(strip < hand_size.x - 0.5);
         }
         let last = row.last().expect("a card");
         assert!(whole(app, last.0), "{at}: a row's last card shows whole");
     }
 
-    let menus = entities::<With<MoveSpot>>(app);
+    let menus = entities::<With<CardPanel>>(app);
     let mut q = app
         .world_mut()
         .query_filtered::<Entity, (With<bevy::ui_widgets::Button>, Without<CardNode>)>();
     let buttons: Vec<Entity> = q.iter(app.world()).collect();
+    let banner_for_buttons = one::<Banner>(app);
     for b in buttons {
         for (margin_entity, margin) in [(left_entity, left), (right_entity, right)] {
-            if under(app, b, margin_entity) && !menus.iter().any(|&m| under(app, b, m)) {
+            // The question's buttons scroll with it, and panel.rs keeps them in reach.
+            if under(app, b, margin_entity) && !menus.iter().any(|&m| under(app, b, m)) && !under(app, b, banner_for_buttons) {
                 let r = rect(app, b);
                 assert!(
                     inside(margin, r) && whole(app, b),
@@ -654,57 +617,6 @@ fn the_margins_fit_every_window() {
         );
         assert!(met.end_turn > 0, "{shape:?}: End turn never showed");
     }
-}
-
-/// Rulings R31 and R61: while the bot decides an effect, the banner holds only the card it is
-/// resolving, at most one card, no window shows, and my hand holds only my hand.
-#[test]
-fn the_bots_effects_show_only_their_card() {
-    let (mut trays, mut resolving) = (0, 0);
-    let mut met = Met::default();
-    walk(&MORE_GAMES, |app| {
-        let board = play(app).session.board(false);
-        if play(app).session.waiting() != Waiting::Bot
-            || (board.tray.is_none() && board.resolving.is_none())
-        {
-            return;
-        }
-        let at = format!("move {}", serial(app));
-        trays += usize::from(board.tray.is_some());
-        resolving += usize::from(board.resolving.is_some());
-        check_margins(app, SMALLEST, &mut met);
-        assert!(board.popup.is_none(), "{at}: the bot's moment opens no window");
-        assert!(entities::<With<PopUpWindow>>(app).is_empty(), "{at}: no window is drawn");
-        let hand = one::<MyHand>(app);
-        // A card's slot holds its words: its chips and its status symbols.
-        let slots: Vec<Entity> = entities::<With<CardNode>>(app)
-            .into_iter()
-            .map(|c| app.world().get::<ChildOf>(c).expect("a slot").parent())
-            .collect();
-        let mut q = app.world_mut().query::<(Entity, &Text)>();
-        let all: Vec<(Entity, String)> =
-            q.iter(app.world()).map(|(e, t)| (e, t.0.clone())).collect();
-        let words: Vec<String> = all
-            .into_iter()
-            .filter(|&(e, _)| under(app, e, hand) && !slots.iter().any(|&c| under(app, e, c)))
-            .map(|(_, t)| t)
-            .collect();
-        assert!(
-            words.iter().all(|w| w == "Your hand is empty."),
-            "{at}: my hand says {words:?}"
-        );
-        // The banner shows the card resolving and no other card: not the tray.
-        let held = banner_cards(app);
-        let want: Vec<Option<Uid>> = board.resolving.iter().map(|b| b.uid).collect();
-        assert!(held.len() <= 1, "{at}: {} cards in the banner", held.len());
-        assert_eq!(
-            held.iter().map(|c| c.1).collect::<Vec<_>>(),
-            want,
-            "{at}: the banner shows only the card resolving"
-        );
-    });
-    assert!(resolving > 0, "the bot resolved effects {resolving} times");
-    assert!(trays > 0, "the bot's effects showed a tray {trays} times");
 }
 
 /// Triggers a widget's `Activate`, as a click does, and runs the update that follows.
@@ -788,7 +700,7 @@ fn put_back_of_four(app: &App) -> Session {
 /// Cuts the table's room to `width` by `height` points, which the board keeps across redraws, so
 /// the window's cards wrap and scroll.
 fn cut_table(app: &mut App, width: f32, height: f32) {
-    let margin = one::<LeftMargin>(app);
+    let margin = one::<LeftPart>(app);
     let table = app.world().get::<ChildOf>(margin).expect("placed").parent();
     let mut node = app.world_mut().get_mut::<Node>(table).expect("a node");
     node.max_width = px(width);
@@ -889,62 +801,7 @@ fn a_put_back_shows_every_card() {
             visible(&app, button)
         );
         check_margins(&mut app, shape, &mut Met::default());
-
-        // Room for a fifth card: the last row has room beside its card, or the list has room for
-        // one more row.
-        let last = *cards.last().expect("cards");
-        let list = rect_of::<PopUpCards>(&mut app);
-        let gap = cards[1].min.x - cards[0].max.x;
-        let beside = last.max.x + gap + last.width() <= list.max.x + 0.5;
-        let spare = list.max.y - last.max.y;
-        let row = last.height() + gap;
-        assert!(
-            beside || spare >= row - 0.5,
-            "{at}: room for a fifth card: {spare} spare, a row takes {row}"
-        );
     }
-}
-
-/// Ruling R55: the banner's words, each line of them, and its row of buttons are centered in it,
-/// with or without a step, a battle line or buttons.
-#[test]
-fn the_banners_words_are_centered() {
-    let (mut checked, mut with_buttons, mut with_battle) = (0, 0, 0);
-    walk(&GAMES, |app| {
-        let at = format!("move {}", serial(app));
-        let banner_entity = one::<Banner>(app);
-        let banner = rect(app, banner_entity);
-        let words = one::<PromptLines>(app);
-        assert!(under(app, words, banner_entity), "{at}: the words are in the banner");
-        let mut q = app.world_mut().query::<(Entity, &Text)>();
-        let lines: Vec<Entity> = q
-            .iter(app.world())
-            .map(|(e, _)| e)
-            .filter(|&e| under(app, e, words))
-            .collect();
-        assert!(!lines.is_empty(), "{at}: the banner has words");
-        for line in lines {
-            let r = rect(app, line);
-            assert!(
-                (r.center().x - banner.center().x).abs() <= 2.0,
-                "{at}: the line {:?} at {r:?} is centered in the banner {banner:?}",
-                texts_under(app, line)
-            );
-        }
-        if let Some(&row) = entities::<With<optcg_app::PromptButtons>>(app).first() {
-            let r = rect(app, row);
-            assert!(
-                (r.center().x - banner.center().x).abs() <= 2.0,
-                "{at}: the buttons {r:?} are centered in the banner {banner:?}"
-            );
-            with_buttons += 1;
-        }
-        with_battle += usize::from(play(app).session.board(false).battle.is_some());
-        checked += 1;
-    });
-    assert!(checked >= 200, "{checked} positions checked");
-    assert!(with_buttons > 0, "buttons showed in the banner");
-    assert!(with_battle > 0, "a battle line showed in the banner");
 }
 
 fn children_of(app: &App, entity: Entity) -> Vec<Entity> {
@@ -952,84 +809,6 @@ fn children_of(app: &App, entity: Entity) -> Vec<Entity> {
         .get::<Children>(entity)
         .map(|c| c.iter().collect())
         .unwrap_or_default()
-}
-
-/// Rulings R34 and R61: at an effect step of mine on the table, which opens no window, my card
-/// resolving is the banner's first card, at `BANNER_CARD` grown by the row scale, left of the
-/// words and not in my hand. Stussy's [On Play] stops one of the bot's Characters, so the step
-/// picks among cards on the mats. At game over no card resolving shows.
-#[test]
-fn the_resolving_card_leads_the_banner() {
-    let dir = TempDir::new("resolving-banner");
-    let mut app = built(&dir.0, |_| {}, |s| s);
-    put_in_position_of(&mut app, ["OP09-042", "OP17-039"], |s| {
-        s.hand(Seat::P0, &["OP17-054"])
-            .field(Seat::P1, &[FILLER])
-            .don(Seat::P0, 10, 0, 0)
-    });
-    let stussy = {
-        let board = play(&app).session.board(false);
-        board.me.hand[0].uid.expect("Stussy in my hand")
-    };
-    let options = play(&app).session.options();
-    let deploy = options
-        .iter()
-        .find(|o| o.card == Some(stussy) && o.label.starts_with("Play"))
-        .unwrap_or_else(|| panic!("Stussy can be played: {options:?}"));
-    let (now, index) = (serial(&app), deploy.index);
-    send(&mut app, UiCommand::Choose { serial: now, index });
-    updates(&mut app, 3);
-
-    let board = play(&app).session.board(false);
-    assert!(board.my_decision && board.step.is_some(), "an effect step of mine");
-    assert!(board.popup.is_none(), "and no window moment");
-    assert_eq!(entities::<With<PopUpWindow>>(&mut app).len(), 0);
-    let uid = board.resolving.as_ref().and_then(|b| b.uid).expect("Stussy is resolving");
-    let cards = banner_cards(&mut app);
-    assert_eq!(cards.first().map(|c| c.1), Some(Some(uid)), "the first card is the one resolving");
-    assert_eq!(cards.iter().filter(|c| c.1 == Some(uid)).count(), 1, "once");
-    let banner = rect_of::<Banner>(&mut app);
-    let first = cards[0].3;
-    assert!(
-        near(first.size(), Vec2::new(BANNER_CARD.0, BANNER_CARD.1)),
-        "the card is {first:?}"
-    );
-    assert!(inside(banner, first), "the card {first:?} is inside the banner {banner:?}");
-    let words = rect_of::<StepText>(&mut app);
-    assert!(first.max.x <= words.min.x + 0.5, "the card {first:?} is left of the words {words:?}");
-    let hand = one::<MyHand>(&mut app);
-    assert_eq!(
-        cards_under(&mut app, hand).iter().filter(|c| c.1 == Some(uid)).count(),
-        board.me.hand.iter().filter(|b| b.uid == Some(uid)).count(),
-        "and not in my hand"
-    );
-    check_margins(&mut app, SMALLEST, &mut Met::default());
-
-    // Conceding mid-effect ends the game with a card still resolving: none shows.
-    send(&mut app, UiCommand::Concede);
-    updates(&mut app, 2);
-    assert!(matches!(play(&app).session.waiting(), Waiting::Over(_)));
-    assert!(
-        play(&app).session.board(false).resolving.is_some(),
-        "the effect never ended"
-    );
-    assert!(banner_cards(&mut app).is_empty(), "at game over no card resolving shows");
-
-    // The walked games meet it too, among their window moments and reveals.
-    let mut mine = 0;
-    walk(&MORE_GAMES, |app| {
-        let board = play(app).session.board(false);
-        let Some(uid) = board.resolving.as_ref().and_then(|b| b.uid) else {
-            return;
-        };
-        if !board.my_decision {
-            return;
-        }
-        let cards = banner_cards(app);
-        assert_eq!(cards.first().map(|c| c.1), Some(Some(uid)), "move {}", serial(app));
-        mine += 1;
-    });
-    assert!(mine > 0, "a card of mine resolved in the walked games");
 }
 
 /// The box a card on a mat takes, turned when it lies sideways.
@@ -1638,10 +1417,10 @@ fn built_in(
     app
 }
 
-/// The mat card's size at 1280×800 (rulings R51, R55 and R57), as measured with both panels
-/// closed: five Characters lying sideways and the Life column fit between the margins, each at
+/// The mat card's size at 1280×800 on the playing page of 2026-12 (the spec's "about 83×114"; 75×104 before, which stays the
+/// floor): five Characters lying sideways and the Life column fit between the margins, each at
 /// least `MARGIN_MIN` wide, and the two mats fill the window's height.
-const MAT_CARD: Vec2 = Vec2::new(75.0, 104.0);
+const MAT_CARD: Vec2 = Vec2::new(83.0, 114.0);
 /// R51's floor: no mat card is smaller.
 const LARGE_MAT_CARD: Vec2 = Vec2::new(74.0, 102.0);
 const LEAST_MAT_CARD: Vec2 = LARGE_MAT_CARD;
@@ -1657,7 +1436,7 @@ fn mat_cards_fill_the_height() {
     let mut seen = [0usize; 7];
     walk(&GAMES, |app| {
         let at = format!("move {}", serial(app));
-        let menus = entities::<With<MoveSpot>>(app);
+        let menus = entities::<With<CardPanel>>(app);
         let mut cards: Vec<(usize, Entity)> = Vec::new();
         for whose in [Whose::Mine, Whose::Bots] {
             for (kind, name) in [
@@ -1705,13 +1484,11 @@ fn mat_cards_fill_the_height() {
         }
         let (bots, mine) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
         let table = table_rect(app);
-        let banner = rect_of::<Banner>(app);
-        for gap in [banner.min.y - bots.max.y, mine.min.y - banner.max.y] {
-            assert!(
-                (0.0..=MATS_GAP + 0.5).contains(&gap),
-                "{at}: the gap between a mat and the banner is {gap}"
-            );
-        }
+        let gap = mine.min.y - bots.max.y;
+        assert!(
+            (0.0..=MATS_GAP + 0.5).contains(&gap),
+            "{at}: the gap between the mats is {gap}"
+        );
         assert!(
             bots.min.y - table.min.y <= 4.0 && table.max.y - mine.max.y <= 4.0,
             "{at}: the mats {bots:?} {mine:?} fill the table's height {table:?}"
@@ -1827,7 +1604,7 @@ fn the_table_is_laid_out_as_mats() {
             );
         }
     }
-    let margin = rect_of::<LeftMargin>(&mut app);
+    let margin = rect_of::<LeftPart>(&mut app);
     assert!(
         margin.max.x <= bots.min.x + 0.5 && margin.max.x <= mine.min.x + 0.5,
         "the left margin {margin:?} is left of the mats {bots:?} {mine:?}"
@@ -1969,7 +1746,7 @@ fn the_mats_are_tinted_by_side() {
 /// those of its cards.
 fn zone_boxes(app: &mut App, whose: Whose, name: ZoneName) -> Vec<Rect> {
     let zone = zone_of(app, whose, name);
-    let menus = entities::<With<MoveSpot>>(app);
+    let menus = entities::<With<CardPanel>>(app);
     let mut boxes = vec![rect(app, zone)];
     for e in entities::<
         Or<(
@@ -2312,313 +2089,10 @@ fn the_pointer_reaches_the_life_column_beside_the_leader() {
     }
 }
 
-/// The middle of the part of each box that shows, left to right: the strip no box after it
-/// covers.
-fn strip_middles(app: &App, boxes: &[Entity]) -> Vec<Vec2> {
-    boxes
-        .iter()
-        .zip(strips(app, boxes, false))
-        .map(|(&e, strip)| {
-            let r = turned(app, e);
-            Vec2::new(r.min.x + strip / 2.0, r.center().y)
-        })
-        .collect()
-}
-
 /// Opens the tools menu and the Log, as clicks on their buttons do.
 fn open_panels(app: &mut App) {
     send(app, UiCommand::ToggleTools);
-    send(app, UiCommand::ToggleLog);
     updates(app, 3);
-}
-
-/// The tools menu, on the left.
-fn tools_panel(app: &mut App) -> Rect {
-    rect_of::<ToolsPanel>(app)
-}
-
-/// The side panel, on the right.
-fn side_panel(app: &mut App) -> Rect {
-    rect_of::<SidePanel>(app)
-}
-
-/// Rulings R55 and R57, over walked games at 1280×800, taller and wider: with both panels closed the
-/// table is the whole window. It holds the left margin, the mats and the right margin side by side, the
-/// bot's mat over the banner over mine, with the hands in the margins, and nothing is under my mat
-/// but the window's edge. The banner and the gaps
-/// between the mats take at most `BANNER` and `MATS_GAP` grown by the row scale.
-#[test]
-fn the_table_is_the_window_with_both_panels_closed() {
-    let mut checked = 0;
-    for shape in [SMALLEST, OTHER_SHAPES[0], OTHER_SHAPES[2]] {
-        walk_in(shape, &GAMES, |app| {
-            let at = format!("{:?} move {}", shape.0, serial(app));
-            let (left, right) = (rect_of::<LeftMargin>(app), rect_of::<RightMargin>(app));
-            let (bots, mine) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
-            let (table, banner) = (table_rect(app), rect_of::<Banner>(app));
-            for (name, r) in [
-                ("the left margin", left),
-                ("the right margin", right),
-                ("the bot's mat", bots),
-                ("my mat", mine),
-                ("the banner", banner),
-            ] {
-                assert!(inside(table, r), "{at}: {name} {r:?} lies in the table {table:?}");
-            }
-            let parts = [
-                ("the bot's hand", rect_of::<BotHand>(app), right),
-                ("my hand", rect_of::<MyHand>(app), left),
-            ];
-            for (name, r, margin) in parts {
-                assert!(
-                    inside(margin, r),
-                    "{at}: {name} {r:?} lies in its margin {margin:?}"
-                );
-            }
-            let window = shape.rect();
-            assert!(
-                (table.min - window.min).abs().max_element() <= 1.0
-                    && (table.max - window.max).abs().max_element() <= 1.0,
-                "{at}: the table {table:?} is the window {window:?}"
-            );
-            assert!(
-                entities::<Or<(With<ToolsPanel>, With<SidePanel>)>>(app).is_empty(),
-                "{at}: no panel is open"
-            );
-            assert!(
-                bots.max.y <= banner.min.y + 0.5 && banner.max.y <= mine.min.y + 0.5,
-                "{at}: the bot's mat {bots:?}, the banner {banner:?}, my mat {mine:?}, top to bottom"
-            );
-            let edge = shape.rect().max.y;
-            assert!(
-                edge - mine.max.y <= 4.0,
-                "{at}: under my mat {mine:?} is only the window's edge {edge}"
-            );
-            let apart = mine.min.y - bots.max.y;
-            let most = (BANNER + 2.0 * 4.0) * shape.scale() + 1.5;
-            assert!(apart <= most, "{at}: the mats are {apart} apart, at most {most}");
-            checked += 1;
-        });
-    }
-    assert!(checked >= 450, "{checked} positions checked");
-}
-
-/// The bot's hand count's words: "1 card" or "N cards", and ", K known" when I know some.
-fn count_words(n: usize, known: usize) -> String {
-    let cards = if n == 1 {
-        "1 card".to_owned()
-    } else {
-        format!("{n} cards")
-    };
-    if known > 0 {
-        format!("{cards}, {known} known")
-    } else {
-        cards
-    }
-}
-
-/// The bot's hand at one position (rulings R48 and R55): one back or one face per card it holds,
-/// each at least hand size, all inside the right margin; the cards I know face up, tagged "Known"; the
-/// count in words at `style::TITLE` or larger. Returns the known cards seen.
-fn check_bot_hand(app: &mut App) -> usize {
-    let at = format!("move {}", serial(app));
-    let board = play(app).session.board(play(app).show_all);
-    let n = usize::from(board.opp.hand_count);
-    let known = if play(app).show_all {
-        0
-    } else {
-        board.opp.hand.len()
-    };
-    let hand = one::<BotHand>(app);
-    let column = rect_of::<RightMargin>(app);
-    let backs: Vec<Entity> = entities::<With<CardBack>>(app)
-        .into_iter()
-        .filter(|&e| under(app, e, hand))
-        .collect();
-    let faces: Vec<RowCard> = cards_under(app, hand);
-    assert_eq!(
-        backs.len() + faces.len(),
-        n,
-        "{at}: one box per card of the bot's {n}"
-    );
-    let want_faces = if play(app).show_all { n } else { known };
-    assert_eq!(faces.len(), want_faces, "{at}: the faces shown");
-    for r in backs
-        .iter()
-        .map(|&e| rect(app, e))
-        .chain(faces.iter().map(|c| c.3))
-    {
-        assert!(
-            r.width() >= HAND.x - 0.5 && r.height() >= HAND.y - 0.5,
-            "{at}: a card of the bot's hand is {r:?}"
-        );
-        assert!(
-            inside(column, r),
-            "{at}: a card of the bot's hand {r:?} leaves the right margin {column:?}"
-        );
-    }
-    let known_boxes = entities::<With<KnownCard>>(app);
-    assert_eq!(known_boxes.len(), known, "{at}: the known cards");
-    for &k in &known_boxes {
-        assert!(
-            texts_under(app, k).contains(&"Known".to_owned()),
-            "{at}: a known card carries the tag: {:?}",
-            texts_under(app, k)
-        );
-    }
-    let mut q = app.world_mut().query::<(Entity, &Text, &TextFont)>();
-    let texts: Vec<(Entity, String, f32)> = q
-        .iter(app.world())
-        .map(|(e, t, f)| {
-            let size = match f.font_size {
-                bevy::text::FontSize::Px(p) => p,
-                _ => 0.0,
-            };
-            (e, t.0.replace('\u{a0}', " "), size)
-        })
-        .collect();
-    let want = count_words(n, known);
-    let said = texts
-        .iter()
-        .find(|(e, t, _)| *t == want && under(app, *e, hand));
-    assert!(
-        said.is_some_and(|&(_, _, size)| size >= optcg_app::style::TITLE),
-        "{at}: the bot's hand says {want:?} in big words: {:?}",
-        texts_under(app, hand)
-    );
-    known
-}
-
-/// Rulings R48 and R55: with 0, 1, 5 and 10 cards in the bot's hand, one back per card, at least
-/// hand size, inside the right margin, and the count in big words. With show-everything on, its faces
-/// instead, each opening large when clicked; a back opens nothing. Over walked
-/// games, the cards I know are face up and tagged.
-#[test]
-fn the_bot_hand_is_easy_to_count() {
-    let dir = TempDir::new("bot-hand");
-    const POOL: [&str; 10] = [
-        "OP17-045", "OP17-052", "OP17-050", "OP08-051", "OP17-054", "OP17-046", "OP17-044",
-        "OP17-049", "OP17-040", "OP17-048",
-    ];
-    for n in [0, 1, 5, 10] {
-        let mut app = built(&dir.0, pickable, |s| s.hand(Seat::P1, &POOL[..n]));
-        assert_eq!(
-            usize::from(play(&app).session.board(false).opp.hand_count),
-            n
-        );
-        check_bot_hand(&mut app);
-        if n == 0 {
-            continue;
-        }
-        let hand = one::<BotHand>(&mut app);
-        let backs: Vec<Entity> = entities::<With<CardBack>>(&mut app)
-            .into_iter()
-            .filter(|&e| under(&app, e, hand))
-            .collect();
-        let middles = strip_middles(&app, &backs);
-        assert!(
-            reaches(&mut app, middles[0], backs[0]),
-            "the mouse is over a back"
-        );
-        click_at(&mut app, middles[0]);
-        assert_eq!(play(&app).reading, None, "a click on a back reads nothing");
-        assert!(entities::<With<optcg_app::CardReader>>(&mut app).is_empty());
-
-        send(&mut app, UiCommand::ToggleShowAll);
-        updates(&mut app, 2);
-        check_bot_hand(&mut app);
-        for i in 0..n {
-            // Reading redraws the board, so the faces are found again each time.
-            let hand = one::<BotHand>(&mut app);
-            let faces = cards_under(&mut app, hand);
-            let boxes: Vec<Entity> = faces.iter().map(|c| c.0).collect();
-            let at = strip_middles(&app, &boxes)[i];
-            assert!(
-                reaches(&mut app, at, boxes[i]),
-                "the mouse at {at} is over face {i}"
-            );
-            click_at(&mut app, at);
-            assert_eq!(
-                play(&app).reading.map(|p| p.card),
-                Some(faces[i].2),
-                "a click on face {i} reads it"
-            );
-            send(&mut app, UiCommand::CloseReader);
-            updates(&mut app, 2);
-        }
-    }
-    let mut known = 0;
-    walk(&MORE_GAMES, |app| known += check_bot_hand(app));
-    assert!(known > 0, "a card of the bot's hand was known");
-}
-
-/// Rulings R49 and R55: with 1, 5, 7 and 10 cards in my hand at 1280×800, each shows at least 24
-/// points of its own width, all inside the left margin, in one row or two. A click on what shows of
-/// each opens its menu if it has moves, else reads it.
-#[test]
-fn my_hand_fits_the_left_margin() {
-    let dir = TempDir::new("my-hand");
-    const POOL: [&str; 10] = [
-        "OP17-045", "OP17-052", "OP17-050", "OP08-051", "OP17-054", "OP17-046", "OP17-044",
-        "OP17-049", "OP17-040", "OP17-048",
-    ];
-    let mut met = Met::default();
-    for n in [1, 5, 7, 10] {
-        let mut app = built(&dir.0, pickable, |s| s.hand(Seat::P0, &POOL[..n]));
-        let at = format!("{n} cards");
-        check_margins(&mut app, SMALLEST, &mut met);
-        let column = rect_of::<LeftMargin>(&mut app);
-        let rows = hand_rows(&mut app);
-        assert_eq!(rows.iter().map(Vec::len).sum::<usize>(), n, "{at}");
-        for row in 0..rows.len() {
-            for i in 0..rows[row].len() {
-                // A click redraws the board, so the boxes are found again each time.
-                let rows = hand_rows(&mut app);
-                let boxes: Vec<Entity> = rows[row].iter().map(|c| c.0).collect();
-                let strip = strips(&app, &boxes, false)[i];
-                assert!(
-                    strip >= 24.0 - 0.5,
-                    "{at}: card {i} of row {row} shows {strip}"
-                );
-                let (card, uid, idx, r) = rows[row][i];
-                assert!(
-                    inside(column, r),
-                    "{at}: {r:?} leaves the left margin {column:?}"
-                );
-                let middle = strip_middles(&app, &boxes)[i];
-                assert!(
-                    reaches(&mut app, middle, card),
-                    "{at}: the mouse at {middle} is over card {i} of row {row}"
-                );
-                let moves = play(&app)
-                    .session
-                    .board(false)
-                    .me
-                    .hand
-                    .iter()
-                    .any(|b| b.uid == uid && b.actionable);
-                click_at(&mut app, middle);
-                if moves {
-                    assert_eq!(
-                        play(&app).selected,
-                        uid,
-                        "{at}: a click there opens its menu"
-                    );
-                } else {
-                    assert_eq!(
-                        play(&app).reading,
-                        Some(optcg_app::Pointed { card: idx, uid }),
-                        "{at}: a click there reads it"
-                    );
-                }
-                send(&mut app, UiCommand::Deselect);
-                send(&mut app, UiCommand::CloseReader);
-                updates(&mut app, 2);
-            }
-        }
-    }
-    assert!(met.two_rows > 0, "my hand took two rows");
-    assert!(met.fanned > 0, "my hand's cards overlapped");
 }
 
 /// A board at 1280×800 where I just played Mr. 3 from a hand of `hand` more cards, and decide what
@@ -2791,8 +2265,8 @@ fn the_trash_look_shows_every_card() {
         .count();
     assert_eq!(
         (per_row, shown),
-        (9, 27),
-        "cards to a row, and cards that show whole with no scrolling, at 1280×800"
+        (5, 20),
+        "cards to a row, and cards that show whole with no scrolling, at 1280×800 (the window is as wide as the cards need)"
     );
     let (last, _, _) = *cards.last().expect("cards");
     assert!(!whole(&app, last), "the last card is past the end until scrolled");
@@ -2825,7 +2299,7 @@ fn the_trash_look_shows_every_card() {
     send(&mut app, UiCommand::Select(leader));
     updates(&mut app, 2);
     assert_eq!(
-        entities::<With<MoveSpot>>(&mut app).len(),
+        entities::<With<CardPanel>>(&mut app).len(),
         1,
         "the Leader's spot fills"
     );
@@ -2838,7 +2312,7 @@ fn the_trash_look_shows_every_card() {
     );
     press_escape(&mut app);
     assert!(
-        entities::<With<MoveSpot>>(&mut app).is_empty(),
+        entities::<With<CardPanel>>(&mut app).is_empty(),
         "Escape empties the spot first"
     );
     assert_eq!(looks(&mut app).len(), 1, "and leaves the look open");
@@ -2850,36 +2324,28 @@ fn the_trash_look_shows_every_card() {
 
     let pile = trash_pile(&mut app, Whose::Mine);
     activate(&mut app, pile);
-    // The window leaves the top of the bot's Trash pile showing, so a real click there reaches it
-    // and opens that trash: it switches the look.
-    let other = trash_pile(&mut app, Whose::Bots);
-    let at = point_on(&mut app, other);
+    // The window covers the mats, so the header's button for the AI's trash switches the look.
+    let window = looks(&mut app)[0].0;
+    let button = button_in(&mut app, window, "The AI's trash (12)");
+    let at = rect(&app, button).center();
+    assert!(reaches(&mut app, at, button), "the mouse reaches the switch button");
     click_at(&mut app, at);
     app.update();
     let open = looks(&mut app);
     assert_eq!(
         open.iter().map(|v| v.1).collect::<Vec<_>>(),
         vec![Whose::Bots],
-        "a click on the bot's pile switches it"
+        "the button switches to the AI's trash"
     );
     let window = open[0].0;
     assert!(
-        texts_under(&mut app, window).contains(&"The bot's trash (12), oldest first".to_owned())
+        texts_under(&mut app, window).contains(&"The AI's trash (12), oldest first".to_owned())
     );
     let cards = look_cards(&mut app, window);
     assert_eq!(cards.len(), 12);
     assert!(
         whole(&app, cards[0].0),
-        "the bot's trash has its own scroll: it starts at the top"
-    );
-    let other = trash_pile(&mut app, Whose::Bots);
-    let at = point_on(&mut app, other);
-    click_at(&mut app, at);
-    app.update();
-    assert_eq!(
-        looks(&mut app).iter().map(|v| v.1).collect::<Vec<_>>(),
-        vec![Whose::Bots],
-        "a click on the pile of the trash shown leaves the look open"
+        "the AI's trash has its own scroll: it starts at the top"
     );
     // The header's button for the other trash switches back.
     let window = looks(&mut app)[0].0;
@@ -2967,441 +2433,16 @@ fn the_trash_look_keeps_its_place_while_the_bot_moves() {
     );
 }
 
-/// The banner's height and a margin's least width, in points at 1280×800 (ruling R55).
-const BANNER: f32 = 64.0;
-const MARGIN_MIN: f32 = 180.0;
 
 /// The table: the node that holds both margins and the mats.
 fn table_rect(app: &mut App) -> Rect {
-    let left = one::<LeftMargin>(app);
+    let left = one::<LeftPart>(app);
     rect(
         app,
         app.world().get::<ChildOf>(left).expect("placed").parent(),
     )
 }
 
-/// Ruling R55, in every window the tests walk: a margin on each side of the mats, the same width
-/// to a point and at least `MARGIN_MIN` grown by the row scale. My hand is in the left margin
-/// with its bottom level with my mat's, the bot's hand in the right margin with its top level
-/// with the bot's mat's, and End turn, when it is offered, in the right margin at the table's
-/// bottom.
-#[test]
-fn the_table_has_margins_beside_the_mats() {
-    let (mut checked, mut end_turns) = (0, 0);
-    for shape in std::iter::once(SMALLEST).chain(OTHER_SHAPES) {
-        let scale = shape.scale();
-        walk_in(shape, &GAMES, |app| {
-            let at = format!("{:?} move {}", shape.0, serial(app));
-            let (left, right) = (rect_of::<LeftMargin>(app), rect_of::<RightMargin>(app));
-            let (bots, mine) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
-            let table = table_rect(app);
-            assert!(!overlap(left, right), "{at}: the margins overlap");
-            for (name, m) in [("the bot's mat", bots), ("my mat", mine)] {
-                assert!(
-                    left.max.x <= m.min.x + 0.5 && m.max.x <= right.min.x + 0.5,
-                    "{at}: {name} {m:?} lies between the margins {left:?} {right:?}"
-                );
-                assert!(!overlap(left, m) && !overlap(right, m), "{at}: {name}");
-            }
-            assert!(
-                (left.width() - right.width()).abs() <= 1.0,
-                "{at}: the margins are {} and {} wide",
-                left.width(),
-                right.width()
-            );
-            let least = MARGIN_MIN * scale - 0.5;
-            assert!(
-                left.width() >= least && right.width() >= least,
-                "{at}: the margins are {} and {} wide, want {least}",
-                left.width(),
-                right.width()
-            );
-            let mats = bots.union(mine);
-            assert!(
-                (mats.center().x - table.center().x).abs() <= 1.0,
-                "{at}: the mats {mats:?} are centered in the table {table:?}"
-            );
-            let hand = rect_of::<MyHand>(app);
-            assert!(inside(left, hand), "{at}: my hand {hand:?} is in {left:?}");
-            assert!(
-                (hand.max.y - mine.max.y).abs() <= 8.0,
-                "{at}: my hand {hand:?} is level with the bottom of my mat {mine:?}"
-            );
-            let bot_hand = rect_of::<BotHand>(app);
-            assert!(
-                inside(right, bot_hand),
-                "{at}: the bot's hand {bot_hand:?} is in {right:?}"
-            );
-            assert!(
-                (bot_hand.min.y - bots.min.y).abs() <= 8.0,
-                "{at}: the bot's hand {bot_hand:?} is level with the top of its mat {bots:?}"
-            );
-            let ends = entities::<With<EndTurnButton>>(app);
-            assert_eq!(ends.len(), usize::from(board_end_turn(app).is_some()), "{at}");
-            if let Some(&end) = ends.first() {
-                let r = rect(app, end);
-                assert!(inside(right, r), "{at}: End turn {r:?} is in {right:?}");
-                assert!(
-                    (table.max.y - r.max.y).abs() <= 8.0,
-                    "{at}: End turn {r:?} is at the bottom of the table {table:?}"
-                );
-                end_turns += 1;
-            }
-            checked += 1;
-        });
-    }
-    assert!(checked >= 800, "{checked} positions checked");
-    assert!(end_turns > 100, "End turn showed {end_turns} times");
-}
-
-/// The scroll area that holds the banner's words, under `PromptLines`.
-fn words_area(app: &App, words: Entity) -> Entity {
-    children_of(app, words)
-        .into_iter()
-        .find(|&c| app.world().get::<bevy::ui_widgets::ScrollArea>(c).is_some())
-        .expect("the words' scroll area")
-}
-
-/// Ruling R55, as Review Focus 2 asks: the banner lies between the bot's mat and mine, at most
-/// `BANNER` tall grown by the row scale, and nothing in it lies outside it, whatever the step
-/// says: its words wrap to two lines and scroll beyond that. Its buttons show whole.
-#[test]
-fn the_banner_sits_between_the_mats() {
-    let (mut checked, mut steps, mut buttons, mut narrow) = (0, 0, 0, 0);
-    let (mut scrolled, mut reached) = (0, 0);
-    // The last walk has the tools menu and the Log open, where the banner is narrowest.
-    for (shape, games, panels) in [
-        (SMALLEST, &MORE_GAMES[..], false),
-        (OTHER_SHAPES[0], &GAMES[..], false),
-        (OTHER_SHAPES[2], &GAMES[..], false),
-        (SMALLEST, &MORE_GAMES[..], true),
-    ] {
-        let scale = shape.scale();
-        walk_in(shape, games, |app| {
-            if panels && !play(app).tools_open {
-                open_panels(app);
-            }
-            let at = format!("{:?} panels {panels} move {}", shape.0, serial(app));
-            let banner_entity = one::<Banner>(app);
-            let banner = rect(app, banner_entity);
-            if panels {
-                assert!(banner.width() < 430.0, "{at}: the banner is {} wide", banner.width());
-                narrow += 1;
-            }
-            let (bots, mine) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
-            assert!(
-                bots.max.y <= banner.min.y + 0.5 && banner.max.y <= mine.min.y + 0.5,
-                "{at}: the banner {banner:?} is between the mats {bots:?} and {mine:?}"
-            );
-            assert!(
-                banner.height() <= BANNER * scale + 0.5,
-                "{at}: the banner is {} tall",
-                banner.height()
-            );
-            let node = app.world().get::<Node>(banner_entity).expect("a node");
-            assert!(
-                node.overflow.x != OverflowAxis::Visible
-                    && node.overflow.y != OverflowAxis::Visible,
-                "{at}: the banner cuts what reaches past it"
-            );
-            let words = one::<PromptLines>(app);
-            let area = words_area(app, words);
-            // The words and buttons scroll together when they are taller than the strip, as in
-            // the narrowest banner, where the buttons wrap onto more rows than fit.
-            let scroll = one::<optcg_app::BannerScroll>(app);
-            let overflows = {
-                let n = app.world().get::<ComputedNode>(scroll).expect("laid out");
-                n.content_size().y > n.size().y + 1.0
-            };
-            scrolled += usize::from(overflows);
-            let mut q = app.world_mut().query::<(Entity, &ComputedNode)>();
-            let all: Vec<Entity> = q.iter(app.world()).map(|(e, _)| e).collect();
-            for e in all {
-                if e == banner_entity || !under(app, e, banner_entity) {
-                    continue;
-                }
-                let is_button = app.world().get::<bevy::ui_widgets::Button>(e).is_some();
-                let r = rect(app, e);
-                let (across, down) = (
-                    r.min.x >= banner.min.x - 0.5 && r.max.x <= banner.max.x + 0.5,
-                    r.min.y >= banner.min.y - 0.5 && r.max.y <= banner.max.y + 0.5,
-                );
-                // Never too wide, scrolled or not. Too tall only inside the scroll area, and
-                // only when it scrolls.
-                let placed = app
-                    .world()
-                    .get::<ComputedNode>(e)
-                    .is_some_and(|n| n.size() != Vec2::ZERO);
-                assert!(
-                    across || !placed,
-                    "{at}: a node of the banner lies at {r:?}, wider than {banner:?}"
-                );
-                let held = overflows && (e == scroll || under(app, e, scroll));
-                if !down && held {
-                    if is_button {
-                        // Scroll it into view: it shows whole and inside the banner.
-                        let offset = r.min.y - rect(app, scroll).min.y;
-                        app.world_mut()
-                            .get_mut::<ScrollPosition>(scroll)
-                            .expect("a scroll position")
-                            .y = offset;
-                        app.update();
-                        let r = rect(app, e);
-                        assert!(
-                            whole(app, e) && inside(banner, r),
-                            "{at}: a button of the banner scrolled to shows {:?} of {r:?}",
-                            visible(app, e)
-                        );
-                        app.world_mut()
-                            .get_mut::<ScrollPosition>(scroll)
-                            .expect("a scroll position")
-                            .y = 0.0;
-                        app.update();
-                        buttons += 1;
-                        reached += 1;
-                    }
-                    continue;
-                }
-                // The words may be longer than their area, which cuts them, and a card's face
-                // may be longer than the small card, which cuts it: every other node lies
-                // inside the banner, uncut.
-                let laid_out = app
-                    .world()
-                    .get::<ComputedNode>(e)
-                    .is_some_and(|n| n.size() != Vec2::ZERO);
-                let in_a_card = entities::<With<BannerCard>>(app)
-                    .into_iter()
-                    .any(|c| c != e && under(app, e, c));
-                if laid_out && e != area && !under(app, e, area) && !in_a_card {
-                    assert!(
-                        inside(banner, r),
-                        "{at}: a node of the banner lies at {r:?}, outside {banner:?}: {:?} in {:?}",
-                        texts_under(app, e),
-                        texts_under(app, banner_entity)
-                    );
-                }
-                let v = visible(app, e);
-                assert!(
-                    inside(banner, v),
-                    "{at}: a node of the banner shows at {v:?}, outside {banner:?}: {:?}",
-                    texts_under(app, e)
-                );
-                if is_button {
-                    assert!(
-                        whole(app, e) && inside(banner, r),
-                        "{at}: a button of the banner shows {v:?} of {r:?}"
-                    );
-                    buttons += 1;
-                }
-            }
-            let words = rect_of::<PromptLines>(app);
-            assert!(inside(banner, words), "{at}: the words {words:?}");
-            assert!(inside(banner, rect(app, area)), "{at}: the words' area");
-            checked += 1;
-            steps += usize::from(play(app).session.board(false).step.is_some());
-        });
-    }
-    assert!(checked >= 800, "{checked} positions checked");
-    assert!(steps > 0, "an effect step showed in the banner");
-    assert!(buttons > 0, "the banner held buttons");
-    assert!(narrow > 100, "{narrow} positions with both panels open");
-    assert!(
-        scrolled > 0 && reached > 0,
-        "the banner scrolled at {scrolled} positions and {reached} buttons were scrolled to"
-    );
-
-    // At a window moment (Mr. 3's search), with the panels closed and open, the banner keeps its
-    // words between the mats, under the window.
-    let dir = TempDir::new("banner-search");
-    let mut app = searching(&dir.0, 5, |_| {});
-    for panels in [false, true] {
-        if panels {
-            open_panels(&mut app);
-        }
-        let banner_entity = one::<Banner>(&mut app);
-        let banner = rect(&app, banner_entity);
-        let (bots, mine) = (mat(&mut app, Whose::Bots), mat(&mut app, Whose::Mine));
-        assert!(
-            bots.max.y <= banner.min.y + 0.5 && banner.max.y <= mine.min.y + 0.5,
-            "search, panels {panels}: the banner {banner:?} is between the mats"
-        );
-        let step = one::<StepText>(&mut app);
-        let shown = visible(&app, step);
-        assert!(
-            inside(banner, shown) && shown.height() > 10.0,
-            "search, panels {panels}: the words show in the banner: {shown:?}"
-        );
-        one::<PopUpWindow>(&mut app);
-    }
-}
-
-/// Rulings R55 and R57: Show everything's lists of hidden cards are at the top of the side panel on
-/// the right, outside the table and over the Log, which starts closed and is opened first here.
-#[test]
-fn hidden_lists_sit_beside_the_log() {
-    let dir = TempDir::new("hidden-lists");
-    let mut app = built(&dir.0, |_| {}, |s| s.hand(Seat::P0, &[FILLER; 2]));
-    assert!(entities::<With<HiddenLists>>(&mut app).is_empty(), "no lists with Show everything off");
-    send(&mut app, UiCommand::ToggleLog);
-    updates(&mut app, 3);
-    assert!(entities::<With<HiddenLists>>(&mut app).is_empty(), "and none with the Log open");
-    send(&mut app, UiCommand::ToggleShowAll);
-    updates(&mut app, 3);
-    let table = table_rect(&mut app);
-    let (hidden, log) = (rect_of::<HiddenLists>(&mut app), rect_of::<LogSection>(&mut app));
-    assert!(hidden.height() > 20.0, "the lists show: {hidden:?}");
-    assert!(
-        hidden.min.x >= table.max.x - 0.5 && !overlap(hidden, table),
-        "the lists {hidden:?} are outside the table {table:?}"
-    );
-    assert!(
-        hidden.max.y <= log.min.y + 0.5,
-        "the lists {hidden:?} are over the log {log:?}"
-    );
-    let lists = one::<HiddenLists>(&mut app);
-    let said = texts_under(&mut app, lists);
-    assert!(said.contains(&"Hidden cards".to_owned()), "{said:?}");
-    // The prompt no longer holds them.
-    let banner = one::<Banner>(&mut app);
-    assert!(
-        !texts_under(&mut app, banner)
-            .iter()
-            .any(|t| t.starts_with("Hidden cards")),
-        "the banner holds no lists"
-    );
-}
-
-/// The least of its width a card of my hand shows in one row, at 1280×800 (ruling R49).
-const LEAST_SHOWN: f32 = 24.0;
-
-/// One position with the tools menu and the Log both open, in a window of `shape`: the panels sit
-/// at the window's edges at their widths, the table fills what is between them, nothing overlaps,
-/// the mats are no wider than `closed` (their width with both panels closed), and the margins keep
-/// their least width. Returns how many cards of a hand of 9 or more it checked.
-fn check_open_panels(app: &mut App, shape: Shape, closed: f32, at: &str) -> usize {
-    let scale = shape.scale();
-    let window = shape.rect();
-    let (tools, side, table) = (tools_panel(app), side_panel(app), table_rect(app));
-    let (left, right) = (rect_of::<LeftMargin>(app), rect_of::<RightMargin>(app));
-    let (bots, mine) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
-    let banner = rect_of::<Banner>(app);
-    let want = |r: Rect, width: f32, name: &str| {
-        assert!(
-            (r.width() - (width * scale).round()).abs() <= 1.0,
-            "{at}: {name} is {} wide, want {width} grown by {scale}",
-            r.width()
-        );
-        assert!(
-            (r.height() - window.height()).abs() <= 1.0,
-            "{at}: {name} {r:?} is as tall as the window {window:?}"
-        );
-    };
-    want(tools, TOOLS_PANEL, "the tools menu");
-    want(side, SIDE_PANEL, "the side panel");
-    assert!(
-        tools.min.x.abs() <= 0.5 && (side.max.x - window.max.x).abs() <= 0.5,
-        "{at}: the panels {tools:?} {side:?} sit at the window's edges {window:?}"
-    );
-    assert!(
-        (table.min.x - tools.max.x).abs() <= 0.5 && (table.max.x - side.min.x).abs() <= 0.5,
-        "{at}: the table {table:?} fills what is between {tools:?} and {side:?}"
-    );
-    for (name, a, b) in [
-        ("the tools menu and the table", tools, table),
-        ("the table and the side panel", table, side),
-        ("the tools menu and the side panel", tools, side),
-        ("the tools menu and a mat", tools, bots.union(mine)),
-        ("a mat and the side panel", bots.union(mine), side),
-        ("the tools menu and the banner", tools, banner),
-        ("the banner and the side panel", banner, side),
-        ("the left margin and the side panel", left, side),
-        ("the tools menu and the right margin", tools, right),
-        ("the tools menu and the left margin", tools, left),
-        ("the right margin and the side panel", right, side),
-        ("the left margin and the bot's mat", left, bots),
-        ("the left margin and my mat", left, mine),
-        ("the right margin and the bot's mat", right, bots),
-        ("the right margin and my mat", right, mine),
-        ("the left margin and the banner", left, banner),
-        ("the right margin and the banner", right, banner),
-    ] {
-        assert!(!overlap(a, b), "{at}: {name} overlap: {a:?} {b:?}");
-    }
-    for (name, r) in [("the left margin", left), ("the right margin", right)] {
-        assert!(inside(table, r), "{at}: {name} {r:?} lies in the table {table:?}");
-    }
-    for (name, r) in [("the bot's mat", bots), ("my mat", mine), ("the banner", banner)] {
-        assert!(inside(table, r), "{at}: {name} {r:?} lies in the table {table:?}");
-        assert!(
-            r.width() <= closed + 0.5,
-            "{at}: {name} is {} wide, wider than with the panels closed ({closed})",
-            r.width()
-        );
-    }
-    let least = MARGIN_MIN * scale - 0.5;
-    assert!(
-        left.width() >= least && right.width() >= least,
-        "{at}: the margins are {} and {} wide, want {least}",
-        left.width(),
-        right.width()
-    );
-    let board = play(app).session.board(false);
-    if board.me.hand.len() < 9 {
-        return 0;
-    }
-    let mut checked = 0;
-    for row in hand_rows(app) {
-        let boxes: Vec<Entity> = row.iter().map(|c| c.0).collect();
-        for (i, strip) in strips(app, &boxes, false).into_iter().enumerate() {
-            assert!(
-                strip >= LEAST_SHOWN * scale - 0.5,
-                "{at}: card {i} of a row of {} in a hand of {} shows {strip}",
-                row.len(),
-                board.me.hand.len()
-            );
-            checked += 1;
-        }
-        for card in &row {
-            assert!(inside(left, card.3), "{at}: a hand card {:?} is in {left:?}", card.3);
-        }
-    }
-    checked
-}
-
-/// Ruling R57 (Review Focus 3): open panels never cover the table. At 1280×800 with the tools menu
-/// and the Log both open, the menu sits at the left edge, the side panel at the right, the table
-/// between them with its margins, mats and banner, and none of them overlap. The mats are no
-/// wider than with both panels closed, and a hand of 9 or more still shows every card at least
-/// `LEAST_SHOWN` wide.
-#[test]
-fn open_panels_shrink_the_table_and_cover_nothing() {
-    let dir = TempDir::new("open-panels");
-    let mut app = built(&dir.0, |_| {}, |s| s.hand(Seat::P0, &[FILLER; 2]));
-    let closed = mat(&mut app, Whose::Mine).width();
-    let table = table_rect(&mut app).width();
-    assert!(table >= 1279.5, "with both panels closed the table is {table} wide");
-    open_panels(&mut app);
-    check_open_panels(&mut app, SMALLEST, closed, "a built position");
-    let narrower = table_rect(&mut app).width();
-    assert!(
-        (narrower - (1280.0 - TOOLS_PANEL - SIDE_PANEL)).abs() <= 1.5,
-        "the table is the window less both panels: {narrower}"
-    );
-
-    let mut hands = 0;
-    walk(&GAMES, |app| {
-        if !play(app).tools_open {
-            open_panels(app);
-        }
-        let at = format!("move {}", serial(app));
-        hands += check_open_panels(app, SMALLEST, closed, &at);
-    });
-    // Ten cards in hand with both panels open: the narrowest left margin.
-    let mut app = built(&dir.0, |_| {}, |s| s.hand(Seat::P0, &[FILLER; 10]));
-    open_panels(&mut app);
-    hands += check_open_panels(&mut app, SMALLEST, closed, "ten cards in hand");
-    assert!(hands >= 10, "{hands} cards of a hand of 9 or more checked");
-}
 
 /// Ruling R55: a step longer than two lines scrolls inside the banner. The words of a built search
 /// position are made longer than their area, which cuts them: the area lies inside the banner, a
@@ -3415,14 +2456,14 @@ fn a_long_step_scrolls_inside_the_banner() {
     let step = one::<StepText>(&mut app);
     let long = "Cross Guild's effect, step 3 of 4: add up to 1 {Cross Guild} type card to your hand \
                 from the cards you're looking at, then look at the cards again and again until \
-                every one of them has been read to the very end, which takes a good many words."
+                every one of them has been read to the very end, which takes a good many words. Then look at the \
+                cards once more, and once more after that, until nothing at all is left to be looked at."
         .to_owned();
     app.world_mut().get_mut::<Text>(step).expect("text").0 = long;
     updates(&mut app, 2);
     let banner_entity = one::<Banner>(&mut app);
     let banner = rect(&app, banner_entity);
-    let words = one::<PromptLines>(&mut app);
-    let area = words_area(&app, words);
+    let area = one::<optcg_app::BannerScroll>(&mut app);
     let node = app.world().get::<ComputedNode>(area).expect("laid out");
     assert!(
         node.content_size().y > node.size().y + 1.0,
@@ -3450,12 +2491,9 @@ fn a_long_step_scrolls_inside_the_banner() {
             "a node of the banner shows at {v:?}, outside {banner:?}"
         );
     }
-    // At a search the window covers the banner (ruling R59), which keeps its words but none of the
-    // moment's buttons.
+    // At a search the window covers the mats' side only: the question keeps its words and none of the moment's buttons.
     let window = one::<PopUpWindow>(&mut app);
-    let z = |app: &App, e| app.world().get::<GlobalZIndex>(e).expect("a z index").0;
-    assert_eq!(z(&app, banner_entity), 3, "the banner is at 3");
-    assert_eq!(z(&app, window), 4, "the window is at 4");
+    assert!(!overlap(rect(&app, window), banner), "the window stays off the question");
     assert!(
         entities::<With<OptionButton>>(&mut app)
             .into_iter()
@@ -3612,42 +2650,6 @@ fn a_click_that_slips_a_point_still_reads_a_put_back_card() {
     assert_eq!(reading.uid, Some(uid));
 }
 
-/// Ruling R57: the tools button is at the top left of the left margin with the turn chip beside it,
-/// and the Log button at the top right of the right margin, in every window the tests walk, with
-/// the panels closed and open.
-#[test]
-fn the_buttons_sit_at_the_top_corners() {
-    use optcg_app::{LogButton, ToolsButton, TurnChip};
-    let mut checked = 0;
-    for shape in std::iter::once(SMALLEST).chain(OTHER_SHAPES) {
-        for open in [false, true] {
-            walk_in(shape, &GAMES[..1], |app| {
-                if open && !play(app).tools_open {
-                    open_panels(app);
-                }
-                let at = format!("{:?} open {open} move {}", shape.0, serial(app));
-                let (left, right) = (rect_of::<LeftMargin>(app), rect_of::<RightMargin>(app));
-                let (tools, chip) = (rect_of::<ToolsButton>(app), rect_of::<TurnChip>(app));
-                let log = rect_of::<LogButton>(app);
-                assert!(inside(left, tools) && inside(left, chip), "{at}: in the left margin");
-                assert!(inside(right, log), "{at}: the Log button {log:?} is in {right:?}");
-                assert!(tools.min.y - left.min.y <= 8.0, "{at}: the tools button is at the top");
-                assert!(tools.min.x - left.min.x <= 8.0, "{at}: and at the left");
-                // In a margin at its least width (180) the chip wraps under the button.
-                let beside = (chip.center().y - tools.center().y).abs() <= 6.0 && chip.min.x >= tools.max.x;
-                assert!(
-                    beside || chip.min.y >= tools.max.y,
-                    "{at}: the chip {chip:?} is beside the button {tools:?}"
-                );
-                assert!(log.min.y - right.min.y <= 8.0, "{at}: the Log button is at the top");
-                assert!(right.max.x - log.max.x <= 8.0, "{at}: and at the right");
-                checked += 1;
-            });
-        }
-    }
-    assert!(checked > 400, "{checked} positions checked");
-}
-
 /// My card `uid` as drawn on the table or in my hand: not the banner's copy of it.
 fn my_card_box(app: &mut App, uid: Uid) -> Entity {
     let banner = entities::<With<BannerCard>>(app);
@@ -3661,513 +2663,16 @@ fn my_card_box(app: &mut App, uid: Uid) -> Entity {
         .expect("the card is drawn on the table or in my hand")
 }
 
-/// What lies in the margin's room, and the spot is checked against: cards, buttons, words and
-/// counts.
-type Shown = Or<(
-    With<CardNode>,
-    With<bevy::ui_widgets::Button>,
-    With<Text>,
-    With<CostDon>,
-    With<LifeCard>,
-    With<DeckPile>,
-    With<DonDeckPile>,
-    With<TuckedDon>,
-)>;
-
-/// The one spot that is filled: it lies in the window, in the right margin and over no open panel,
-/// and over no card, count, word or button but its own (ruling R72). Returns its rectangle.
-fn check_spot(app: &mut App, window: Rect, tools: bool, log: bool, at: &str) -> Rect {
-    let spots = entities::<With<MoveSpot>>(app);
-    assert_eq!(spots.len(), 1, "{at}: one spot fills");
-    let spot = spots[0];
-    let m = rect(app, spot);
-    assert!(inside(window, m), "{at}: the spot {m:?} is inside the window {window:?}");
-    let margin = rect_of::<RightMargin>(app);
-    assert!(inside(margin, m), "{at}: the spot {m:?} is inside the right margin {margin:?}");
-    if tools {
-        let panel = tools_panel(app);
-        assert!(!overlap(m, panel), "{at}: the spot {m:?} is over the tools menu {panel:?}");
-    }
-    if log {
-        let panel = side_panel(app);
-        assert!(!overlap(m, panel), "{at}: the spot {m:?} is over the side panel {panel:?}");
-    }
-    for e in entities::<Shown>(app) {
-        if under(app, e, spot) {
-            continue;
-        }
-        let r = visible(app, e);
-        assert!(
-            r.is_empty() || !overlap(m, r),
-            "{at}: the spot {m:?} covers {:?} at {r:?}",
-            texts_under(app, e)
-        );
-    }
-    m
-}
-
-/// Fills the spot of each of my cards that has moves, on the table and in my hand (or only my
-/// rightmost Character's when `rightmost`), one at a time, and checks it with `check_spot`.
-/// Returns how many it filled.
-fn check_spots_of(
-    app: &mut App,
-    window: Rect,
-    tools: bool,
-    log: bool,
-    at: &str,
-    rightmost: bool,
-) -> usize {
-    let me = play(app).session.board(false).me;
-    let uids: Vec<Uid> = if rightmost {
-        let mut fifth: Vec<(f32, Uid)> = me
-            .characters
-            .iter()
-            .filter(|b| b.actionable)
-            .filter_map(|b| Some((mat_box(app, b.uid?).min.x, b.uid?)))
-            .collect();
-        fifth.sort_by(|a, b| a.0.total_cmp(&b.0));
-        fifth.last().map(|&(_, u)| u).into_iter().collect()
-    } else {
-        std::iter::once(&me.leader)
-            .chain(&me.characters)
-            .chain(&me.stage)
-            .chain(&me.hand)
-            .filter(|b| b.actionable)
-            .filter_map(|b| b.uid)
-            .collect()
-    };
-    let mut opened = 0;
-    for uid in uids {
-        let card = my_card_box(app, uid);
-        activate(app, card);
-        check_spot(app, window, tools, log, at);
-        opened += 1;
-        send(app, UiCommand::Deselect);
-        updates(app, 2);
-    }
-    opened
-}
-
-/// Ruling R72, over every card of mine with moves, at 1280×800: its spot is in the window and
-/// over no open panel, with five upright Characters on the mat and over walked games.
-#[test]
-fn the_spot_of_every_card_stays_in_the_window() {
-    let dir = TempDir::new("mat-spots");
-    for (tools, log) in [(true, false), (false, true), (true, true), (false, false)] {
-        let at = format!("tools {tools}, log {log}");
-        let mut app = built(&dir.0, |_| {}, |s| {
-            s.field(Seat::P0, &[FILLER; 5]).hand(Seat::P0, &[FILLER; 2])
-        });
-        if tools {
-            send(&mut app, UiCommand::ToggleTools);
-        }
-        if log {
-            send(&mut app, UiCommand::ToggleLog);
-        }
-        updates(&mut app, 3);
-        let board = play(&app).session.board(false);
-        assert_eq!(board.me.characters.len(), 5, "five Characters");
-        let built_spots = check_spots_of(&mut app, WINDOW, tools, log, &at, false);
-        assert!(built_spots >= 5, "{at}: {built_spots} spots filled in the built position");
-        let (mut walked, mut walked_spots) = (0, 0);
-        walk(&GAMES, |app| {
-            if (play(app).tools_open, play(app).log_open) != (tools, log) {
-                if tools != play(app).tools_open {
-                    send(app, UiCommand::ToggleTools);
-                }
-                if log != play(app).log_open {
-                    send(app, UiCommand::ToggleLog);
-                }
-                updates(app, 3);
-            }
-            let me = play(app).session.board(false).me;
-            let has_moves = me.characters.iter().chain([&me.leader]).any(|b| b.actionable);
-            if walked < 12 && me.characters.len() >= 2 && has_moves {
-                walked_spots += check_spots_of(app, WINDOW, tools, log, &at, false);
-                walked += 1;
-            }
-        });
-        assert!(
-            walked >= 3 && walked_spots >= 3,
-            "{at}: walked {walked} positions, {walked_spots} spots from them"
-        );
-    }
-}
-
-/// Ruling R72: the spot covers nothing, at 1280×800 with both panels open and closed and the bot
-/// holding 10 cards: no card, count or button, of either mat, either hand or the margins.
-#[test]
-fn the_spot_covers_nothing() {
-    let dir = TempDir::new("spot-covers");
-    for (tools, log) in [(false, false), (true, false), (false, true), (true, true)] {
-        for rested in [true, false] {
-            let at = format!("tools {tools}, log {log}, rested {rested}");
-            let mut app = built(&dir.0, |_| {}, |s| {
-                let s = if rested {
-                    s.rested_field(Seat::P0, &[BLOCKER; 5])
-                } else {
-                    s.field(Seat::P0, &[BLOCKER; 5])
-                };
-                s.hand(Seat::P1, &[FILLER; 10]).don(Seat::P0, 1, 0, 9)
-            });
-            if tools {
-                send(&mut app, UiCommand::ToggleTools);
-            }
-            if log {
-                send(&mut app, UiCommand::ToggleLog);
-            }
-            updates(&mut app, 3);
-            assert_eq!(play(&app).session.board(false).opp.hand_count, 10, "{at}");
-            let opened = check_spots_of(&mut app, WINDOW, tools, log, &at, false);
-            assert!(opened >= 5, "{at}: {opened} spots checked");
-        }
-    }
-}
-
-/// Ruling R72: at 1280×1000, 1280×1024, 1600×900 and 1280×800 with the panels open, the spot of
-/// every card of mine with moves lies in the window, in the right margin, over no panel, and
-/// over nothing else, with five Blockers, rested (with a Give DON move) and upright.
-#[test]
-fn the_spot_fits_every_window() {
-    let dir = TempDir::new("wide-spots");
-    let cases = [
-        (OTHER_SHAPES[0], true, false),
-        (OTHER_SHAPES[1], true, false),
-        (OTHER_SHAPES[2], true, true),
-        (SMALLEST, false, true),
-        (SMALLEST, true, true),
-    ];
-    for (shape, tools, log) in cases {
-        for rested in [true, false] {
-            let at = format!("{:?}, tools {tools}, log {log}, rested {rested}", shape.0);
-            let mut app = built_in(&dir.0, shape, |_| {}, |s| {
-                if rested {
-                    s.rested_field(Seat::P0, &[BLOCKER; 5]).don(Seat::P0, 1, 0, 9)
-                } else {
-                    s.field(Seat::P0, &[BLOCKER; 5]).don(Seat::P0, 1, 0, 9)
-                }
-            });
-            if tools {
-                send(&mut app, UiCommand::ToggleTools);
-            }
-            if log {
-                send(&mut app, UiCommand::ToggleLog);
-            }
-            updates(&mut app, 3);
-            let board = play(&app).session.board(false);
-            assert_eq!(board.me.characters.len(), 5, "{at}: five Characters");
-            let opened = check_spots_of(&mut app, shape.rect(), tools, log, &at, false);
-            assert!(opened >= 5, "{at}: {opened} spots filled");
-            let rightmost = check_spots_of(&mut app, shape.rect(), tools, log, &at, true);
-            assert_eq!(rightmost, 1, "{at}");
-        }
-    }
-}
-
-/// The first move button of the spot, top to bottom: a move's button, or the DON!! picker's row.
-fn first_move(app: &mut App) -> Rect {
-    fn walk_down(app: &App, at: Entity) -> Option<Entity> {
-        let w = app.world();
-        if w.get::<OptionButton>(at).is_some() || w.get::<optcg_app::DonPicker>(at).is_some() {
-            return Some(at);
-        }
-        w.get::<Children>(at)?.iter().find_map(|k| walk_down(app, k))
-    }
-    let spot = one::<MoveSpot>(app);
-    let first = walk_down(app, spot).expect("the spot holds a move");
-    rect(app, first)
-}
-
-/// Ruling R72: the spot never moves. At 1280×800 the first move is in the same place for a hand
-/// card, a Leader, a Character, a Stage and an Event, in a Main Phase and in decisions with no
-/// End turn, and the spot's top, bottom and width are the same too.
-#[test]
-fn the_spot_never_moves() {
-    let dir = TempDir::new("spot-fixed");
-    let mut app = activate_board(&dir.0, |_| {});
-    let board = play(&app).session.board(false);
-    let event = app.world().resource::<optcg_app::Library>().db.idx(MAIN_EVENT).expect("Event");
-    let luffy = app.world().resource::<optcg_app::Library>().db.idx(ACT_CHARACTER).expect("Luffy");
-    let mut cards = vec![
-        ("Leader", board.me.leader.uid),
-        ("Character", board.me.characters.iter().find(|b| b.card == luffy).and_then(|b| b.uid)),
-        ("Stage", board.me.stage.first().and_then(|b| b.uid)),
-        ("hand Character", board.me.hand.iter().find(|b| b.card == luffy).and_then(|b| b.uid)),
-        ("Event", board.me.hand.iter().find(|b| b.card == event).and_then(|b| b.uid)),
-    ];
-    let mut seen: Vec<(String, Rect, Rect)> = Vec::new();
-    for (what, uid) in cards.drain(..) {
-        let uid = uid.unwrap_or_else(|| panic!("a {what} of mine"));
-        let card = my_card_box(&mut app, uid);
-        activate(&mut app, card);
-        let (first, spot) = (first_move(&mut app), rect_of::<MoveSpot>(&mut app));
-        seen.push((format!("{what}, End turn offered"), first, spot));
-        send(&mut app, UiCommand::Deselect);
-        updates(&mut app, 2);
-    }
-    let (_, first0, spot0) = seen[0].clone();
-    // Decisions where End turn isn't offered: a block, a counter, a trigger.
-    let (mut without_end_turn, mut with) = (0, 0);
-    walk(&GAMES, |app| {
-        let board = play(app).session.board(false);
-        if play(app).session.waiting() != Waiting::Me || board.arrange.is_some() || board.many.is_some() {
-            return;
-        }
-        let end = board_end_turn(app).is_some();
-        let me = board.me;
-        let found = std::iter::once(&me.leader)
-            .chain(&me.characters)
-            .chain(&me.stage)
-            .chain(&me.hand)
-            .find(|b| b.actionable)
-            .and_then(|b| b.uid);
-        let Some(uid) = found else { return };
-        let card = my_card_box(app, uid);
-        activate(app, card);
-        if entities::<With<MoveSpot>>(app).len() == 1 {
-            let (first, spot) = (first_move(app), rect_of::<MoveSpot>(app));
-            seen.push((format!("move {}, End turn {end}", serial(app)), first, spot));
-            if end {
-                with += 1;
-            } else {
-                without_end_turn += 1;
-            }
-        }
-        send(app, UiCommand::Deselect);
-        updates(app, 2);
-    });
-    assert!(without_end_turn > 0, "decisions with no End turn came up ({with} with)");
-    assert!(with > 5, "decisions with End turn came up ({with})");
-    for (what, first, spot) in seen {
-        assert!(
-            (first.min - first0.min).abs().max_element() <= 0.5,
-            "{what}: the first move is at {first:?}, not at {first0:?}"
-        );
-        assert!(
-            (spot.min - spot0.min).abs().max_element() <= 0.5
-                && (spot.max - spot0.max).abs().max_element() <= 0.5,
-            "{what}: the spot is at {spot:?}, not at {spot0:?}"
-        );
-    }
-}
-
-/// Ruling R72: the spot's top is level with the top of my mat and its bottom is right above End
-/// turn's place, whether End turn is offered, the bot decides, or a hidden window's bar is there
-/// instead. The spot's area is there, and empty, when no card is selected.
-#[test]
-fn the_spot_is_level_with_my_mat_and_ends_above_end_turn() {
-    let dir = TempDir::new("spot-level");
-    for shape in [SMALLEST].into_iter().chain(OTHER_SHAPES) {
-        for (tools, log) in [(false, false), (true, true)] {
-            let at = format!("{:?}, tools {tools}, log {log}", shape.0);
-            let mut app = layout_app_sized(&dir.0, shape.0);
-            let setup = setup(&app, First::Me, 1);
-            send(&mut app, UiCommand::Start(setup));
-            updates(&mut app, 2);
-            activate_position(&mut app);
-            if tools {
-                send(&mut app, UiCommand::ToggleTools);
-            }
-            if log {
-                send(&mut app, UiCommand::ToggleLog);
-            }
-            updates(&mut app, 3);
-            let area = rect_of::<optcg_app::SpotArea>(&mut app);
-            let mine = mat(&mut app, Whose::Mine);
-            let end = board_end_turn(&mut app).expect("End turn");
-            let end = rect(&app, end);
-            assert!(
-                (area.min.y - mine.min.y).abs() <= 1.0,
-                "{at}: the spot's top {} is level with my mat's {}",
-                area.min.y,
-                mine.min.y
-            );
-            let gap = end.min.y - area.max.y;
-            assert!(
-                (0.0..=8.0 * shape.scale()).contains(&gap),
-                "{at}: the spot {area:?} ends {gap} above End turn {end:?}"
-            );
-            let margin = rect_of::<RightMargin>(&mut app);
-            assert!(inside(margin, area), "{at}: {area:?} in {margin:?}");
-            assert!(
-                (area.width() - margin.width()).abs() <= 8.0 * shape.scale() + 1.0,
-                "{at}: the spot is as wide as the margin: {area:?} {margin:?}"
-            );
-            assert!(entities::<With<MoveSpot>>(&mut app).is_empty(), "{at}: nothing selected, no frame");
-            // The frame fills the area.
-            let leader = play(&app).session.board(false).me.leader.uid.expect("a uid");
-            let card = my_card_box(&mut app, leader);
-            activate(&mut app, card);
-            let frame = rect_of::<MoveSpot>(&mut app);
-            assert!(
-                near(frame.min, area.min) && near(frame.max, area.max),
-                "{at}: the frame {frame:?} fills the area {area:?}"
-            );
-            send(&mut app, UiCommand::Deselect);
-            updates(&mut app, 2);
-
-            // The bot decides: End turn isn't offered, and the place is kept.
-            let index = play(&app).session.options().iter().find(|o| o.action == optcg_core::Action::EndTurn).expect("End turn").index;
-            let now = serial(&app);
-            send(&mut app, UiCommand::Choose { serial: now, index });
-            updates(&mut app, 3);
-            assert_eq!(play(&app).session.waiting(), Waiting::Bot, "{at}");
-            assert!(board_end_turn(&mut app).is_none(), "{at}: End turn isn't offered");
-            let kept = rect_of::<optcg_app::SpotArea>(&mut app);
-            assert!(
-                near(kept.min, area.min) && near(kept.max, area.max),
-                "{at}: the spot's area {kept:?} stays where it was {area:?}"
-            );
-        }
-    }
-}
-
-/// Ruling R72: a hidden window's bar takes End turn's place, and the spot's area stays above it,
-/// its top where it was.
-#[test]
-fn a_hidden_windows_bar_takes_end_turns_place_below_the_spot() {
-    let dir = TempDir::new("spot-bar");
-    for shape in [SMALLEST, OTHER_SHAPES[0]] {
-        for hand in [5, 9] {
-            let mut app = searching_in(&dir.0, shape, hand, CROSS_GUILD_TOP, pickable);
-            let before = rect_of::<optcg_app::SpotArea>(&mut app);
-            let button = one::<HideButton>(&mut app);
-            activate(&mut app, button);
-            let at = format!("{:?}, hand {hand}", shape.0);
-            let (area, bar) = (rect_of::<optcg_app::SpotArea>(&mut app), rect_of::<PopUpBar>(&mut app));
-            assert!(
-                (area.min.y - before.min.y).abs() <= 0.5,
-                "{at}: the spot's top is where it was: {area:?} and {before:?}"
-            );
-            assert!(
-                area.max.y <= bar.min.y + 0.5 && bar.min.y - area.max.y <= 8.0 * shape.scale(),
-                "{at}: the spot {area:?} is right above the bar {bar:?}"
-            );
-            assert!(entities::<With<EndTurnButton>>(&mut app).is_empty(), "{at}: no End turn");
-        }
-    }
-}
-
-/// Ruling R72: a name too long for one line is cut with "…", and the spot's first move is still
-/// where it is for a short name.
-#[test]
-fn a_long_name_is_cut_and_stays_on_one_line() {
-    let dir = TempDir::new("spot-name");
-    for (tools, log) in [(false, false), (true, true)] {
-        let mut app = built(&dir.0, |_| {}, |s| {
-            s.hand(Seat::P0, &["OP13-116", "ST14-015", "OP17-096", "OP10-059", FILLER])
-                .don(Seat::P0, 10, 0, 0)
-        });
-        if tools {
-            send(&mut app, UiCommand::ToggleTools);
-        }
-        if log {
-            send(&mut app, UiCommand::ToggleLog);
-        }
-        updates(&mut app, 3);
-        let board = play(&app).session.board(false);
-        let mut cut = 0;
-        let mut first_move_at = None;
-        for b in board.me.hand.iter().filter(|b| b.actionable) {
-            let card = my_card_box(&mut app, b.uid.expect("a uid"));
-            activate(&mut app, card);
-            updates(&mut app, 4);
-            let spot = one::<MoveSpot>(&mut app);
-            let name = entities::<With<optcg_app::SpotName>>(&mut app)[0];
-            let (r, frame) = (rect(&app, name), rect(&app, spot));
-            let shown = app.world().get::<Text>(name).expect("text").0.clone();
-            assert!(
-                r.max.x <= frame.max.x - 3.0 && r.min.x >= frame.min.x,
-                "{}: the name {r:?} stays in the spot {frame:?}",
-                b.name
-            );
-            assert!(r.height() < 20.0, "{}: the name is on one line, {} tall", b.name, r.height());
-            // A name is cut where it doesn't fit: a printed name made of dots ("Fo...llow...Me...") is narrow
-            // and may stay whole at more than 24 characters, and then it fits (asserted above).
-            if shown.ends_with('\u{2026}') {
-                assert!(b.name.chars().count() > 24, "{}: cut as {shown:?}", b.name);
-                assert!(shown.chars().count() < b.name.chars().count());
-                cut += 1;
-            } else {
-                assert_eq!(shown, b.name, "a name that isn't cut is whole");
-            }
-            let first = first_move(&mut app).min;
-            assert!(first_move_at.is_none_or(|f: Vec2| (f - first).abs().max_element() <= 0.5));
-            first_move_at = Some(first);
-            send(&mut app, UiCommand::Deselect);
-            updates(&mut app, 2);
-        }
-        assert!(cut >= 1, "tools {tools}, log {log}: {cut} long names came up");
-    }
-}
-
-/// The window becomes `size` points, as a resize does: nothing is redrawn but the layout.
-fn resize_window(app: &mut App, size: UVec2) {
-    let mut q = app.world_mut().query::<(&mut Camera, &mut bevy::camera::RenderTarget)>();
-    for (mut camera, mut target) in q.iter_mut(app.world_mut()) {
-        camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
-            physical_size: size,
-            scale_factor: 1.0,
-        });
-        *target = bevy::camera::RenderTarget::None { size };
-    }
-    updates(app, 8);
-}
-
-/// Ruling R72: the name follows the window while the spot stays filled. Cut in a narrow window,
-/// whole in a wide one, and cut again when the window narrows, with no redraw in between.
-#[test]
-fn the_name_follows_a_window_resize() {
-    let dir = TempDir::new("spot-name-resize");
-    let mut app = built(&dir.0, pickable, |s| {
-        s.hand(Seat::P0, &["OP13-116", "ST14-015", "OP17-096", "OP10-059", FILLER])
-            .don(Seat::P0, 10, 0, 0)
-    });
-    let board = play(&app).session.board(false);
-    let long = board
-        .me
-        .hand
-        .iter()
-        .filter(|b| b.actionable)
-        .max_by_key(|b| b.name.chars().count())
-        .expect("a card with moves in hand");
-    let (uid, full) = (long.uid.expect("a uid"), long.name.clone());
-    assert!(full.chars().count() > 24, "{full} is a long name");
-    let card = my_card_box(&mut app, uid);
-    activate(&mut app, card);
-    updates(&mut app, 4);
-    let serial = play(&app).session.serial();
-    for (width, whole) in [(1280, false), (2400, true), (1280, false), (1900, true), (1300, false)] {
-        resize_window(&mut app, UVec2::new(width, 800));
-        let name = entities::<With<optcg_app::SpotName>>(&mut app)[0];
-        let spot = one::<MoveSpot>(&mut app);
-        let (r, frame) = (rect(&app, name), rect(&app, spot));
-        let shown = app.world().get::<Text>(name).expect("text").0.clone();
-        let at = format!("{width} wide, the spot {} wide, the name reads {shown:?}", frame.width());
-        assert_eq!(play(&app).session.serial(), serial);
-        assert!(r.min.x >= frame.min.x && r.max.x <= frame.max.x - 3.0, "{at}: the name {r:?} is in {frame:?}");
-        assert!(r.height() < 20.0, "{at}: one line");
-        if whole {
-            assert_eq!(shown, full, "{at}: whole when it fits");
-        } else {
-            assert!(shown.ends_with('\u{2026}'), "{at}: cut when it doesn't fit");
-        }
-    }
-}
-
 /// Ruling R72: the DON!! row is − [Give N DON!!] +, as wide as the other buttons, with the count
 /// only in the button's words. "Give 10 DON!!" fits on one line at 180 points, with both panels
 /// open.
 #[test]
-fn give_10_don_fits_on_one_line_in_the_spot() {
+fn give_10_don_fits_on_one_line_in_the_panel() {
     let dir = TempDir::new("spot-don");
-    for (tools, log) in [(true, true), (false, false)] {
+    for (tools, log) in [(true, false), (false, false)] {
         let mut app = built(&dir.0, pickable, |s| s.field(Seat::P0, &[BLOCKER; 2]).don(Seat::P0, 10, 0, 0));
         if tools {
             send(&mut app, UiCommand::ToggleTools);
-        }
-        if log {
-            send(&mut app, UiCommand::ToggleLog);
         }
         updates(&mut app, 3);
         let at = format!("tools {tools}, log {log}");
@@ -4183,7 +2688,7 @@ fn give_10_don_fits_on_one_line_in_the_spot() {
         let give = one::<optcg_app::DonGive>(&mut app);
         assert_eq!(texts_under(&mut app, give), vec!["Give 10 DON!!".to_owned()], "{at}");
         let (row, g, m, p) = (rect(&app, picker), rect(&app, give), rect(&app, minus), rect(&app, plus));
-        let spot = one::<MoveSpot>(&mut app);
+        let spot = one::<CardPanel>(&mut app);
         let read = button_in(&mut app, spot, "Read card");
         let other = rect(&app, read);
         assert!(
@@ -4224,9 +2729,9 @@ fn a_click_inside_the_spot_that_misses_a_button_keeps_it() {
     let at = point_on(&mut app, card);
     click_at(&mut app, at);
     assert_eq!(play(&app).selected, Some(leader), "a click on the card fills the spot");
-    let spot = one::<MoveSpot>(&mut app);
+    let spot = one::<CardPanel>(&mut app);
     let frame = rect(&app, spot);
-    let name = entities::<With<optcg_app::SpotName>>(&mut app)[0];
+    let name = entities::<With<optcg_app::PanelName>>(&mut app)[0];
     let name = rect(&app, name);
     let read = button_in(&mut app, spot, "Read card");
     let below = rect(&app, read);
@@ -4239,7 +2744,7 @@ fn a_click_inside_the_spot_that_misses_a_button_keeps_it() {
         assert!(reaches(&mut app, p, spot), "{what} at {p:?} is in the spot");
         click_at(&mut app, p);
         assert_eq!(play(&app).selected, Some(leader), "a click on {what} keeps it");
-        assert_eq!(entities::<With<MoveSpot>>(&mut app).len(), 1, "{what}");
+        assert_eq!(entities::<With<CardPanel>>(&mut app).len(), 1, "{what}");
     }
 
     let other = my_card_box(&mut app, stage);
@@ -4261,19 +2766,19 @@ fn a_click_inside_the_spot_that_misses_a_button_keeps_it() {
                 at = app.world().get::<ChildOf>(now).map(ChildOf::parent);
                 Some(now)
             })
-            .any(|n| app.world().get::<CardNode>(n).is_some() || app.world().get::<MoveSpot>(n).is_some())
+            .any(|n| app.world().get::<CardNode>(n).is_some() || app.world().get::<CardPanel>(n).is_some())
         })
         .collect();
     assert!(over.is_empty(), "{empty:?} is over no card and not the spot");
     click_at(&mut app, empty);
     assert_eq!(play(&app).selected, None, "a click elsewhere empties it");
-    assert!(entities::<With<MoveSpot>>(&mut app).is_empty());
+    assert!(entities::<With<CardPanel>>(&mut app).is_empty());
 }
 
 /// The cards whose spots are filled.
 fn spots_of(app: &mut App) -> Vec<Uid> {
-    let mut q = app.world_mut().query::<&MoveSpot>();
-    q.iter(app.world()).map(|s| s.uid).collect()
+    let mut q = app.world_mut().query::<&CardPanel>();
+    q.iter(app.world()).filter_map(|s| s.uid).collect()
 }
 
 // A right click under real picking (the press and the release a window sends) must only read a
@@ -4298,10 +2803,12 @@ fn box_of(app: &mut App, uid: Uid) -> Entity {
 /// A point where the mouse is over `target` or a node inside it: boxes overlap and turn.
 fn point_on(app: &mut App, target: Entity) -> Vec2 {
     let r = turned(app, target);
+    // A card of my hand is picked by its strip, which is its parent.
+    let strip = app.world().get::<ChildOf>(target).map(|p| p.parent());
     for iy in 1..10 {
         for ix in 1..10 {
             let at = r.min + r.size() * Vec2::new(ix as f32 / 10.0, iy as f32 / 10.0);
-            if reaches(app, at, target) {
+            if reaches(app, at, target) || strip.is_some_and(|s| reaches(app, at, s)) {
                 return at;
             }
         }
@@ -4370,18 +2877,18 @@ fn a_right_click_on_a_card_with_moves_fills_no_spot() {
     let at = point_on_card(&mut app, uid);
     right_click_at(&mut app, at);
     assert_eq!(play(&app).reading.map(|p| p.uid), Some(Some(uid)), "it is read");
-    assert!(entities::<With<MoveSpot>>(&mut app).is_empty(), "no spot");
+    assert!(entities::<With<CardPanel>>(&mut app).is_empty(), "no spot");
     assert_eq!(play(&app).selected, None);
     press_escape(&mut app);
     updates(&mut app, 3);
     assert_eq!(play(&app).reading, None, "Esc closes the reader");
-    assert!(entities::<With<MoveSpot>>(&mut app).is_empty(), "no spot under it");
+    assert!(entities::<With<CardPanel>>(&mut app).is_empty(), "no spot under it");
     assert_eq!(play(&app).selected, None);
 
     let at = point_on_card(&mut app, uid);
     click_at(&mut app, at);
     assert_eq!(play(&app).selected, Some(uid), "a left click selects it");
-    assert_eq!(entities::<With<MoveSpot>>(&mut app).len(), 1, "and fills its spot");
+    assert_eq!(entities::<With<CardPanel>>(&mut app).len(), 1, "and fills its spot");
 }
 
 /// A right click on the top card of a Trash pile reads it and leaves the look as it was, and a left
@@ -4462,7 +2969,7 @@ fn the_trash_look_switches_by_its_button() {
     let pile = trash_pile(&mut app, Whose::Mine);
     activate(&mut app, pile);
     for (from, to, label, want) in [
-        (Whose::Mine, Whose::Bots, "The bot's trash (2)", &board.opp.trash),
+        (Whose::Mine, Whose::Bots, "The AI's trash (2)", &board.opp.trash),
         (Whose::Bots, Whose::Mine, "Your trash (3)", &board.me.trash),
     ] {
         let open = looks(&mut app);
@@ -4648,61 +3155,8 @@ fn window_buttons(app: &mut App) -> Vec<Entity> {
         .collect()
 }
 
-/// At Mr. 3's search, in every window shape and with each combination of open panels, the window
-/// lies inside the table, below the bottoms of the tools button, the turn chip and the Log button,
-/// beside the open panels and not over them, and a click on the tools button or the Log button
-/// still reaches it.
-#[test]
-fn the_window_covers_the_table_below_its_buttons() {
-    for shape in [SMALLEST].into_iter().chain(OTHER_SHAPES) {
-        let dir = TempDir::new("window-place");
-        let mut app = searching_in(&dir.0, shape, 5, CROSS_GUILD_TOP, pickable);
-        for (tools, log) in [(false, false), (true, false), (false, true), (true, true)] {
-            if play(&app).tools_open != tools {
-                send(&mut app, UiCommand::ToggleTools);
-            }
-            if play(&app).log_open != log {
-                send(&mut app, UiCommand::ToggleLog);
-            }
-            updates(&mut app, 4);
-            let at = format!("{:?} tools {tools} log {log}", shape.0);
-            let (table, window) = (table_rect(&mut app), rect_of::<PopUpWindow>(&mut app));
-            assert!(inside(table, window), "{at}: the window {window:?} leaves the table {table:?}");
-            let inset = (WINDOW_INSET * shape.scale()).round();
-            assert!(
-                (window.min.x - table.min.x - inset).abs() <= 0.5
-                    && (table.max.x - window.max.x - inset).abs() <= 0.5
-                    && (table.max.y - window.max.y - inset).abs() <= 0.5,
-                "{at}: {inset} inside the table's edges: {window:?} in {table:?}"
-            );
-            let lowest = [
-                rect_of::<ToolsButton>(&mut app).max.y,
-                rect_of::<TurnChip>(&mut app).max.y,
-                rect_of::<LogButton>(&mut app).max.y,
-            ]
-            .into_iter()
-            .fold(f32::MIN, f32::max);
-            assert!(
-                (window.min.y - lowest - inset).abs() <= 0.5,
-                "{at}: the window at {} is {inset} under the lowest button, which ends at {lowest}",
-                window.min.y
-            );
-            for panel in entities::<Or<(With<ToolsPanel>, With<SidePanel>)>>(&mut app) {
-                assert!(!overlap(window, rect(&app, panel)), "{at}: the window covers a panel");
-            }
-            for button in [
-                one::<ToolsButton>(&mut app),
-                one::<LogButton>(&mut app),
-            ] {
-                let center = rect(&app, button).center();
-                assert!(reaches(&mut app, center, button), "{at}: a button is out of reach");
-            }
-        }
-    }
-}
-
-/// A failed save adds the "Not saved" chip, which can wrap the header onto a third row: the window
-/// still starts `WINDOW_INSET` under the lowest of them, and the chip shows whole above it.
+/// A failed save adds the "Not saved" chip to the question, in the right part. The window covers the mats' side
+/// of the table only, so the chip and its words show whole and nothing of the window lies over them.
 #[test]
 fn the_window_clears_the_not_saved_chip() {
     let dir = TempDir::new("window-not-saved");
@@ -4713,26 +3167,17 @@ fn the_window_clears_the_not_saved_chip() {
     updates(&mut app, 4);
     let chip = one::<optcg_app::NotSavedChip>(&mut app);
     let window = rect_of::<PopUpWindow>(&mut app);
-    let lowest = [
-        rect(&app, chip).max.y,
-        rect_of::<ToolsButton>(&mut app).max.y,
-        rect_of::<TurnChip>(&mut app).max.y,
-        rect_of::<LogButton>(&mut app).max.y,
-    ]
-    .into_iter()
-    .fold(f32::MIN, f32::max);
+    let (right, question) = (rect_of::<RightPart>(&mut app), rect_of::<Banner>(&mut app));
     assert!(whole(&app, chip), "the chip shows whole");
-    assert!(
-        (window.min.y - lowest - WINDOW_INSET).abs() <= 0.5,
-        "the window at {} is {WINDOW_INSET} under the chip row ending at {lowest}",
-        window.min.y
-    );
+    assert!(inside(right, rect(&app, chip)) && inside(question, rect(&app, chip)), "the chip is in the question, in the right part");
+    assert!(!overlap(window, rect(&app, chip)), "the window {window:?} lies over the chip {:?}", rect(&app, chip));
+    assert!(!overlap(window, question), "the window {window:?} lies over the question {question:?}");
 }
 
-/// At 1280×800 with the tools menu and the Log open, the title, the buttons and the first row of
+/// At 1280×800 with Tools open, the title, the buttons and the first row of
 /// cards show whole in the window, and scrolling to the end shows the last card whole.
 #[test]
-fn the_window_fits_with_both_panels_open() {
+fn the_window_fits_with_tools_open() {
     let dir = TempDir::new("window-fits");
     let mut app = searching(&dir.0, 5, |app| {
         app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
@@ -4747,11 +3192,10 @@ fn the_window_fits_with_both_panels_open() {
         assert!(whole(&app, b) && inside(window, rect(&app, b)), "a button shows whole");
     }
     let list = one::<PopUpCards>(&mut app);
-    // Five cards to a row: their widths and four gaps of 8 points fit in the list less its 4-point
-    // edges.
+    // Four cards to a row: their widths and three gaps of 8 points fit in the list less its 4-point edges.
     let inner = rect(&app, list).width() - 2.0 * 4.0;
-    let five = 5.0 * POPUP_CARD.0 + 4.0 * 8.0;
-    assert!(inner >= five - 0.5, "the list holds {inner} points of a row, five cards need {five}");
+    let four = 4.0 * POPUP_CARD.0 + 3.0 * 8.0;
+    assert!(inner >= four - 0.5, "the list holds {inner} points of a row, four cards need {four}");
     let cards = cards_under(&mut app, list);
     assert_eq!(cards.len(), 4);
     let first_row = cards[0].3.center().y;
@@ -4907,66 +3351,6 @@ fn the_trigger_window_shows_the_card_large_with_its_text() {
     }
 }
 
-/// Hide (ruling R62), at Mr. 3's search in every window shape, with each combination of open
-/// panels and two sizes of hand: the bar lies inside the right margin at End turn's place, its
-/// bottom at the table's bottom, over no card of either mat or either hand, its words show whole,
-/// and a real click reaches it.
-#[test]
-fn the_bar_sits_at_the_foot_of_the_table() {
-    let mut checked = 0;
-    for shape in [SMALLEST].into_iter().chain(OTHER_SHAPES) {
-        for hand in [5, 9] {
-            let dir = TempDir::new("bar-place");
-            let mut app = searching_in(&dir.0, shape, hand, CROSS_GUILD_TOP, pickable);
-            let button = one::<HideButton>(&mut app);
-            activate(&mut app, button);
-            for (tools, log) in [(false, false), (true, false), (false, true), (true, true)] {
-                if play(&app).tools_open != tools {
-                    send(&mut app, UiCommand::ToggleTools);
-                }
-                if play(&app).log_open != log {
-                    send(&mut app, UiCommand::ToggleLog);
-                }
-                updates(&mut app, 4);
-                let at = format!("{:?} hand {hand} tools {tools} log {log}", shape.0);
-                assert!(entities::<With<PopUpWindow>>(&mut app).is_empty(), "{at}: no window");
-                let (table, bar) = (table_rect(&mut app), rect_of::<PopUpBar>(&mut app));
-                let margin = rect_of::<RightMargin>(&mut app);
-                assert!(inside(margin, bar), "{at}: the bar {bar:?} leaves the right margin {margin:?}");
-                assert!(
-                    (table.max.y - bar.max.y).abs() <= 8.0,
-                    "{at}: the bar {bar:?} is at the foot of the table {table:?}"
-                );
-                assert!(bar.height() <= 100.0 * shape.scale(), "{at}: the bar {bar:?} is a small button");
-                for card in entities::<With<CardNode>>(&mut app) {
-                    assert!(
-                        !overlap(bar, rect(&app, card)),
-                        "{at}: the bar {bar:?} covers a card at {:?}",
-                        rect(&app, card)
-                    );
-                }
-                let bar_entity = one::<PopUpBar>(&mut app);
-                let mut words = 0;
-                for text in entities::<With<Text>>(&mut app) {
-                    if under(&app, text, bar_entity) {
-                        words += 1;
-                        let r = rect(&app, text);
-                        assert!(
-                            whole(&app, text) && inside(bar, r),
-                            "{at}: the bar's words {r:?} show whole in {bar:?}"
-                        );
-                        assert!(r.width() >= 30.0, "{at}: the words {r:?} have room to read");
-                    }
-                }
-                assert_eq!(words, 2, "{at}: \"Show the window\" and the title");
-                assert!(reaches(&mut app, bar.center(), bar_entity), "{at}: the bar is out of reach");
-                checked += 1;
-            }
-        }
-    }
-    assert_eq!(checked, 32);
-}
-
 /// The scroll of the window's list.
 fn list_scroll(app: &mut App) -> f32 {
     let list = one::<PopUpCards>(app);
@@ -5032,8 +3416,8 @@ fn click_hide(app: &mut App, at: &str) {
 }
 
 /// Hide is a button of the window that the mouse reaches, at every shape for a search, and for a
-/// trash pick and a [Trigger] with both panels open at 1280×800. Once it is pressed, the cards of
-/// my hand, which the window covered, are reached.
+/// trash pick and a [Trigger] with Tools open at 1280×800. The window leaves my hand free, before and after it is
+/// pressed.
 #[test]
 fn the_hide_button_is_pressed_with_the_mouse() {
     for shape in [SMALLEST].into_iter().chain(OTHER_SHAPES) {
@@ -5042,19 +3426,20 @@ fn the_hide_button_is_pressed_with_the_mouse() {
         // The board is drawn again after each click, so the card is found again each time.
         let hand_card = |app: &mut App| {
             let hand = one::<MyHand>(app);
-            // The last card of a fanned hand shows whole.
-            let cards: Vec<Entity> = entities::<With<CardNode>>(app)
+            // The last card of a fanned hand: the strip that takes the pointer.
+            let strips: Vec<Entity> = entities::<With<CardNode>>(app)
                 .into_iter()
                 .filter(|&c| under(app, c, hand))
+                .filter_map(|c| app.world().get::<ChildOf>(c).map(|p| p.parent()))
                 .collect();
-            let card = cards
+            let strip = strips
                 .into_iter()
                 .max_by(|&a, &b| rect(app, a).center().x.total_cmp(&rect(app, b).center().x))
                 .expect("a card of my hand");
-            (card, rect(app, card).center())
+            (strip, rect(app, strip).center())
         };
         let (card, middle) = hand_card(&mut app);
-        assert!(!reaches(&mut app, middle, card), "{:?}: the window covers my hand", shape.0);
+        assert!(reaches(&mut app, middle, card), "{:?}: the window leaves my hand free", shape.0);
         click_hide(&mut app, &format!("{:?} search", shape.0));
         let (card, middle) = hand_card(&mut app);
         assert!(reaches(&mut app, middle, card), "{:?}: my hand is reached under the bar", shape.0);
@@ -5081,13 +3466,14 @@ fn the_hide_button_is_pressed_with_the_mouse() {
     click_hide(&mut app, "trigger");
 }
 
-/// Every node of the replay bar lies inside the right margin and the bar, over no card of the
+/// Every node of the replay bar lies inside the bar, flat above the mats, over no card of the
 /// bot's hand or of the window, the bar is as tall as its content needs, and the pointer reaches
 /// each button and the slider.
 fn check_bar(app: &mut App, what: &str) {
     let bar = one::<ReplayBar>(app);
-    let (margin, bar_rect) = (rect_of::<RightMargin>(app), rect(app, bar));
-    assert!(inside(margin, bar_rect), "{what}: the bar {bar_rect:?} is in the margin {margin:?}");
+    let (bots, bar_rect) = (mat(app, Whose::Bots), rect(app, bar));
+    let margin = Rect::from_corners(Vec2::new(bots.min.x, 0.0), Vec2::new(bots.max.x, bots.min.y));
+    assert!(inside(margin, bar_rect), "{what}: the bar {bar_rect:?} lies flat above the mats {margin:?}");
     assert!(inside(WINDOW, bar_rect), "{what}");
     let nodes: Vec<Entity> = entities::<With<ComputedNode>>(app)
         .into_iter()
@@ -5143,14 +3529,11 @@ fn the_replay_bar_fits_and_stays_reachable() {
     check_bar(&mut app, "playing");
     send(&mut app, UiCommand::TogglePlaying);
     updates(&mut app, 3);
-    // The window's bar, after Hide, lies wholly above the replay bar.
+    // After Hide the window is one button in the panel, in the right part.
     send(&mut app, UiCommand::HidePopUp);
     updates(&mut app, 5);
     let hide = rect_of::<PopUpBar>(&mut app);
-    let bar = one::<ReplayBar>(&mut app);
-    let bar_rect = rect(&app, bar);
-    assert!(hide.max.y <= bar_rect.min.y + 0.5, "{hide:?} is above {bar_rect:?}");
-    assert!(inside(rect_of::<RightMargin>(&mut app), hide));
+    assert!(inside(rect_of::<RightPart>(&mut app), hide), "the window's button is in the right part");
     // The tallest bar, with the flag notice, still fits and leaves the bot's hand alone.
     play_mut(&mut app).replay.as_mut().expect("a replay").notice =
         Some("Flag saved in a new game file: 2026-12-06_12-00-00_buggy_user_rocks.json".to_owned());
@@ -5159,7 +3542,7 @@ fn the_replay_bar_fits_and_stays_reachable() {
     let tall = rect_of::<ReplayBar>(&mut app);
     assert!(tall.height() > paused.height(), "the notice made the bar taller");
     let hide = rect_of::<PopUpBar>(&mut app);
-    assert!(hide.max.y <= tall.min.y + 0.5, "{hide:?} is above {tall:?}");
+    assert!(!overlap(hide, tall), "the window's button {hide:?} is clear of the tall bar {tall:?}");
     // The same, with the window drawn, not hidden: its cards clear the tall bar.
     send(&mut app, UiCommand::ShowPopUp);
     updates(&mut app, 5);
@@ -5192,7 +3575,7 @@ fn a_big_trash_look_in_a_replay_clears_the_bar() {
     send(&mut app, UiCommand::ShowTrash(Some(Whose::Mine)));
     updates(&mut app, 5);
     let window = rect_of::<PopUpWindow>(&mut app);
-    let margin = rect_of::<RightMargin>(&mut app);
+    let margin = rect_of::<RightPart>(&mut app);
     assert!(window.max.x <= margin.min.x + 0.5, "{window:?} stops at the margin {margin:?}");
     let cards = |app: &mut App| {
         let lists = entities::<With<PopUpCards>>(app);
@@ -5223,7 +3606,7 @@ fn activate_board(dir: &std::path::Path, more: impl FnOnce(&mut App)) -> App {
 
 /// The Activate button in the spot that is filled, if it has one.
 fn spots_activate(app: &mut App) -> Option<Entity> {
-    let spot = one::<MoveSpot>(app);
+    let spot = one::<CardPanel>(app);
     let found: Vec<Entity> = entities::<With<OptionButton>>(app)
         .into_iter()
         .filter(|&e| under(app, e, spot))
@@ -5337,7 +3720,7 @@ fn a_click_on_the_spots_activate_plays_it_and_empties_the_spot() {
     click_at(&mut app, centre);
     assert_eq!(serial(&app), now + 1, "the click played the option");
     assert_eq!(play(&app).selected, None, "and emptied the spot");
-    assert!(entities::<With<MoveSpot>>(&mut app).is_empty(), "no spot is filled");
+    assert!(entities::<With<CardPanel>>(&mut app).is_empty(), "no spot is filled");
 
     // The Stage's own face selects it.
     let face = mat_box(&mut app, loguetown);
@@ -5373,7 +3756,7 @@ fn the_spot_stays_upright_for_a_rested_card() {
     click_at(&mut app, at);
     assert_eq!(play(&app).selected, Some(rested));
     let button = spots_activate(&mut app).expect("the rested Luffy can be activated");
-    let margin = one::<RightMargin>(&mut app);
+    let margin = one::<RightPart>(&mut app);
     let mut at = button;
     while at != margin {
         let turn = app.world().get::<UiTransform>(at).map(|t| t.rotation);
@@ -5386,59 +3769,4 @@ fn the_spot_stays_upright_for_a_rested_card() {
     let b = rect(&app, button);
     assert!(b.width() > b.height(), "the button {b:?} is wider than tall");
     assert!(reaches(&mut app, b.center(), button), "the mouse reaches the button");
-}
-
-/// The labels in the left margin, "You · Blackbeard" and "Bot · Buggy" with "(picked at random)"
-/// under it, stay inside the margin's 180 points with both panels open: a long name is cut with
-/// "…", and the note is no wider than the margin either.
-#[test]
-fn the_player_labels_fit_the_margin_with_both_panels_open() {
-    let dir = TempDir::new("labels-fit");
-    let mut app = built(&dir.0, |_| {}, |s| s.hand(Seat::P0, &[FILLER; 2]));
-    open_panels(&mut app);
-    let long = "A deck whose name goes on and on and on past the margin";
-    for (names, random) in [(["Blackbeard", "Buggy"], false), ([long, long], true), (["Blackbeard", "Buggy"], true)] {
-        {
-            let mut play = play_mut(&mut app);
-            play.setup.mine.name = names[0].to_owned();
-            play.setup.bots.name = names[1].to_owned();
-            play.at_random = AtRandom { mine: random, bots: random };
-            play.dirty = true;
-        }
-        updates(&mut app, 8);
-        let margin = rect_of::<LeftMargin>(&mut app);
-        assert!((margin.width() - 180.0).abs() < 1.0, "the margin is 180 wide with both panels open: {margin:?}");
-        for whose in [Whose::Mine, Whose::Bots] {
-            let mut q = app.world_mut().query::<(Entity, &PlayerLabel)>();
-            let label = q.iter(app.world()).find(|(_, l)| l.0 == whose).map(|(e, _)| e).expect("a label");
-            let mut texts = Vec::new();
-            let mut stack = vec![label];
-            while let Some(e) = stack.pop() {
-                if let Some(text) = app.world().get::<Text>(e) {
-                    texts.push((text.0.clone(), rect(&app, e)));
-                }
-                if let Some(children) = app.world().get::<Children>(e) {
-                    stack.extend(children.iter().rev());
-                }
-            }
-            let name = if whose == Whose::Mine { names[0] } else { names[1] };
-            let who = if whose == Whose::Mine { "You" } else { "Bot" };
-            assert_eq!(texts.len(), if random { 2 } else { 1 }, "{texts:?}");
-            for (words, at) in &texts {
-                assert!(
-                    at.min.x >= margin.min.x - 0.5 && at.max.x <= margin.max.x + 0.5,
-                    "{words:?} {at:?} stays in the margin {margin:?}"
-                );
-            }
-            let first = &texts[0].0;
-            if name == long {
-                assert!(first.ends_with('\u{2026}') && first.starts_with(&format!("{who} · A deck")), "{first}");
-            } else {
-                assert_eq!(first, &format!("{who} · {name}"));
-            }
-            if random {
-                assert_eq!(texts[1].0, "(picked at random)");
-            }
-        }
-    }
 }

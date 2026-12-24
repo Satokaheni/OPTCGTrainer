@@ -265,7 +265,7 @@ impl Keyword {
             Keyword::RushCharacter => any_effect(|e| e.rush_characters),
             Keyword::DoubleAttack => any_effect(|e| e.gain_double_attack || e.double_attack),
             Keyword::Banish => any_effect(|e| e.gain_banish),
-            Keyword::Unblockable => any_effect(|e| e.gain_unblockable),
+            Keyword::Unblockable => any_effect(|e| e.gain_unblockable || e.unblockable),
             Keyword::Trigger => any_proc(|p| p.trigger),
             Keyword::OnPlay => any_proc(|p| p.on_play),
             Keyword::WhenAttacking => any_proc(|p| p.on_attack),

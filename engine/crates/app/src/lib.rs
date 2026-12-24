@@ -8,7 +8,7 @@ mod board_ui;
 mod buttons;
 mod card;
 mod card_grid;
-mod center;
+mod card_panel;
 mod commands;
 mod deck_edit;
 mod deck_find;
@@ -17,13 +17,15 @@ mod don;
 mod driver;
 mod dropdown;
 mod flag;
+mod frame;
+mod hands;
 mod home;
 mod mat;
-mod moves;
 mod panel;
 mod past_games;
 mod picks;
 mod popup;
+mod question;
 #[cfg(feature = "positions")]
 mod positions;
 mod printed_text;
@@ -49,10 +51,9 @@ use optcg_play::decks::{DeckChoice, deck_choices};
 
 pub use arrange::{PutBackButton, PutBackCard, reorder};
 pub use arrow::AttackArrow;
-pub use board_ui::{
-    BoardPlugin, BoardRoot, BotHand, CardBack, KnownCard, LeftMargin, MyHand, PlayerLabel, RightMargin,
-    SIDE_PANEL, TOOLS_PANEL, UiPlugin, rebuild_board,
-};
+pub use board_ui::{BoardPlugin, BoardRoot, PlayerLabel, TableScale, UiPlugin, rebuild_board};
+pub use frame::{EmptyPlace, LeftPart, Mats, RightPart};
+pub use hands::{BotHand, CardBack, KnownCard, MyHand};
 pub use buttons::{EndTurnButton, OptionButton, SendPicks};
 pub use card_grid::{
     CardGrid, DeckRowCard, EmptyNote, FullSize, GridCard, GridRow, GridView, LeaderCard, MarkedCard, Pending, RightDown, Ribbon, StepButton,
@@ -71,19 +72,21 @@ pub use printed_text::Printed;
 pub use card::{
     AttachedDon, BANNER_CARD, CardNode, Faded, Filled, POPUP_CARD, Status, StatusBadge, TRIGGER_CARD, TuckedDon,
 };
-pub use center::{Banner, BannerCard, BannerScroll, PromptButtons, PromptLines, StepText};
-pub use commands::{AtRandom, Play, Pointed, SaveProblem, Seeds, StartNotice, UiCommand, Whose};
+pub use question::{
+    Banner, BannerCard, BannerScroll, DontPlayButton, NotSavedChip, PlayAnywayButton, PromptButtons, PromptLines, StepText, WarningText,
+};
+pub use commands::{AtRandom, Play, Pointed, SaveProblem, Seeds, StartNotice, UiCommand, Warned, Whose};
 pub use don::{ChosenDon, CostWords, DonTarget, HeldDon};
 pub use driver::BotSpeed;
 pub use flag::{FlagDialog, keys};
 pub use mat::{CostDon, DeckPile, DonDeckPile, LifeCard, Mat, TrashPile, Zone, ZoneName};
-pub use moves::{DonGive, DonMinus, DonPicker, DonPlus, MoveSpot, SpotArea, SpotName};
+pub use card_panel::{CardPanel, DonGive, DonMinus, DonPicker, DonPlus, PanelName, PanelPicture};
 pub use popup::{
     ConfirmButton, DontUseTrigger, FlowLine, HideButton, NoneButton, PopUpBar, PopUpCards, PopUpTitle, PopUpWindow,
     StepsLine, UseTrigger, WINDOW_INSET, Window,
 };
-pub use panel::{HiddenLists, LogButton, LogLineNode, LogList, LogSection, SidePanel, sync_log};
-pub use tools::{NotSavedChip, ReplayChip, ToolsButton, ToolsPanel, TurnChip};
+pub use panel::{HiddenLists, LogLineNode, LogList, LogSection, sync_log};
+pub use tools::{ConcedeButton, ReplayChip, SeedLine, ToolsButton, ToolsPanel, TurnChip};
 pub use reader::CardReader;
 pub use replay::{
     CloseReplayButton, MoveCounter, OlderRulesNote, PlayFromHereButton, ReplayBar, ReplaySlider,
@@ -209,6 +212,8 @@ pub enum Until {
     PutBack(usize),
     /// An effect asks me to choose cards.
     EffectStep,
+    /// A window of this kind is up for me to decide.
+    Window(optcg_play::popup::PopUpKind),
     /// I am asked whether to use a Life card's [Trigger].
     Trigger,
     /// I decide, and a card on my mat can be activated.
@@ -257,9 +262,18 @@ pub struct Library {
     pub db: Arc<CardDb>,
     pub decks: Vec<DeckChoice>,
     pub playtests_dir: PathBuf,
+    /// The folder that holds `data/`, `decks/` and `engine/`.
+    pub root: PathBuf,
+    printed: std::sync::OnceLock<Printed>,
 }
 
 impl Library {
+    /// The printed words of the cards, read from `data/` the first time they are asked for: the playing page's
+    /// cards carry no text of their own.
+    pub fn printed(&self) -> &Printed {
+        self.printed.get_or_init(|| Printed::load(&self.root))
+    }
+
     /// The card sets, the decks in `decks/` and the playtests folder `engine/playtests`, under
     /// `root`. The current set loads on one thread and, on another, the set each saved game in
     /// the playtests folder needs, so a start page with old games doesn't wait for them one
@@ -285,6 +299,8 @@ impl Library {
             sets,
             db,
             playtests_dir,
+            root: root.to_owned(),
+            printed: std::sync::OnceLock::new(),
         })
     }
 }

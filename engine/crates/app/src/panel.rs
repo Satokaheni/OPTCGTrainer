@@ -1,6 +1,5 @@
-//! The side panel at the window's right edge, open while the Log is open or Show everything is on:
-//! Show everything's hidden lists over the Log. The Log is kept across redraws and keeps its scroll
-//! (ruling R57).
+//! The log and Show everything's hidden lists, in the right part's panel. The log is always there
+//! unless Tools are open, and is kept across redraws, so it keeps its scroll.
 
 use bevy::prelude::*;
 use bevy::ui_widgets::{
@@ -9,48 +8,11 @@ use bevy::ui_widgets::{
 use optcg_play::board::{CardBox, Hidden};
 use optcg_play::log::{LogKind, LogLine, collapse_repeats, counted, simple_log, visible_log};
 
-use crate::{Play, UiCommand};
+use crate::Play;
 use crate::style::{self, Look};
 
-/// The button at the top right of the right margin that opens and closes the Log.
-#[derive(Component)]
-pub struct LogButton;
-
-/// The panel at the window's right edge, while the Log is open or Show everything is on.
-#[derive(Component)]
-pub struct SidePanel;
-
-/// The Log button, chosen while the Log is open.
-pub(crate) fn log_button(open: bool) -> impl Bundle {
-    (
-        LogButton,
-        style::small_button("Log", if open { Look::Chosen } else { Look::Plain }),
-        observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-            out.write(UiCommand::ToggleLog);
-        }),
-    )
-}
-
-/// The side panel's own node, `width` points wide. Its parts are spawned as they are wanted.
-pub(crate) fn side_panel(width: f32) -> impl Bundle {
-    (
-        SidePanel,
-        Node {
-            width: px(width),
-            flex_shrink: 0.0,
-            min_height: px(0),
-            flex_direction: FlexDirection::Column,
-            overflow: Overflow::clip(),
-            padding: UiRect::all(px(8)),
-            row_gap: px(6),
-            ..default()
-        },
-        BackgroundColor(style::PANEL),
-    )
-}
-
-/// Show everything's lists of hidden cards, at the top of the side panel over the Log (rulings R55
-/// and R57). They exist only while Show everything is on.
+/// Show everything's lists of hidden cards, over the log in the panel. They show only while Show
+/// everything is on.
 #[derive(Component)]
 pub struct HiddenLists;
 
@@ -74,8 +36,8 @@ pub(crate) fn hidden_cards(c: &mut ChildSpawnerCommands, hidden: &Hidden) {
     for (title, cards) in [
         ("Your deck", &hidden.my_deck),
         ("Your Life", &hidden.my_life),
-        ("The bot's deck", &hidden.opp_deck),
-        ("The bot's Life", &hidden.opp_life),
+        ("The AI's deck", &hidden.opp_deck),
+        ("The AI's Life", &hidden.opp_life),
     ] {
         c.spawn(Node::default()).with_children(|l| {
             l.spawn(style::text(
@@ -187,6 +149,9 @@ pub(crate) fn hide_idle_scrollbars(
 #[derive(Component)]
 pub struct LogSection;
 
+/// The least height of the log, in points: its title and three lines.
+pub(crate) const LOG_LEAST: f32 = 84.0;
+
 /// The scrolling list of log lines.
 #[derive(Component, Default)]
 pub struct LogList {
@@ -218,7 +183,8 @@ pub(crate) fn spawn_log_section(p: &mut ChildSpawnerCommands) {
         LogSection,
         Node {
             flex_grow: 1.0,
-            min_height: px(0),
+            // The log keeps room for its title and three lines when a card is shown above it.
+            min_height: px(LOG_LEAST),
             flex_direction: FlexDirection::Column,
             row_gap: px(4),
             ..default()
@@ -352,7 +318,12 @@ fn marker(line: &LogLine) -> Color {
 }
 
 fn log_line(l: &mut ChildSpawnerCommands, line: &LogLine, n: usize) -> Entity {
+    // A saved game's line of the AI's choice begins "Bot: "; the file keeps it, the page says "AI: ".
     let text = counted(line, n);
+    let text = match text.strip_prefix("Bot: ") {
+        Some(rest) if line.kind == LogKind::BotChoice => format!("AI: {rest}"),
+        _ => text,
+    };
     if line.text.starts_with("Turn ") && line.text.contains(" began") {
         return l
             .spawn((

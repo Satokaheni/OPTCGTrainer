@@ -312,11 +312,14 @@ impl Game {
         if self.cant_rest(uid) {
             return why("cant_rest", format!("{name} can't be rested, so it can't block."));
         }
+        if c.lose_blocker {
+            return why("lose_blocker", format!("{name} can't activate [Blocker] this turn."));
+        }
         if !has_blocker(self, uid) {
             return why("no_blocker", format!("{name} has no [Blocker]."));
         }
         if let Some(attacker) = self.attacker()
-            && (self.card(attacker).unblockable || self.card(attacker).unblockable_battle)
+            && crate::keywords::unblockable(self, attacker)
         {
             return why("unblockable", "The attacker can't be blocked.");
         }

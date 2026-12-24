@@ -184,6 +184,9 @@ pub struct MatchCtx<'a> {
     /// pick with that pick, gives this recorded decision (D069). False unless asked at a
     /// `WholeDecision` of a game with such a card.
     pub sim_line: bool,
+    /// The ability the effect resolving in that same game on the sim's cards belongs to, where it ran one: the recording
+    /// doesn't number it (`opened_by_a_card_that_follows_its_words`).
+    pub sim_action: Option<u8>,
     /// D053: the same game with the sim's reading of "if you have a [name]", played from before the last
     /// pick, gives the recorded decision. Asked only after the gap search has failed.
     pub names_line: bool,
@@ -254,6 +257,7 @@ pub const MATCHERS: &[(&str, Matcher)] = &[
     ("D069", crate::by_text::d069),
     ("D075", d075),
     ("D076", d076),
+    ("D077", d077),
     ("D073", crate::by_text::d073),
     ("D074", crate::by_text::d074),
     ("D053", crate::by_text::d053),
@@ -627,7 +631,7 @@ pub(crate) fn find_card<'a>(table: &'a Value, uid: i64, areas: &[&'static str]) 
 }
 
 /// What the card's effect data says: a set has no card text, so nothing here may read it.
-fn actions_of<'a>(db: &'a CardDb, id: &str) -> &'a [optcg_cards::v3::Action] {
+pub(crate) fn actions_of<'a>(db: &'a CardDb, id: &str) -> &'a [optcg_cards::v3::Action] {
     db.idx(id).map_or(&[], |i| &db.def(i).actions)
 }
 
@@ -1079,7 +1083,7 @@ fn place_trigger_at(trash: &[Value], with: &[Uid], end: usize) -> usize {
 
 /// Whether a passive of a Character is in force, as far as the table shows: the Character isn't
 /// negated (a `temp` effect is kept) and its owner's Leader has the type or name it asks for.
-fn passive_in_force(db: &CardDb, action: &optcg_cards::v3::Action, negated: bool, leader_id: &str) -> bool {
+pub(crate) fn passive_in_force(db: &CardDb, action: &optcg_cards::v3::Action, negated: bool, leader_id: &str) -> bool {
     let p = &action.proc;
     let leader = db.idx(leader_id).map(|i| db.def(i));
     !(negated && !action.temp)
@@ -1514,6 +1518,56 @@ fn d075(ctx: &MatchCtx) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
+// D077 A passive [Unblockable] is read at the Block Step, the sim reads it at the declaration -----------------
+
+/// At the Block Step one side lists no Blocker and the other lists exactly the defender's ready Blockers, and the attacker
+/// has a passive [Unblockable] with a condition that can change between the declaration, where the sim read it once,
+/// and the Block Step, where the engine reads it (power, DON!!). An [Unblockable] with no condition (Hancock, Morley,
+/// Yamato, Onigumo) can't differ, so a difference with one is the engine's fault and stays one. The engine's own list
+/// must agree with its live reading: it lists all the ready Blockers or none.
+fn d077(ctx: &MatchCtx) -> bool {
+    let action = match &ctx.site {
+        Site::EngineExtra { action } | Site::RecordedExtra { action } => *action,
+        _ => return false,
+    };
+    let t = ctx.recorded_table;
+    if kind_of(action) != "click" || !t["phase"].as_str().is_some_and(|p| p.contains("Blocker")) {
+        return false;
+    }
+    let Some(attacker) = t["attacker"].as_i64().or_else(|| ctx.engine_table["attacker"].as_i64()) else { return false };
+    let Some((_, _, card)) = [t, ctx.engine_table].into_iter().find_map(|table| find_card(table, attacker, &FIELD)) else { return false };
+    // The passive's own condition, read from the recorded table at the Block Step as the engine reads it live: the
+    // attacker's power against its threshold, its given DON!! against `DonX`. The engine listing every ready Blocker
+    // contradicts a reading that is on; the engine listing none contradicts one that is off.
+    let (mut changes, mut on) = (false, false);
+    if let Some(id) = card["id"].as_str() {
+        for a in actions_of(ctx.db, id).iter().filter(|a| a.proc.passive && a.steps.first().is_some_and(|s| s.effect.unblockable)) {
+            let power_ok = a.proc.power_x_or_more == 0 || card["power"].as_i64().is_some_and(|n| n >= i64::from(a.proc.power_x_or_more));
+            let don_ok = a.proc.don_x == 0 || card["don"].as_i64().is_some_and(|n| n >= i64::from(a.proc.don_x));
+            changes |= a.proc.power_x_or_more > 0 || a.proc.don_x > 0;
+            on |= power_ok && don_ok;
+        }
+    }
+    if !changes {
+        return false;
+    }
+    // The ready Blockers by the recorded table: the defender's active Characters with a [Blocker] passive in force.
+    let Some((seat, _, _)) = find_card(t, attacker, &FIELD) else { return false };
+    let ready: std::collections::BTreeSet<i64> = cards(t, 1 - seat, "characters")
+        .into_iter()
+        .filter(|c| c["rested"] != true && crate::by_text::has_blocker_passive_in_force(ctx, c, 1 - seat))
+        .filter_map(card_uid)
+        .collect();
+    let recorded: std::collections::BTreeSet<i64> = ctx.rec.moves[ctx.index]
+        .actions
+        .iter()
+        .filter(|a| kind_of(a) == "click")
+        .filter_map(|a| a["card"].as_i64())
+        .collect();
+    let engine: std::collections::BTreeSet<i64> = ctx.engine_options.iter().filter_map(|a| if let optcg_core::Action::Pick(u) = a { Some(i64::from(*u)) } else { None }).collect();
+    (recorded.is_empty() && engine == ready && !ready.is_empty() && !on) || (engine.is_empty() && recorded == ready && !ready.is_empty() && on)
+}
+
 // D076 An Event whose condition the Leader fails: the sim doesn't pay it, the engine does
 
 /// The Leader of the recorded table lacks the type an Event's [Main] asks for. Two shapes of the data. (1) The first
@@ -1930,6 +1984,21 @@ fn own_hand_price(db: &CardDb, id: &str) -> bool {
     })
 }
 
+/// A card whose replacement for its owner's Characters ("If your Character ... would be removed ... instead") has a price of
+/// cards from the hand, found by its data as the own ones are (OP15-090 Perona: "trash 1 card from your hand instead").
+fn ally_hand_price(db: &CardDb, id: &str) -> bool {
+    actions_of(db, id).iter().any(|a| {
+        let p = &a.proc;
+        let ally = p.pre_ally_trash
+            || p.pre_ally_bounce
+            || p.pre_ally_deck_bottom
+            || p.pre_ally_send_to_top_life
+            || p.pre_ally_send_to_bottom_life
+            || p.pre_ally_ko_effect_only;
+        ally && a.steps.first().and_then(|s| s.targets.first()).is_some_and(|t| t.hand_card && t.friendly_only)
+    })
+}
+
 /// How many hand cards the first step of the card's replacement asks for.
 fn replacement_cost(db: &CardDb, id: &str) -> usize {
     actions_of(db, id)
@@ -1958,7 +2027,7 @@ fn d016(ctx: &MatchCtx) -> bool {
     let ended_by_cancel = chosen_of(&ctx.rec.moves[last]).is_some_and(|a| is_button(a, "Cancel"));
     let own = card["id"].as_str().is_some_and(|id| own_hand_price(ctx.db, id));
     let hand_short = card["id"].as_str().is_some_and(|id| {
-        (D016_CARDS.contains(&id) || own) && list(ctx.recorded_table, seat, "hand").len() < replacement_cost(ctx.db, id)
+        (D016_CARDS.contains(&id) || own || ally_hand_price(ctx.db, id)) && list(ctx.recorded_table, seat, "hand").len() < replacement_cost(ctx.db, id)
     }) && (own || covered_waiting(ctx, saver, seat) > 0);
     let nothing_to_rest = card["id"].as_str().is_some_and(|id| no_card_to_rest(ctx, seat, id));
     (hand_short || nothing_to_rest) && remover == Some(1 - seat) && ended_by_cancel
@@ -2455,14 +2524,14 @@ fn d025_situation(ctx: &MatchCtx, action: &Value) -> bool {
 // D028 A price in DON!! is paid in full: the sim's Select button after the first DON!!
 
 /// The recording lists the button the sim shows once nothing is left to pick for a "DON!! -N" price
-/// (`SelectAttachedDon`, or `SelectOptionalReturnDon`) while the engine's price asks for the rest
+/// (`SelectAttachedDon`) while the engine's price asks for the rest
 /// of its DON!!. The same entry stops a replay that presses it. It reads the sim's own conditions
 /// (`PopulateV3Choice` 33142 to 33163): a price with full targets shows the button only when it has
 /// no way out (a DON!! was returned, or the step says `NoCancel`) and none of the DON!! it scans is
 /// left, and a price that is only required shows it whenever targets remain.
 fn d028(ctx: &MatchCtx) -> bool {
     let Site::RecordedExtra { action } = &ctx.site else { return false };
-    (is_button(action, "SelectAttachedDon") || is_button(action, "SelectOptionalReturnDon"))
+    is_button(action, "SelectAttachedDon")
         && step_with_don_minus(ctx)
         && ctx.engine_table["effect"] == ctx.recorded_table["effect"]
         && d028_button_shows(ctx)
@@ -2801,7 +2870,16 @@ fn d039_cannot_pay(db: &CardDb, id: &str, t: &Value, seat: usize) -> bool {
     let given: u64 = ["leader", "characters"].iter().flat_map(|z| cards(t, seat, z)).map(|c| c["don"].as_u64().unwrap_or(0)).sum();
     let (d, e) = (&step.details, &step.effect);
     let rest_target = step.targets.first().filter(|x| e.rest && x.friendly_only && x.active_only && !x.only_names.is_empty());
-    d.available_don > 0 && e.don_tap > 0 && active < u64::from(d.available_don)
+    // "Rest 2 of your cards instead" (OP15-035 Laboon, OP16-033 Morley): the active cards of the owner's Leader, Stage and
+    // Characters plus the active DON!! number fewer than the step asks.
+    let rest_cards = step.targets.first().filter(|x| e.rest && x.friendly_only && x.active_only && x.don_area_card && x.only_names.is_empty());
+    let top_face_up_cards = cards(t, seat, "life").iter().take_while(|c| c["face_up"] != true).count();
+    d.facedown_life > 0 && top_face_up_cards < usize::from(d.facedown_life)
+        || rest_cards.is_some_and(|x| {
+            let standing = ["leader", "stage", "characters"].iter().flat_map(|z| cards(t, seat, z)).filter(|c| c["rested"] == false).count() as u64;
+            standing + active < u64::from(x.target_count)
+        })
+        || d.available_don > 0 && e.don_tap > 0 && active < u64::from(d.available_don)
         || e.don_minus > 0 && active + rested + given == 0
         || d.trash_x_or_more > 0 && list(t, seat, "trash").len() < usize::from(d.trash_x_or_more)
         || d.life_x_or_more > 0 && list(t, seat, "life").len() < usize::from(d.life_x_or_more)

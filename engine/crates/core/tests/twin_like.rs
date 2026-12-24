@@ -12,6 +12,8 @@ mod wave4_decks;
 mod wave5_decks;
 #[path = "common/wave6_decks.rs"]
 mod wave6_decks;
+#[path = "common/wave7_decks.rs"]
+mod wave7_decks;
 #[path = "common/legacy1_decks.rs"]
 mod legacy1_decks;
 
@@ -354,6 +356,17 @@ fn like_cards_can_not_be_told_apart_by_the_other_seat_in_wave_6_decks() {
     let games = std::env::var("TWIN_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     let t = run(games, wave6_decks::decks);
     println!("wave 6 decks: games {} twins {} moves compared {} kinds {:?}", t.games, t.twins, t.moves, t.kinds);
+    assert!(t.twins > 100, "{} twins", t.twins);
+    assert!(t.failures.is_empty(), "{} failures, the first:\n{}", t.failures.len(), t.failures.join("\n"));
+}
+
+/// The same twins in decks full of the cards wave 7 freed (and waves 5 and 6), and the Leaders of the waves in half of
+/// them.
+#[test]
+fn like_cards_can_not_be_told_apart_by_the_other_seat_in_wave_7_decks() {
+    let games = std::env::var("TWIN_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+    let t = run(games, wave7_decks::decks);
+    println!("wave 7 decks: games {} twins {} moves compared {} kinds {:?}", t.games, t.twins, t.moves, t.kinds);
     assert!(t.twins > 100, "{} twins", t.twins);
     assert!(t.failures.is_empty(), "{} failures, the first:\n{}", t.failures.len(), t.failures.join("\n"));
 }
