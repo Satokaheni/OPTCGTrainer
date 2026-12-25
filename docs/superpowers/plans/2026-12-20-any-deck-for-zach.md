@@ -7,11 +7,11 @@ Written 2026-12-20, ninth update on 2026-12-25, early morning. It is in your app
 **In the ninth update (2026-12-25):**
 - **1,322 cards with effects,** 170 more. These come from the 2,400 sim games you allowed, together with the games we already had.
   - 87 of wave 7's 131 cards are unlocked.
-  - The other 83 are older cards that were close.
+  - The other 83 are older cards that were close. Gum-Gum Jet Gatling (OP03-072) is one: its [Trigger] reached its third game.
   - Every one was read against its printed card and the official answers first.
 - **Still locked from those games:**
   - 61 cards were used, but in fewer than the 3 games a card needs.
-  - 14 were never used: no game reached them.
+  - 14 were in games, but one of their abilities never went off.
   - OP09-039 and OP09-041 stay locked for their own reasons.
   - Usopp (OP10-081) still waits.
 - **K.O.s in the middle of an effect now follow the rules, as you chose.** When an effect K.O.s a Character and then goes on ("K.O. all other Characters. Then, ..."), the Character goes to the trash right at that step (rules 10-2-1-2 and 2-8-3).
@@ -20,7 +20,7 @@ Written 2026-12-20, ninth update on 2026-12-25, early morning. It is in your app
   - When a step has "would be K.O.'d, instead" effects, they are all settled before any of that step's Characters move.
   - The sim keeps the K.O.'d Characters on the field until the effect ends. The replay test allows for that difference (D083).
   - In 2 of the 7,426 sim games, Special Hollow (EB05-049) K.O.'d a Character (Perona EB03-045 in one, Oars OP06-083 in the other), and the sim then let its "+4000 power" go to that same K.O.'d card. The rules don't allow it, so those 2 games count only up to that pick (D084, provisional).
-- **Thatch (OP08-045), as you ruled:** when your own effect K.O.s him, he is simply K.O.'d. Against your opponent's effects, he is trashed and you draw 1 instead.
+- **Thatch (OP08-045), as you ruled:** when your own effect K.O.s him, he is simply K.O.'d. Against your opponent's effects, he is trashed and you draw 1 instead, and in battle too (you kept that on 2026-12-25).
   - When he is K.O.'d in battle, he is also trashed with a draw, as the sim does.
   - His card isn't clear about battle, and no official answer covers it. Tell me if you want that changed.
 - **P-115's [Trigger]** now plays only a yellow Character, as printed. It used to offer any color.
@@ -58,7 +58,7 @@ Written 2026-12-20, ninth update on 2026-12-25, early morning. It is in your app
 - **Each of the 210 was compared with its printed text and the official answers.** Four do a little less than their card in rare moments (EB04-060, OP16-068, OP12-024, OP07-112); they get corrected later.
 - **Repairs the new games showed:** among them a real engine fault, where a Leader's power from the start of the game lasted into the first turn (EB04-001).
 - **An older-format Event whose price can't be paid can still be used,** as the official answers say: it goes to the trash and nothing happens.
-- **Still locked:** Usopp OP10-081 (the sim trashes 1 card from the deck where his card says 2) and Trouble Archipelago OP03-072 (its [Trigger] needs one more sim game). 44 more cards reached the bar only when all games were counted together; they come after their comparison with the print.
+- **Still locked:** Usopp OP10-081 (the sim trashes 1 card from the deck where his card says 2) and Gum-Gum Jet Gatling OP03-072 (its [Trigger] needs one more sim game). 44 more cards reached the bar only when all games were counted together; they come after their comparison with the print.
 - **Checked before it went in:** every test (the Python ones too), all 5,026 recorded sim games and 2,050 of older sim versions with nothing unexplained, 3,000 games that look for a hidden card being shown, and 1,200 random games with all 210 new cards.
 
 **In the fifth update (2026-12-21, evening):**

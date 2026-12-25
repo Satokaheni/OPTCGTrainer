@@ -1290,9 +1290,9 @@
     "cards": [
       "OP08-045"
     ],
-    "source": "Zach's ruling of 2026-12-24 (asked \"When your own effect K.O.s Thatch, does he trash and draw 1 instead?\": \"No, opponent only\"); the print \"If this Character would be removed from the field by your opponent's effect or K.O.'d\" is unclear for a battle K.O., and no official answer covers it; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 19004 (QueueUpPreKOAction, PreKO with OnlyOppActions, combat included)",
+    "source": "Zach's ruling of 2026-12-24 (asked \"When your own effect K.O.s Thatch, does he trash and draw 1 instead?\": \"No, opponent only\"); the print \"If this Character would be removed from the field by your opponent's effect or K.O.'d\" is unclear for a battle K.O., and no official answer covers it, so Zach kept the sim's reading on 2026-12-25 (\"Keep it\": a battle K.O. is replaced); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 19004 (QueueUpPreKOAction, PreKO with OnlyOppActions, combat included)",
     "date": "2026-12-24",
-    "status": "provisional"
+    "status": "approved"
   },
   {
     "id": "D083",
