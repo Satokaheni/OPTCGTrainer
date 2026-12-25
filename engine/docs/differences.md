@@ -853,7 +853,7 @@ Wave 7 adds ST14-014 Gum-Gum Giant Rifle ("If there is a Character with a cost o
 
 ## D084 The sim lets a later step of an effect pick a Character the same effect already K.O.'d
 
-- **Kind:** `left_rules`. **Status:** provisional (written 2026-12-25 after the review of the K.O. timing change, from the rules text, the sim's code and two recorded games; Zach has not looked at it yet). **Cards:** EB05-049 Special Hollow: "You may K.O. 1 of your {Thriller Bark Pirates} type Characters: Give up to 1 of your opponent's Characters -3 cost" or "+4000 power".
+- **Kind:** `left_rules`. **Status:** approved by Zach on 2026-12-25 (written the same day after the review of the K.O. timing change, from the rules text, the sim's code and two recorded games). Asked about these two picks, Zach answered: "That ruling is correct it should be a character still on the board or the leader who gets the +4000". **Cards:** EB05-049 Special Hollow: "You may K.O. 1 of your {Thriller Bark Pirates} type Characters: Give up to 1 of your opponent's Characters -3 cost" or "+4000 power".
 - **What the sim does.** The K.O. queue holds the K.O.'d Character on the field until the effect ends (D083), so the later step lists it, and the player may give the +4000 to the card that was just K.O.'d: old game 3386 at 77 (EB03-045 Perona) and rec6 run 2 game 72 at 66 (OP06-083 Oars).
 - **What the rules say.** CR 10-2-1-2 and 2-8-3: the K.O. puts the Character in its owner's trash when its step is done, and a card in the trash is not on the field for the next step.
 - **What the engine does.** It has the card in the trash and doesn't list it; the recorded pick is refused.

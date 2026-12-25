@@ -1319,8 +1319,8 @@
     "cards": [
       "EB05-049"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-2-1-2 (as an instruction, K.O. places the Character in its owner's trash) and 2-8-3 (text is carried out in order), so a Character the effect already K.O.'d can't be chosen by its later step; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 14815 (ResolvePendingKOs) and 14891 (ResolveAction), where the K.O.'d card stays on the field until the effect ends; recorded games old 3386 at 77 and rec6 run 2 game 72 at 66; reports/ko-timing-fix2.md",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-2-1-2 (as an instruction, K.O. places the Character in its owner's trash) and 2-8-3 (text is carried out in order), so a Character the effect already K.O.'d can't be chosen by its later step; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 14815 (ResolvePendingKOs) and 14891 (ResolveAction), where the K.O.'d card stays on the field until the effect ends; recorded games old 3386 at 77 and rec6 run 2 game 72 at 66; reports/ko-timing-fix2.md; confirmed by Zach on 2026-12-25 (\"That ruling is correct it should be a character still on the board or the leader who gets the +4000\")",
     "date": "2026-12-25",
-    "status": "provisional"
+    "status": "approved"
   }
 ]

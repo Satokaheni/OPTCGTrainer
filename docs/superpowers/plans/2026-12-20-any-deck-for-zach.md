@@ -19,7 +19,7 @@ Written 2026-12-20, ninth update on 2026-12-25, early morning. It is in your app
   - Its [On K.O.] effects still wait until the whole effect is done (rule 8-6-3, and the official answers for Perona and Oars).
   - When a step has "would be K.O.'d, instead" effects, they are all settled before any of that step's Characters move.
   - The sim keeps the K.O.'d Characters on the field until the effect ends. The replay test allows for that difference (D083).
-  - In 2 of the 7,426 sim games, Special Hollow (EB05-049) K.O.'d a Character (Perona EB03-045 in one, Oars OP06-083 in the other), and the sim then let its "+4000 power" go to that same K.O.'d card. The rules don't allow it, so those 2 games count only up to that pick (D084, provisional).
+  - In 2 of the 7,426 sim games, Special Hollow (EB05-049) K.O.'d a Character (Perona EB03-045 in one, Oars OP06-083 in the other), and the sim then let its "+4000 power" go to that same K.O.'d card. The rules don't allow it, so those 2 games count only up to that pick (D084). You confirmed on 2026-12-25: the +4000 goes to a Character still on the board or to the Leader.
 - **Thatch (OP08-045), as you ruled:** when your own effect K.O.s him, he is simply K.O.'d. Against your opponent's effects, he is trashed and you draw 1 instead, and in battle too (you kept that on 2026-12-25).
   - When he is K.O.'d in battle, he is also trashed with a draw, as the sim does.
   - His card isn't clear about battle, and no official answer covers it. Tell me if you want that changed.
