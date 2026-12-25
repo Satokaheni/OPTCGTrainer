@@ -1,8 +1,39 @@
 # Your decks on the board: what works, what needs you
 
-Written 2026-12-20, eighth update on 2026-12-24, late morning. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update8.tgz`, the older ones in `.engine-before-update7.tgz` and before.
+Written 2026-12-20, ninth update on 2026-12-25, early morning. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update9.tgz`, the older ones in `.engine-before-update8.tgz` and before.
 
 ## What's new
+
+**In the ninth update (2026-12-25):**
+- **1,322 cards with effects,** 170 more. These come from the 2,400 sim games you allowed, together with the games we already had.
+  - 87 of wave 7's 131 cards are unlocked.
+  - The other 83 are older cards that were close.
+  - Every one was read against its printed card and the official answers first.
+- **Still locked from those games:**
+  - 61 cards were used, but in fewer than the 3 games a card needs.
+  - 14 were never used: no game reached them.
+  - OP09-039 and OP09-041 stay locked for their own reasons.
+  - Usopp (OP10-081) still waits.
+- **K.O.s in the middle of an effect now follow the rules, as you chose.** When an effect K.O.s a Character and then goes on ("K.O. all other Characters. Then, ..."), the Character goes to the trash right at that step (rules 10-2-1-2 and 2-8-3).
+  - A later step of the same effect no longer sees it or offers it as a target, and the trash lies in the rules' order.
+  - Its [On K.O.] effects still wait until the whole effect is done (rule 8-6-3, and the official answers for Perona and Oars).
+  - When a step has "would be K.O.'d, instead" effects, they are all settled before any of that step's Characters move.
+  - The sim keeps the K.O.'d Characters on the field until the effect ends. The replay test allows for that difference (D083).
+  - In 2 of the 7,426 sim games, Special Hollow (EB05-049) K.O.'d a Character (Perona EB03-045 in one, Oars OP06-083 in the other), and the sim then let its "+4000 power" go to that same K.O.'d card. The rules don't allow it, so those 2 games count only up to that pick (D084, provisional).
+- **Thatch (OP08-045), as you ruled:** when your own effect K.O.s him, he is simply K.O.'d. Against your opponent's effects, he is trashed and you draw 1 instead.
+  - When he is K.O.'d in battle, he is also trashed with a draw, as the sim does.
+  - His card isn't clear about battle, and no official answer covers it. Tell me if you want that changed.
+- **P-115's [Trigger]** now plays only a yellow Character, as printed. It used to offer any color.
+- **Engine repairs the new games showed** (rare moments):
+  - An effect still waiting from a card that has since been K.O.'d no longer runs (rule 8-1-3-1-3).
+  - A waiting [Trigger] no longer holds back a "would be K.O.'d instead" effect (rule 8-1-3-4).
+  - When you decline Marco's (P-071) replacement, the trash now lies in the right order.
+  - Koby (OP11-001, still locked) is no longer offered with 2 or fewer cards in your trash, as the official answer says.
+- **Nine cards rest on a single sim game** (run 3, game 126, Kaido & Linlin's "K.O. all other Characters"): OP06-063, OP06-072, OP08-119, OP09-070, OP14-077, OP15-066, OP15-067, OP18-046 and ST34-001.
+  - In that game the sim asks a few extra clicks for Mr. 8 & Miss Monday's replacement, whose price the hand can't pay.
+  - Our engine keeps the rule that a replacement which can't be paid counts as no replacement (rule 8-1-3-4-5, and the official answers for Rockstar and Kyo).
+  - The excuse for that one game is narrow, and it is marked provisional.
+- **Checked before it went in:** every test (2,050 engine, 464 board, 50 and 180 Python), all 7,426 recorded sim games and 2,074 older ones (two older sim versions and the 24 human games) with nothing unexplained, 3,000 games checked for a hidden card being shown, 1,200 random games (600 with the 170 new cards, 600 with the 64 Events that can warn) with nothing stuck, 400 whole games played by clicks on the page with nothing stuck, your 8 saved games and 150 saves made by the eighth update, 1,500 games read for the K.O. order (836 K.O.s inside an effect: each card was in the trash before the effect went on, and no [On K.O.] began early), and a redraw still takes 2 to 3 ms on your Mac (a smooth screen needs under 33).
 
 **In the eighth update (2026-12-24, late morning):**
 - **The new playing page you approved.** Your hand sits in the left column, in one row. The AI's hand is at the top right. The panel on the right is always open: the question, the card you clicked with its moves as buttons, and the Log (the Tools take the Log's place while open). To attack, click your card, then one of its green targets: there is no Attack button. Windows (searches, a trash, [Trigger]) cover only the mats.
@@ -146,7 +177,7 @@ X Calibur (OP11-020) plays exactly as printed. Only our text file held the words
 ## Known, not fixed yet
 
 - **The page's memory grows by about 10 MB for each new game** you play in one sitting (Play again), so 100 games would add about 1 GB. Closing the app frees it. The cause isn't found yet.
-- **Small slips in the words we show** (the cards play right): Kalgara (OP08-098) and Jewelry Bonney (EB05-001) say "1" where the card says "up to 1"; Issho (OP14-021) says "Character or Stages"; Spandine (EB01-043) lists four types where the card says "a type including CP"; Namule says "the owner's deck" for your own deck; Fire Fist (OP05-019, OP15-020) says "1 of your Leaders"; Curly Dadan (OP02-005) still says "a cost of 1 or less" where the card says "a cost of 1". They come with the next round of cards.
+- **Small slips in the words we show** (the cards play right): Kalgara (OP08-098) and Jewelry Bonney (EB05-001) say "1" where the card says "up to 1"; Issho (OP14-021) says "Character or Stages"; Spandine (EB01-043) lists four types where the card says "a type including CP"; Namule says "the owner's deck" for your own deck; Fire Fist (OP05-019, OP15-020) says "1 of your Leaders"; Curly Dadan (OP02-005) still says "a cost of 1 or less" where the card says "a cost of 1"; Miyagi (OP08-031) says "your rested {Minks} Characters" where the card says "your {Minks} Characters". They come with the next round of cards.
 
 ## What nobody could check for you
 
@@ -156,5 +187,5 @@ X Calibur (OP11-020) plays exactly as printed. Only our text file held the words
 
 ## What comes next
 
-- **Unlocking wave 7's 131 cards** (and 340 more Standard cards that are built but not proven): new sim games, or another way; the ai training session has asked you which. Trouble Archipelago (OP03-072) needs one more sim game; new recordings need your word.
+- **The cards still locked** (44 of wave 7's 131, and the Standard cards that are built but not proven): the ones no game can reach stay locked for now, as you said. More sim games need your word.
 - **Your alternate card pictures,** one per card, Leaders included, come after the cards.

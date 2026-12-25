@@ -85,3 +85,4 @@
 {"id": "ST14-014", "data": "6006c56b61237410", "set": [{"at": "0.steps.1.details.AllyCostOrMore", "to": 0, "words": "If there is a Character with a cost of 8 or more"}, {"at": "0.steps.1.details.CharacterCostXOrMore", "to": 8, "words": "If there is a Character with a cost of 8 or more"}], "source": "official card list, read 2026-12-21"}
 {"id": "OP05-089", "data": "252e7af00bd46473", "set": [{"at": "0.steps.1.target.0.CostOrMore", "to": 1, "words": "black Character card with a cost of 1"}], "source": "card text 1.46b"}
 {"id": "OP06-111", "data": "b3bfc172d9fd9169", "set": [{"at": "0.steps.0.target.0.CostOrMore", "to": 1, "words": "1 Stage with a cost of 1"}], "source": "card text 1.46b"}
+{"id": "P-115", "data": "8aa2f39bb7161f60", "set": [{"at": "1.steps.1.target.0.OnlyColors", "to": [5], "words": "Play up to 1 yellow Character card with 5000 power or less and a [Trigger] from your hand."}], "source": "card text 1.46b"}

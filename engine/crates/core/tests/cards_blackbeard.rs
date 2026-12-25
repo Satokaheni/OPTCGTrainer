@@ -1694,12 +1694,12 @@ fn a_battle_ko_keeps_the_battle_named_while_its_on_ko_resolves() {
     assert_eq!((g.attacker(), g.defender()), (None, None), "no effect waited: the battle is gone");
 }
 
-/// An effect's K.O. is queued, and the card stays on the field until the effect ends (sim 2144
-/// queues it in `lgo_KOQueue`, `ResolveAction` 13821 carries it out). Its [On K.O.] is queued while
-/// it is still there, so a card negated by then activates nothing (sim `QueueUpOnKOActions`
+/// An effect's K.O. happens when its step is done (CR 10-2-1-2, 2-8-3), before the effect's next
+/// question; its [On K.O.] waits for the whole effect (CR 8-6-3). The [On K.O.] is queued while the
+/// card is still there, so a card negated by then activates nothing (sim `QueueUpOnKOActions`
 /// 26312), and one that isn't draws for its owner.
 #[test]
-fn a_ko_by_an_effect_waits_for_the_effect_to_end() {
+fn a_ko_by_an_effect_happens_at_its_step_and_its_on_ko_waits_for_the_effect() {
     let mut g = step6([BUGGY, ROCKS])
         .hand(P0, &["KO_THEN_HOLD"])
         .field(P1, &["DRAW_ON_KO"])
@@ -1707,11 +1707,10 @@ fn a_ko_by_an_effect_waits_for_the_effect_to_end() {
     let victim = field_uid(&g, P1, "DRAW_ON_KO");
     deploy(&mut g, P0, "KO_THEN_HOLD");
     let ev = act(&mut g, Action::Pick(victim));
-    assert!(ko_events(&ev).is_empty(), "nothing yet: the effect still asks a question");
-    assert!(ids(&g, P1, ZoneKind::Characters).contains(&victim), "still on the field");
-    let ev = act(&mut g, Action::Button { kind: ButtonKind::V3Choice, choice: 0 });
-    assert_eq!(ko_events(&ev), [victim]);
+    assert_eq!(ko_events(&ev), [victim], "K.O.'d at its step, while the effect still asks a question");
     assert!(ids(&g, P1, ZoneKind::Trash).contains(&victim));
+    assert!(ids(&g, P1, ZoneKind::Hand).is_empty(), "its [On K.O.] waits for the effect");
+    act(&mut g, Action::Button { kind: ButtonKind::V3Choice, choice: 0 });
     assert_eq!(ids(&g, P1, ZoneKind::Hand).len(), 1, "its [On K.O.] drew a card");
 
     let mut g = step6([BUGGY, ROCKS])
@@ -1728,10 +1727,11 @@ fn a_ko_by_an_effect_waits_for_the_effect_to_end() {
     assert!(ids(&g, P1, ZoneKind::Hand).is_empty(), "negated: no [On K.O.]");
 }
 
-/// A K.O. that waits for its effect to end is in a game a seat looks ahead with: each seat's copy
-/// finishes the effect and K.O.s the same Character.
+/// The K.O. of an effect that still runs is in a game a seat looks ahead with: in each seat's copy
+/// the Character is in the trash, the copy's record names it as that effect's K.O., and finishing
+/// the effect resolves its [On K.O.].
 #[test]
-fn a_seat_copy_keeps_a_ko_that_waits() {
+fn a_seat_copy_keeps_the_kos_of_a_running_effect() {
     let mut g = step6([BUGGY, ROCKS])
         .hand(P0, &["KO_THEN_HOLD"])
         .field(P1, &["DRAW_ON_KO", FILLER])
@@ -1741,10 +1741,10 @@ fn a_seat_copy_keeps_a_ko_that_waits() {
     act(&mut g, Action::Pick(victim));
     for (seat, seed) in [(P0, 3), (P1, 4), (P1, 9)] {
         let mut copy = g.seat_copy(seat, seed);
-        assert!(ids(&copy, P1, ZoneKind::Characters).contains(&victim));
-        let ev = copy.apply(&Action::Button { kind: ButtonKind::V3Choice, choice: 0 }).expect("the choice");
-        assert_eq!(ko_events(&ev), [victim], "{seat:?}'s copy");
-        assert!(ids(&copy, P1, ZoneKind::Trash).contains(&victim));
+        assert!(ids(&copy, P1, ZoneKind::Trash).contains(&victim), "{seat:?}'s copy");
+        assert_eq!(copy.effect_kos().map(|k| k.cards), Some(vec![(victim, 0)]), "{seat:?}'s copy");
+        copy.apply(&Action::Button { kind: ButtonKind::V3Choice, choice: 0 }).expect("the choice");
+        assert_eq!(ids(&copy, P1, ZoneKind::Hand).len(), 1, "{seat:?}'s copy: the [On K.O.] drew");
     }
 }
 

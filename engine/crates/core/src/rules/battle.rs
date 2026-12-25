@@ -277,8 +277,7 @@ impl Game {
     /// the target of an effect that rests or as a card to rest for a price (`CheckCardIsViableTargetV3`
     /// 4551), and its own abilities that rest it can't be paid (`CanUseV3ActionStep` 3779).
     pub fn cant_rest(&self, uid: Uid) -> bool {
-        let c = self.card(uid);
-        c.cant_rest
+        self.find(uid).is_some_and(|c| c.cant_rest)
     }
 
     fn name(&self, uid: Uid) -> &str {

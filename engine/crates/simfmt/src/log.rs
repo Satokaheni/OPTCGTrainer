@@ -102,6 +102,12 @@ pub fn log_lines_tracked(
     w.out
 }
 
+/// Whether a passive of the card reads the size of its owner's hand ("if you have 5 or more cards in your hand",
+/// OP12-043 Kuzan): its cost or power can change when cards are drawn.
+pub fn cost_follows_the_hand(def: &optcg_cards::CardDef) -> bool {
+    def.actions.iter().any(|a| a.proc.passive && (a.proc.hand_x_or_more > 0 || a.proc.hand_x_or_less > 0))
+}
+
 /// Each card on `seat`'s field, Leader then Characters then Stage, with its state as recorded.
 fn field_states(g: &Game, seat: Seat) -> Vec<(Uid, FieldState)> {
     let mut out = Vec::new();
@@ -162,6 +168,11 @@ struct Writer<'a> {
     /// Per seat: cards the batch takes off the deck, and how many are done.
     deck_out: [usize; 2],
     deck_done: [usize; 2],
+    /// Per seat: the "Drew card" events of the batch and how many are written. A change of cost that stands only
+    /// once the cards are drawn (a passive that counts the hand, OP12-043 Kuzan) is recorded right after the draw
+    /// (`ReplaySync_FlushFieldState` runs after the record, run 6 game 113 at 63).
+    draws: [usize; 2],
+    draws_done: [usize; 2],
     /// Per seat: DON!! the batch gives to cards, and how many are done.
     attach_total: [usize; 2],
     attach_done: [usize; 2],
@@ -188,10 +199,14 @@ impl<'a> Writer<'a> {
     ) -> Writer<'a> {
         let owner = |uid: Uid| g.card(uid).owner.index();
         let mut deck_out = [0; 2];
+        let mut draws = [0; 2];
         let mut attach_total = [0; 2];
         for e in events {
             match *e {
-                Event::Drew { seat, .. } => deck_out[seat.index()] += 1,
+                Event::Drew { seat, .. } => {
+                    deck_out[seat.index()] += 1;
+                    draws[seat.index()] += 1;
+                }
                 Event::Moved {
                     uid,
                     from: ZoneKind::Deck,
@@ -208,6 +223,8 @@ impl<'a> Writer<'a> {
             out: Vec::new(),
             deck_out,
             deck_done: [0; 2],
+            draws,
+            draws_done: [0; 2],
             attach_total,
             attach_done: [0; 2],
             attached: Vec::new(),
@@ -332,10 +349,25 @@ impl<'a> Writer<'a> {
         let mut on_field = Vec::new();
         let mut stood: [usize; 2] = [0; 2];
         for seat in Seat::BOTH {
-            for (uid, now) in field_states(g, seat) {
+            let drawing = self.draws_done[seat.index()] < self.draws[seat.index()];
+            for (uid, mut now) in field_states(g, seat) {
                 on_field.push(uid);
+                // Cards still to be drawn: what the hand's size does to a cost isn't there yet. Only a card whose own
+                // passive counts the hand is held back, so a cost another thing changed isn't moved. (A power is not
+                // held back: a gift that ends with the turn changes it at the refresh, before the draw.)
+                if drawing
+                    && cost_follows_the_hand(card_db(g).def(g.card(uid).card))
+                    && let Some(was) = fields.cards.get(&uid).filter(|w| w.0 == now.0 && w.2 == now.2)
+                {
+                    now.4 = was.4;
+                }
                 match fields.cards.insert(uid, now) {
-                    Some(was) if was != now => changed.push((seat, uid, now)),
+                    // The slot alone is no change: the sim sets the card's new slot before it compares the
+                    // states (`ReplaySync_FlushZone` 35591, `value.slot = i`), so a Character that moves left
+                    // when another leaves writes no record (run 7 game 246 at 74).
+                    Some(was) if was.2 != now.2 || was.0 != now.0 || was.3 != now.3 || was.4 != now.4 => {
+                        changed.push((seat, uid, now));
+                    }
                     None if now.0 == zone_code(ZoneKind::Leader) => changed.push((seat, uid, now)),
                     _ => {}
                 }
@@ -381,6 +413,8 @@ impl<'a> Writer<'a> {
                 self.text(line);
                 let owner = self.g.card(uid).owner;
                 self.card_move(uid, ZoneKind::Deck, None, Seat::BOTH.map(|s| s == owner));
+                self.draws_done[owner.index()] += 1;
+                self.flush();
                 1
             }
             Event::Moved {

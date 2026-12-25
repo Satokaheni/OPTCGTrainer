@@ -152,9 +152,12 @@ pub(crate) struct Effects {
     pub stack: u32,
     /// Moves off the field waiting for replacement effects (the sim's `lgo_SaveQueue`).
     pub saves: Vec<Save>,
-    /// Characters an effect K.O.'d that no replacement effect covers, K.O.'d for good once the
-    /// effect has ended (the sim's `lgo_KOQueue`).
+    /// Characters an effect K.O.'d that no replacement effect covers, K.O.'d for good once their
+    /// step is done and no K.O. replacement waits (the sim's `lgo_KOQueue`, which waits for the effect's end).
     pub ko_queue: Vec<Save>,
+    /// The Characters the last effect to K.O. at its own steps has K.O.'d there, oldest first, each
+    /// with the DON!! given to it that went back ([`Game::effect_kos`]).
+    pub kod: Vec<(Save, u8)>,
     /// Set on a copy by [`Game::end_effect_after`]: the resolving effect ends when it would enter a
     /// step numbered this or more.
     pub stop_after: Option<usize>,
@@ -168,6 +171,7 @@ impl Effects {
             stack: FIRST_STACK,
             saves: Vec::new(),
             ko_queue: Vec::new(),
+            kod: Vec::new(),
             stop_after: None,
         }
     }
@@ -180,6 +184,7 @@ impl Effects {
             stack: _,
             saves,
             ko_queue,
+            kod,
             stop_after: _,
         } = self;
         for p in pending.iter_mut() {
@@ -213,7 +218,7 @@ impl Effects {
             *source = f(*source);
             *card = f(*card);
         }
-        for s in ko_queue {
+        for s in ko_queue.iter_mut().chain(kod.iter_mut().map(|(s, _)| s)) {
             s.card = f(s.card);
             s.source = f(s.source);
         }
@@ -271,6 +276,16 @@ impl ActiveEffect {
 pub struct PutBackTable {
     pub placed: usize,
     pub to_top: bool,
+}
+
+/// The Characters the last effect to K.O. at its own steps K.O.'d there ([`Game::effect_kos`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectKos {
+    /// The effect: its card and ability.
+    pub card: Uid,
+    pub action: u8,
+    /// Each Character, oldest first, with the DON!! given to it that went back.
+    pub cards: Vec<(Uid, u8)>,
 }
 
 /// The effect resolving now, as the sim's table records it (`StateWriter.Effect`).

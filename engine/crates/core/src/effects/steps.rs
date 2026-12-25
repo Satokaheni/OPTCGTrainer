@@ -74,8 +74,8 @@ impl Game {
     pub(crate) fn drive(&mut self, mut flow: Flow, ev: &mut Vec<Event>) {
         loop {
             flow = match flow {
-                Flow::Enter(n) => self.enter_step(n, false),
-                Flow::EnterForced(n) => self.enter_step(n, true),
+                Flow::Enter(n) => self.enter_step(n, false, ev),
+                Flow::EnterForced(n) => self.enter_step(n, true, ev),
                 Flow::Setup => match self.setup_prompt() {
                     Some(_) => return,
                     None => Flow::Do,
@@ -116,7 +116,10 @@ impl Game {
         }
     }
 
-    fn enter_step(&mut self, n: usize, forced: bool) -> Flow {
+    /// The step before is done, so the Characters it K.O.'d go to the trash now (CR 10-2-1-2, 2-8-3), unless a K.O.
+    /// replacement still waits: the step's replacements come first (Q&A OP11-001).
+    fn enter_step(&mut self, n: usize, forced: bool, ev: &mut Vec<Event>) -> Flow {
+        self.carry_out_kos(ev);
         let a = self.active();
         let action = self.action_of(a.source, a.action).clone();
         if action.steps[a.step].details.end_after_step

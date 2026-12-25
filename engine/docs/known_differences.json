@@ -164,10 +164,12 @@
   {
     "id": "D016",
     "kind": "offered_not_allowed",
-    "title": "A replacement offered that can't be carried out (Kyo or Crocodile & Mihawk with too few cards in hand)",
+    "title": "A replacement offered that can't be carried out (Kyo or Crocodile & Mihawk with too few cards in hand, Morley or Laboon with fewer than 2 cards to rest)",
     "cards": [
       "OP17-045",
-      "ST25-003"
+      "ST25-003",
+      "OP16-033",
+      "OP15-035"
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-5; official Q&A data/rules/qa/OP17.txt:112-115; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:17672-17900 and 2633-2860",
     "date": "2026-11-14",
@@ -214,7 +216,8 @@
     "title": "A second replacement carried out for a removal already replaced",
     "cards": [
       "OP17-045",
-      "ST25-003"
+      "ST25-003",
+      "OP15-052"
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-3; sim behaviour from recordings engine/recordings/22.json.gz moves 152-155 and 43.json.gz moves 205-212 (26 games in all); decompiled-1.45a/GameplayLogicScript.cs:18176-18191",
     "date": "2026-11-14",
@@ -543,7 +546,9 @@
     "kind": "rule_fix",
     "title": "The battle is over as soon as the effect that took away its attacked card ends",
     "cards": [
-      "ST24-002"
+      "ST24-002",
+      "OP08-119",
+      "ST34-001"
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-1-4; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:1272-1280 and 17028; the 2026-12-20 recording don/c14, game 27 decisions 205 to 208",
     "date": "2026-12-20",
@@ -708,7 +713,8 @@
       "ST32-002",
       "OP11-025",
       "OP15-059",
-      "OP18-031"
+      "OP18-031",
+      "OP05-082"
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3779, CardLogicScript 411; reports/wave4-check.md 1.1",
     "date": "2026-12-20",
@@ -1026,7 +1032,8 @@
       "ST29-016",
       "OP11-019",
       "OP09-014",
-      "OP06-103"
+      "OP06-103",
+      "P-115"
     ],
     "source": "Zach, 2026-12-21: these cards follow their printed text. The order of sources in docs/differences.md: the printed card (data/card_text_checks.jsonl, data/card_text_1.46b.jsonl) before the sim; the sim's data from data/1.46b/cards.jsonl; engine/cards/by-text.jsonl",
     "date": "2026-12-21",
@@ -1222,6 +1229,98 @@
     ],
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-7-1 and 8-1-3-3-4 (a permanent effect applies while it is valid); the official answers on OP06-072 ([Blocker] lost during the Attack Step) and OP06-002 ([Banish] lost to a counter) read the sister cases live; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 10568-10624 (the passive is read once and sets the blocker limits for the whole battle), 13296 (`CardCanBlock` reads the gifts live), 9552 (`ResetActionPhase` leaves the limits); reports/wave7-check.md 1.4 and 5",
     "date": "2026-12-24",
+    "status": "provisional"
+  },
+  {
+    "id": "D078",
+    "kind": "rule_fix",
+    "title": "A second DON!! given to the same card can't be chosen in \"return 1 or more DON!!\"; the sim has already counted it as chosen",
+    "cards": [
+      "OP09-068",
+      "OP09-070",
+      "OP09-073"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3 and 6-5-5 (any number of one's DON!! cards on the field may be returned); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 17397-17399 (AttemptAddTargetV3), 4636-4668 (RemainingValidV3Targets), 33010-33012 (PopulateV3Choice); reports/rec-fix7.md cause 5",
+    "date": "2026-12-24",
+    "status": "provisional"
+  },
+  {
+    "id": "D079",
+    "kind": "rule_fix",
+    "title": "The battle goes on to the Counter Step when the replacement of its attacked card was declined; the engine has ended it",
+    "cards": [
+      "OP15-009",
+      "OP18-026",
+      "OP15-036",
+      "OP07-011"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-1-4 and 7-1-2-3 (an attacked card that left the field ends the battle); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 2284-2290 (bEndedCombat), 17028 and 14597-14626 (ResolveActionAndEndCombat), 14891-14960 (ResolveAction: from Attack_WaitOnBlocker on to the Counter Step); reports/rec-fix7.md cause 6",
+    "date": "2026-12-24",
+    "status": "provisional"
+  },
+  {
+    "id": "D080",
+    "kind": "picked_no_effect",
+    "title": "The Block Step's window shown to the attacker for one frame when the effect that waited is dropped before it starts",
+    "cards": [
+      "OP18-046"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-2 (the Block Step belongs to the defender); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 14891-14960 (ResolveAction sets Attack_BeforeBlocker while an effect waits), 34752-34800 (CheckPendingActions, ClearInvalidPending 33271); reports/rec-fix7.md cause 16",
+    "date": "2026-12-24",
+    "status": "provisional"
+  },
+  {
+    "id": "D081",
+    "kind": "offered_not_allowed",
+    "title": "The sim asks a run of clicks for an effect's K.O.s when it asks a replacement that can't be paid",
+    "cards": [
+      "OP08-119",
+      "OP18-054",
+      "OP18-046",
+      "ST34-001"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-5 (a replacement that can't be carried out can't be used) and 8-1-3-1-3 (an automatic effect doesn't activate if its card has left the area it needs to be in); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 33808-33960 (CreateActionChoices), 22299 (InvalidV3ActionChoice), 33271 (ClearInvalidPending), 17038 (V3ActionSwitchedToReplacementEffect), 2284-2290; reports/rec-fix7.md follow-up item 3 and rec-fix7-fix2.md item 1",
+    "date": "2026-12-24",
+    "status": "provisional"
+  },
+  {
+    "id": "D082",
+    "kind": "reading",
+    "title": "OP08-045 Thatch is replaced by the opponent's effects and in battle, never by an effect of his own owner",
+    "cards": [
+      "OP08-045"
+    ],
+    "source": "Zach's ruling of 2026-12-24 (asked \"When your own effect K.O.s Thatch, does he trash and draw 1 instead?\": \"No, opponent only\"); the print \"If this Character would be removed from the field by your opponent's effect or K.O.'d\" is unclear for a battle K.O., and no official answer covers it; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 19004 (QueueUpPreKOAction, PreKO with OnlyOppActions, combat included)",
+    "date": "2026-12-24",
+    "status": "provisional"
+  },
+  {
+    "id": "D083",
+    "kind": "rule_fix",
+    "title": "The sim keeps an effect's K.O.'d Characters on the field until the effect ends",
+    "cards": [
+      "EB03-013",
+      "EB05-049",
+      "OP05-087",
+      "OP07-017",
+      "OP08-119",
+      "OP10-079",
+      "OP12-075",
+      "ST38-017"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-2-1-2 (as an instruction, K.O. places the Character in its owner's trash), 2-8-3 and 1-3-7 (text is carried out in order), 8-1-4-1 (one-shot effects act when resolved), 8-6-3 ([On K.O.] after the effect); official Q&A ST38-001 and ST38-007 (first the K.O., then the draw, then the [On K.O.]), OP11-001 (a step's replacements before its other K.O.s); Zach's decision of 2026-12-24 that the engine follows the rules; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 14815 (ResolvePendingKOs) and 14891 (ResolveAction); reports/ko-timing.md",
+    "date": "2026-12-24",
+    "status": "provisional"
+  },
+  {
+    "id": "D084",
+    "kind": "left_rules",
+    "title": "The sim lets a later step of an effect pick a Character the same effect already K.O.'d",
+    "cards": [
+      "EB05-049"
+    ],
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-2-1-2 (as an instruction, K.O. places the Character in its owner's trash) and 2-8-3 (text is carried out in order), so a Character the effect already K.O.'d can't be chosen by its later step; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 14815 (ResolvePendingKOs) and 14891 (ResolveAction), where the K.O.'d card stays on the field until the effect ends; recorded games old 3386 at 77 and rec6 run 2 game 72 at 66; reports/ko-timing-fix2.md",
+    "date": "2026-12-25",
     "status": "provisional"
   }
 ]

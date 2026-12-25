@@ -127,6 +127,7 @@ struct Case {
     ordering: Option<Ordering>,
     boosts: Vec<(i32, i32)>,
     triggers: Vec<TriggerTrash>,
+    game: Option<optcg_core::Game>,
 }
 
 impl Case {
@@ -145,6 +146,7 @@ impl Case {
             ordering: None,
             boosts: Vec::new(),
             triggers: Vec::new(),
+            game: None,
         }
     }
 
@@ -165,6 +167,7 @@ impl Case {
             sim_line: false,
             sim_action: None,
             names_line: false,
+            game: self.game.as_ref(),
             site,
         }
     }
@@ -191,6 +194,7 @@ impl Case {
             sim_line: false,
             sim_action: None,
             names_line: false,
+            game: self.game.as_ref(),
             site,
         };
         shared().excuse(&ctx)
@@ -215,6 +219,7 @@ impl Case {
             sim_line: false,
             sim_action: None,
             names_line: false,
+            game: self.game.as_ref(),
             site: Site::LeftOut(what),
         };
         what.adjust(&ctx)
@@ -2262,6 +2267,7 @@ fn zephyr_with_one_card() -> Case {
         ordering: None,
         boosts: Vec::new(),
         triggers: Vec::new(),
+        game: None,
     }
 }
 
@@ -3764,6 +3770,713 @@ fn d016_skips_fukaboshis_prompt_with_no_leader_or_stage_to_rest() {
     assert_eq!(c.who(Site::RecordedOnly), None, "the owner picks a card: not a Cancel");
 }
 
+/// OP16-033 Morley and OP15-035 Laboon: "you may rest 2 of your cards instead". The sim asks it whatever the owner
+/// has active, the Select button picks what there is and Cancel ends it (run 2 game 29 at 190, run 3 game 69 at 122,
+/// run 8 game 78 at 155); the engine asks it only with 2 cards (Leader, Stage, Characters, DON!!) to rest.
+fn rest_two_prompt(id: &str, standing: usize, don_active: u64) -> Case {
+    let mut c = own_prompt(id, 5);
+    let p = &mut c.recorded["players"][1];
+    p["leader"]["rested"] = json!(true);
+    p["stage"] = json!([]);
+    p["don_active"] = json!(don_active);
+    let first = p["characters"][0].clone();
+    let characters = p["characters"].as_array_mut().unwrap();
+    while characters.len() < 3 {
+        let mut more = first.clone();
+        more["uid"] = json!(-500 - characters.len() as i64);
+        characters.push(more);
+    }
+    for (k, ch) in characters.iter_mut().enumerate() {
+        ch["rested"] = json!(k >= standing);
+    }
+    c
+}
+
+#[test]
+fn d016_skips_the_prompt_of_a_card_that_rests_two_when_the_owner_has_fewer_to_rest() {
+    for id in ["OP16-033", "OP15-035"] {
+        assert_eq!(rest_two_prompt(id, 0, 0).who(Site::RecordedOnly), Some("D016"), "{id}: nothing active");
+        assert_eq!(rest_two_prompt(id, 1, 0).who(Site::RecordedOnly), Some("D016"), "{id}: one Character");
+        assert_eq!(rest_two_prompt(id, 0, 1).who(Site::RecordedOnly), Some("D016"), "{id}: one DON!!");
+        assert_eq!(rest_two_prompt(id, 1, 1).who(Site::RecordedOnly), None, "{id}: a Character and a DON!! make two");
+        assert_eq!(rest_two_prompt(id, 0, 2).who(Site::RecordedOnly), None, "{id}: two DON!!");
+        assert_eq!(rest_two_prompt(id, 2, 0).who(Site::RecordedOnly), None, "{id}: two Characters");
+    }
+    let mut c = rest_two_prompt("OP16-033", 0, 1);
+    c.recorded["players"][1]["leader"]["rested"] = json!(false);
+    assert_eq!(c.who(Site::RecordedOnly), None, "an active Leader and a DON!! make two");
+    let mut c = rest_two_prompt("OP16-033", 0, 1);
+    c.recorded["players"][1]["stage"] = json!([card_json(60, "OP11-117", false)]);
+    assert_eq!(c.who(Site::RecordedOnly), None, "an active Stage and a DON!! make two");
+    let mut c = rest_two_prompt("OP16-033", 0, 1);
+    c.rec.moves[8].chosen = 1;
+    assert_eq!(c.who(Site::RecordedOnly), None, "the owner picks a card: not a Cancel");
+    let mut c = rest_two_prompt("OP16-033", 0, 0);
+    c.effect = Some(EngineEffect { card: -80, card_id: "OP16-033".to_owned(), action: 1, step: 0, targets: Vec::new() });
+    assert_eq!(c.who(Site::RecordedOnly), None, "the engine asks it too");
+    assert_eq!(rest_two_prompt("OP02-060", 0, 0).who(Site::RecordedOnly), None, "a card with no such replacement");
+}
+
+/// OP05-082 Shirahoshi of seat 0 at the main phase, marked "can't be rested" by the engine itself: seat 1's OP16-032
+/// Boa Hancock was played on a real game and chose it (D044). Returns the case and the Shirahoshi's uid in the game.
+fn shirahoshi_marked() -> (Case, i64, i64) {
+    use optcg_core::actions::ButtonKind;
+    use optcg_core::testing::{Scenario, uid};
+    let deck = ["OP02-060"; 12];
+    let mut g = Scenario::new(optcg_cards::testing::set_db("1.46b"), ["OP17-039", "OP09-042"])
+        .turn(3, Seat::P1)
+        .deck(Seat::P0, &deck)
+        .deck(Seat::P1, &deck)
+        .life(Seat::P0, &["OP02-060"])
+        .life(Seat::P1, &["OP02-060"])
+        .don(Seat::P0, 10, 0, 0)
+        .don(Seat::P1, 10, 0, 0)
+        .hand(Seat::P1, &["OP16-032"])
+        .field(Seat::P0, &["OP05-082", "OP05-082"])
+        .build();
+    let boa = uid(&g, Seat::P1, ZoneKind::Hand, "OP16-032");
+    let both: Vec<Uid> = g.zone(Seat::P0, ZoneKind::Characters).into_iter().map(|(u, _)| u).collect();
+    g.apply(&Action::Deploy(boa)).expect("deploys");
+    for _ in 0..6 {
+        if g.effect().is_none() {
+            break;
+        }
+        let o = g.decision().options.clone();
+        let a = if o.contains(&Action::Pick(both[0])) { Action::Pick(both[0]) } else { o.iter().copied().find(|a| !matches!(a, Action::Button { kind: ButtonKind::Cancel, .. })).unwrap_or(o[0]) };
+        g.apply(&a).expect("answers");
+    }
+    assert!(g.cant_rest(both[0]) && !g.cant_rest(both[1]), "the engine marks the first copy only");
+    let mut c = Case::new(1000006, 7);
+    c.recorded["players"][0]["characters"] = json!([card_json(i64::from(both[0]), "OP05-082", false), card_json(i64::from(both[1]), "OP05-082", false)]);
+    // The recording's own line of the mark, two decisions back (OP16-032's [On Play]).
+    c.rec.moves[5].log.push("[Opponent] Boa Hancock [<mark><link=\"OP16-032\">OP16-032</link></mark>]: Shirahoshi [<mark><link=\"OP05-082\">OP05-082</link></mark>] can't be rested until next turn ends".to_owned());
+    c.game = Some(g);
+    (c, i64::from(both[0]), i64::from(both[1]))
+}
+
+#[test]
+fn d044_excuses_the_listed_ability_of_a_card_the_engine_marks_and_no_other_case() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let (c, marked, unmarked) = shirahoshi_marked();
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), Some("D044"));
+    assert_eq!(c.who_in(&db, Site::Forbidden { action: &ability(marked) }), Some("D044"), "the engine listing it fails the same way");
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &ability(unmarked) }), None, "the second copy was never marked: it can be rested");
+    let mut c2 = c.clone();
+    c2.game = None;
+    assert_eq!(c2.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), None, "no mark of the engine's");
+    let mut c2 = c.clone();
+    c2.rec.moves[5].log.clear();
+    assert_eq!(c2.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), None, "the engine's mark with no line in the recording");
+    let mut c2 = c.clone();
+    c2.rec.moves[5].log = vec!["[Opponent] Boa Hancock: Atlas [<mark><link=\"EB05-050\">EB05-050</link></mark>] can't be rested until next turn ends".to_owned()];
+    assert_eq!(c2.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), None, "the line names another card");
+    let mut c2 = c.clone();
+    let late = c2.recorded["turn"].as_i64().unwrap() - 2;
+    c2.rec.moves[5].state["turn"] = json!(late);
+    assert_eq!(c2.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), None, "a line older than the turn before");
+    assert!(!c.game.as_ref().unwrap().cant_rest(99_999), "a uid the engine lacks is no panic: false");
+    let mut c2 = c.clone();
+    c2.recorded["players"][0]["characters"][0]["rested"] = json!(true);
+    assert_eq!(c2.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), None, "a rested card is no case of this");
+    let mut c2 = c.clone();
+    c2.recorded["players"][0]["characters"][0]["id"] = json!("OP02-060");
+    assert_eq!(c2.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), None, "an ability that doesn't rest its card");
+    let mut c2 = c.clone();
+    c2.recorded["effect"] = json!({"card": marked, "step": 0, "targets": []});
+    assert_eq!(c2.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), None, "an effect is running");
+}
+
+/// The reviewer's two near misses of D044 (`rv7_d044_*`, rec-fix 7 review), kept as tests. A second, never marked copy can be
+/// rested, so the sim and a right engine list its ability; and the mark ends with its owner's next turn.
+#[test]
+fn rv7_d044_refuses_a_second_copy_the_mark_never_named() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let (c, _, unmarked) = shirahoshi_marked();
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &ability(unmarked) }), None, "the unmarked copy can be rested");
+}
+
+#[test]
+fn rv7_d044_refuses_a_mark_that_ended_with_its_owners_last_turn() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let (mut c, marked, _) = shirahoshi_marked();
+    let g = c.game.as_mut().expect("a game");
+    for _ in 0..2 {
+        g.apply(&Action::EndTurn).expect("the turn ends");
+    }
+    assert!(!g.cant_rest(Uid::try_from(marked).unwrap()), "the engine's own mark ended with its owner's turn");
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &ability(marked) }), None, "the mark ended");
+}
+
+/// The reviewer's near miss of D071 (`rv7_d071_*`): the table marks sick every Character played since its owner's last
+/// turn, and OP10-071's [On Your Opponent's Attack] question ("you may rest 1 DON!!") is never its [On Play].
+#[test]
+fn rv7_d071_never_takes_op10_071s_opponent_attack_question_for_its_on_play() {
+    let mut c = foxy_prompt(0);
+    c.recorded["players"][1]["leader"] = json!({});
+    c.recorded["players"][1]["characters"] = json!([card_json(-90, "OP10-071", true)]);
+    c.recorded["effect"] = json!({"card": -90, "step": 0, "targets": []});
+    assert_eq!(c.who(Site::RecordedOnly), None, "the question is OP10-071's [On Your Opponent's Attack]");
+}
+
+/// The reviewer's near miss of D020 (`rv7_d020_*`): an [On K.O.] prompt of a card now in the trash, right after a Kyo
+/// replacement that was used, is not a second replacement; D020 looks past the field only for a card a replacement
+/// that ran at the decision before took off it.
+#[test]
+fn rv7_d020_never_takes_an_on_ko_prompt_from_the_trash_for_a_second_replacement() {
+    let mut c = second_replacement("pick", "pick");
+    let st = &mut c.rec.moves[8].state;
+    let chars = st["players"][1]["characters"].as_array_mut().unwrap();
+    let pos = chars.iter().position(|ch| ch["uid"] == json!(-80)).unwrap();
+    let mut marco = chars.remove(pos);
+    marco["id"] = json!("OP16-014");
+    st["players"][1]["trash"].as_array_mut().unwrap().push(marco);
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[8].state, c.rec.version);
+    c.engine = c.recorded.clone();
+    assert_eq!(c.who(Site::RecordedOnly), None, "an [On K.O.] prompt of a card in the trash");
+    assert_eq!(shared().skip_recorded(&c.ctx(Site::RecordedOnly)), None, "nothing skips it");
+}
+
+/// D032: a real "return 1 or more DON!!" prompt (an effect running) is never a left-over button, and a press the
+/// next decision says changed something is no left-over either.
+#[test]
+fn rv7_d032_refuses_a_real_don_return_and_a_press_that_did_something() {
+    let mut c = Case::new(1000006, 8);
+    for k in [7usize, 8] {
+        let m = &mut c.rec.moves[k];
+        m.state["phase"] = json!("EndingTurn");
+        m.state["effect"] = Value::Null;
+        m.state["action_choices"] = json!([]);
+        m.actions = vec![json!({"kind": "button", "button": "SelectOptionalReturnDon", "choice": -1})];
+        m.chosen = 0;
+    }
+    c.rec.moves[9].last_noop = Some(true);
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[8].state, c.rec.version);
+    c.engine = c.recorded.clone();
+    c.engine["phase"] = json!("PlayerTurn_Action");
+    let other = 1 - c.recorded["turn_player"].as_u64().unwrap();
+    c.engine["turn_player"] = json!(other);
+    let base = c.who(Site::RecordedOnly);
+    let mut real = c.clone();
+    real.rec.moves[8].state["effect"] = json!({"card": 30, "step": 1, "targets": []});
+    real.recorded = optcg_simfmt::normalize(&real.rec.moves[8].state, real.rec.version);
+    assert_ne!(real.who(Site::RecordedOnly), Some("D032"), "an effect runs: a real Select");
+    let mut pressed = c.clone();
+    pressed.rec.moves[9].last_noop = Some(false);
+    assert_ne!(pressed.who(Site::RecordedOnly), Some("D032"), "the press changed something");
+    eprintln!("rv7: the left-over itself is {base:?}");
+}
+
+/// ST11-001 Uta's [When Attacking] at step 1 ("add up to 1 {FILM} card"): the engine's only option is Done, and the
+/// recorded decision is the same effect's step 2 (D074).
+fn uta_with_nothing_to_take() -> Case {
+    let mut c = Case::new(1000006, 8);
+    let i = c.index;
+    c.rec.moves[i].state["effect"] = json!({"card": -1, "step": 2, "targets": []});
+    c.effect = Some(EngineEffect { card: -1, card_id: "ST11-001".to_owned(), action: 0, step: 1, targets: Vec::new() });
+    c.options = vec![Action::Button { kind: optcg_core::ButtonKind::SelectFriendlyTargets, choice: 0 }];
+    c
+}
+
+#[test]
+fn d074_answers_the_select_of_a_step_the_sim_takes_every_match_for_and_no_other_case() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    assert_eq!(uta_with_nothing_to_take().who_in(&db, Site::EngineOnlyDecision), Some("D074"));
+    let mut c = uta_with_nothing_to_take();
+    c.options.push(Action::Pick(5));
+    assert_eq!(c.who_in(&db, Site::EngineOnlyDecision), None, "a card to choose: the question is real");
+    let mut c = uta_with_nothing_to_take();
+    let i = c.index;
+    c.rec.moves[i].state["effect"]["step"] = json!(1);
+    assert_eq!(c.who_in(&db, Site::EngineOnlyDecision), None, "the recording asks it too");
+    let mut c = uta_with_nothing_to_take();
+    c.effect = Some(EngineEffect { card: -1, card_id: "OP02-001".to_owned(), action: 0, step: 1, targets: Vec::new() });
+    assert_eq!(c.who_in(&db, Site::EngineOnlyDecision), None, "a card that follows the sim's data");
+    let mut c = uta_with_nothing_to_take();
+    let i = c.index;
+    c.rec.moves[i].state["effect"]["card"] = json!(-2);
+    assert_eq!(c.who_in(&db, Site::EngineOnlyDecision), None, "another effect");
+}
+
+/// Game 1000006 moves 8 to 10, doctored (D081): the engine runs OP08-119's effect at step 2, and Katakuri (-80, seat 1,
+/// one DON!! given), whom its step 1 K.O.'d, lies in the engine's trash with his DON!! back in the cost area, rested.
+/// The recording, which still has him on the field, has an order question listing Katakuri's effect and Mr. 8's
+/// replacement (OP18-054, 170, seat 0, an empty hand), then Mr. 8's prompt answered with Cancel, then the engine's
+/// effect at step 2, with Katakuri in the trash as the engine has him.
+fn kaido_with_a_replacement_that_cannot_be_paid() -> Case {
+    let mut c = Case::new(1000006, 8);
+    let i = c.index;
+    let mut katakuri = card_json(-80, "ST34-001", false);
+    katakuri["don"] = json!(1);
+    let mr8 = card_json(170, "OP18-054", false);
+    let mut t = c.rec.moves[i].state.clone();
+    t["players"][1]["characters"] = json!([katakuri.clone()]);
+    t["players"][0]["characters"] = json!([mr8.clone()]);
+    t["players"][0]["hand"] = json!([]);
+    c.engine["players"][0]["characters"] = json!([mr8]);
+    c.engine["players"][0]["hand"] = json!([]);
+    let click = |h: i64| json!({"kind": "click", "card": h});
+    let mut order = t.clone();
+    order["effect"] = Value::Null;
+    order["action_choices"] = json!([{"uid": 1000000, "id": "ST34-001"}, {"uid": 1000001, "id": "OP18-054"}]);
+    let mut prompt = t.clone();
+    prompt["effect"] = json!({"card": 170, "step": 0, "targets": [170]});
+    prompt["action_choices"] = json!([]);
+    let mut next = t.clone();
+    next["effect"] = json!({"card": -90, "step": 2, "targets": [-80]});
+    next["action_choices"] = json!([]);
+    next["players"][1]["characters"] = json!([]);
+    let mut dead = katakuri;
+    dead["don"] = json!(0);
+    let mut trash = c.engine["players"][1]["trash"].as_array().cloned().unwrap_or_default();
+    trash.push(dead);
+    next["players"][1]["trash"] = json!(trash);
+    let rested = c.engine["players"][1]["don_rested"].as_u64().unwrap_or(0);
+    next["players"][1]["don_rested"] = json!(rested + 1);
+    c.engine["players"][1]["characters"] = json!([]);
+    c.engine["players"][1]["trash"] = next["players"][1]["trash"].clone();
+    c.engine["players"][1]["don_rested"] = json!(rested + 1);
+    for (k, (state, actions, chosen)) in [
+        (order, vec![click(1000000), click(1000001)], 0),
+        (prompt, vec![cancel()], 0),
+        (next, vec![json!({"kind": "button", "button": "V3Choice", "choice": 0})], 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let m = &mut c.rec.moves[i + k];
+        m.state = state;
+        m.actions = actions;
+        m.chosen = chosen;
+    }
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[i].state, c.rec.version);
+    c.effect = Some(EngineEffect { card: -90, card_id: "OP08-119".to_owned(), action: 0, step: 2, targets: vec![-80] });
+    c
+}
+
+#[test]
+fn d081_skips_the_clicks_and_the_unpayable_prompt_until_the_engines_own_effect_and_no_other_case() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let c = kaido_with_a_replacement_that_cannot_be_paid();
+    assert_eq!(c.who_in(&db, Site::RecordedOnly), Some("D081"));
+    assert_eq!(shared().skip_recorded(&MatchCtx { db: &db, ..c.ctx(Site::RecordedOnly) }), Some(("D081", 2)), "the click and the prompt");
+    let near = |what: &str, edit: &dyn Fn(&mut Case)| {
+        let mut c = kaido_with_a_replacement_that_cannot_be_paid();
+        edit(&mut c);
+        assert_eq!(c.who_in(&db, Site::RecordedOnly), None, "{what}");
+    };
+    let i = c.index;
+    near("a click on the effect of a card the engine's effect didn't take", &|c| c.rec.moves[i].state["action_choices"][0]["id"] = json!("OP02-060"));
+    near("the owner can pay: the engine asks the replacement too", &|c| c.rec.moves[i + 1].state["players"][0]["hand"] = json!([card_json(5, "OP02-060", false)]));
+    near("a click that starts an effect of another card", &|c| {
+        c.rec.moves[i + 1].state["effect"] = json!({"card": -85, "step": 0, "targets": []});
+        c.rec.moves[i + 1].state["players"][1]["characters"] = json!([card_json(-80, "ST34-001", false), card_json(-85, "OP02-060", false)]);
+    });
+    near("the prompt is answered with a card", &|c| {
+        c.rec.moves[i + 1].actions = vec![cancel(), json!({"kind": "click", "card": 10})];
+        c.rec.moves[i + 1].chosen = 1;
+    });
+    near("the recording's effect is at another step than the engine's", &|c| c.rec.moves[i + 2].state["effect"]["step"] = json!(3));
+    near("another kind of decision beside the clicks", &|c| c.rec.moves[i].actions.push(cancel()));
+    near("the engine runs no effect", &|c| c.effect = None);
+    near("no prompt was cancelled: only clicks", &|c| {
+        c.rec.moves[i + 1].state["effect"] = Value::Null;
+        c.rec.moves[i + 1].actions = vec![json!({"kind": "click", "card": 1000000})];
+    });
+    near("the K.O.'d card isn't in a trash at the end: the sim didn't carry it out", &|c| {
+        c.rec.moves[i + 2].state["players"][1]["trash"].as_array_mut().unwrap().retain(|x| x["uid"] != json!(-80));
+    });
+    near("the K.O.'d card is not the engine's K.O. of that step: the step before was none", &|c| {
+        c.effect = Some(EngineEffect { card: -90, card_id: "OP08-119".to_owned(), action: 0, step: 0, targets: vec![-80] });
+    });
+    near("the effect's target is still on the engine's field: the engine K.O.'d nothing", &|c| {
+        let mut k = card_json(-80, "ST34-001", false);
+        k["don"] = json!(1);
+        c.engine["players"][1]["characters"] = json!([k]);
+        c.engine["players"][1]["trash"].as_array_mut().unwrap().retain(|x| x["uid"] != json!(-80));
+    });
+    near("another listed card that is neither taken nor a replacement", &|c| {
+        c.rec.moves[i].state["action_choices"] =
+            json!([{"uid": 1000000, "id": "ST34-001"}, {"uid": 1000001, "id": "OP02-060"}, {"uid": 1000002, "id": "OP18-054"}]);
+        c.rec.moves[i].actions = vec![json!({"kind": "click", "card": 1000000}), json!({"kind": "click", "card": 1000001}), json!({"kind": "click", "card": 1000002})];
+    });
+    near("the previous step was not a K.O.", &|c| {
+        c.effect = Some(EngineEffect { card: -90, card_id: "OP08-119".to_owned(), action: 0, step: 3, targets: vec![-80] });
+        c.rec.moves[i + 2].state["effect"]["step"] = json!(3);
+    });
+    // What D081 no longer checks itself: the table at the end of the run is compared as any other decision
+    // (`rec_fix7.rs`, run 3 game 126 doctored at 200).
+    let mut c = kaido_with_a_replacement_that_cannot_be_paid();
+    c.rec.moves[i + 2].state["players"][1]["trash"].as_array_mut().unwrap().push(card_json(-99, "OP02-060", false));
+    assert_eq!(shared().skip_recorded(&MatchCtx { db: &db, ..c.ctx(Site::RecordedOnly) }), Some(("D081", 2)), "one card too many is the compare's");
+    let c = kaido_with_a_replacement_that_cannot_be_paid();
+    assert_eq!(c.who_in(&db, Site::WholeDecision), None, "another site");
+}
+
+/// Nothing taken (the effect's previous step is no K.O.) is No, not Open: Open would make the live look-ahead wait on.
+/// And the engine's own record (`Game::effect_kos`): a pick the engine never K.O.'d ("can't be K.O.'d") is not taken,
+/// even where both tables show it in the trash (here a real game whose effects K.O.'d nothing stands for it).
+#[test]
+fn rv8_d081_nothing_taken_is_no_not_open_and_a_pick_the_engine_never_queued_is_not_taken() {
+    use optcg_conform::differences::{D081Run, d081_run};
+    let db = optcg_cards::testing::set_db("1.46b");
+    let c = kaido_with_a_replacement_that_cannot_be_paid();
+    assert!(matches!(d081_run(&MatchCtx { db: &db, ..c.ctx(Site::RecordedOnly) }), D081Run::End(..)), "the case, with no engine game");
+    let mut c = kaido_with_a_replacement_that_cannot_be_paid();
+    c.effect = Some(EngineEffect { card: -90, card_id: "OP08-119".to_owned(), action: 0, step: 3, targets: vec![-80] });
+    c.rec.moves.truncate(c.index + 2); // the recording ends in the click and the Cancelled prompt
+    let i = c.index;
+    c.rec.moves[i].state["action_choices"] = json!([{"uid": 1000001, "id": "OP18-054"}]); // only a replacement listed
+    assert!(matches!(d081_run(&MatchCtx { db: &db, ..c.ctx(Site::RecordedOnly) }), D081Run::No), "no K.O. step before: No, not Open");
+    let mut c = kaido_with_a_replacement_that_cannot_be_paid();
+    c.game = Some(shirahoshi_marked().0.game.expect("a game"));
+    assert!(matches!(d081_run(&MatchCtx { db: &db, ..c.ctx(Site::RecordedOnly) }), D081Run::No), "the engine's effect K.O.'d nothing");
+    assert_eq!(c.who_in(&db, Site::RecordedOnly), None);
+}
+
+/// The re-review's near miss (`rv7c_d081_listed_target_stayed_on_the_field`): the effect's targets are -80 and -81, both
+/// in the engine's trash; the order question lists only -81's effect beside Mr. 8's replacement; the recording K.O.s -80
+/// and keeps -81 on the field. The run must end with every card the engine K.O.'d in a trash.
+#[test]
+fn rv7c_d081_listed_target_stayed_on_the_field() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let mut c = kaido_with_a_replacement_that_cannot_be_paid();
+    let i = c.index;
+    let other = card_json(-81, "OP02-060", false);
+    c.engine["players"][1]["trash"].as_array_mut().unwrap().push(other.clone());
+    for k in 0..2 {
+        c.rec.moves[i + k].state["players"][1]["characters"].as_array_mut().unwrap().push(other.clone());
+    }
+    c.rec.moves[i + 2].state["players"][1]["characters"] = json!([other]);
+    c.rec.moves[i].state["action_choices"] = json!([{"uid": 1000000, "id": "OP02-060"}, {"uid": 1000001, "id": "OP18-054"}]);
+    c.effect = Some(EngineEffect { card: -90, card_id: "OP08-119".to_owned(), action: 0, step: 2, targets: vec![-80, -81] });
+    assert_eq!(c.who_in(&db, Site::RecordedOnly), None, "the listed card was never K.O.'d");
+}
+
+// Reviewer's near misses of D081 (rec-fix 7 follow-up review, `A/rv7b`), kept as tests.
+
+/// Another copy of a card the effect took, still on the field in both tables and not among the effect's targets:
+/// its waiting effect is valid, so a click on it is no stale click.
+#[test]
+fn rv7b_d081_refuses_a_click_on_an_untaken_copy_of_a_taken_card() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let mut c = kaido_with_a_replacement_that_cannot_be_paid();
+    let i = c.index;
+    for k in 0..3 {
+        let chars = c.rec.moves[i + k].state["players"][1]["characters"].as_array().cloned().unwrap_or_default();
+        let mut with_copy = chars;
+        with_copy.push(card_json(-81, "ST34-001", false));
+        c.rec.moves[i + k].state["players"][1]["characters"] = json!(with_copy);
+    }
+    let engine_chars = c.engine["players"][1]["characters"].as_array().cloned().unwrap();
+    let mut with_copy = engine_chars;
+    with_copy.push(card_json(-81, "ST34-001", false));
+    c.engine["players"][1]["characters"] = json!(with_copy);
+    assert_eq!(c.who_in(&db, Site::RecordedOnly), None, "the listed ST34-001 may be the copy still on the field");
+}
+
+/// The only listed effect is an unpayable replacement whose card is itself among the effect's targets: that is D016's or
+/// D039's case (an unpayable replacement asked and cancelled), with no stale effect of a taken card.
+#[test]
+fn rv7b_d081_leaves_a_lone_unpayable_replacement_to_d016_and_d039() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let mut c = kaido_with_a_replacement_that_cannot_be_paid();
+    let i = c.index;
+    c.rec.moves[i].state["action_choices"] = json!([{"uid": 1000000, "id": "OP18-054"}]);
+    c.rec.moves[i].actions = vec![json!({"kind": "click", "card": 1000000})];
+    c.effect = Some(EngineEffect { card: -90, card_id: "OP08-119".to_owned(), action: 0, step: 2, targets: vec![-80, 170] });
+    assert_ne!(c.who_in(&db, Site::RecordedOnly), Some("D081"), "no waiting effect of a taken non-replacement card is listed");
+}
+
+/// D083 on a real game, seat 1's Characters all OP02-060 Mohji: one is K.O.'d in a battle by OP05-087 Hakuba, one by a
+/// first ST38-017 ("K.O. up to 1 of your opponent's Characters with a cost of 5 or less. Then, K.O. up to 1 of your
+/// Characters with a type including "Baroque Works""), and one by a second ST38-017, which now asks its step 2 (ST38-007
+/// Drophy is the Character it may take). The engine's table there, and the sim's: the last Mohji still on its owner's
+/// field. Returns the case and the three Mohji: (in battle, by the first effect, by this effect).
+fn kod_on_field() -> (Case, [i64; 3]) {
+    use optcg_core::actions::ButtonKind;
+    use optcg_core::testing::{Scenario, uid};
+    let deck = ["OP02-060"; 12];
+    let mut g = Scenario::new(optcg_cards::testing::set_db("1.46b"), ["OP17-039", "OP09-042"])
+        .turn(3, Seat::P0)
+        .deck(Seat::P0, &deck)
+        .deck(Seat::P1, &deck)
+        .life(Seat::P0, &["OP02-060", "OP02-060"])
+        .life(Seat::P1, &["OP02-060", "OP02-060"])
+        .don(Seat::P0, 10, 0, 0)
+        .don(Seat::P1, 10, 0, 0)
+        .hand(Seat::P0, &["ST38-017", "ST38-017"])
+        .field(Seat::P0, &["OP05-087", "ST38-007"])
+        .field(Seat::P1, &["OP02-060", "OP02-060"])
+        .rested_field(Seat::P1, &["OP02-060"])
+        .build();
+    let mohji: Vec<Uid> = g.zone(Seat::P1, ZoneKind::Characters).into_iter().map(|(u, _)| u).collect();
+    let rested = *mohji.iter().find(|&&u| g.card(u).rested).expect("a rested Mohji");
+    let active: Vec<Uid> = mohji.iter().copied().filter(|&u| u != rested).collect();
+    let answer = |g: &mut optcg_core::Game, want: Option<Uid>| {
+        let o = g.decision().options.clone();
+        let pick = want.map(Action::Pick).filter(|a| o.contains(a));
+        let a = pick.unwrap_or_else(|| {
+            o.iter()
+                .copied()
+                .find(|a| matches!(a, Action::Button { kind: ButtonKind::NoBlocker | ButtonKind::ResolveAttack, .. }))
+                .or_else(|| o.iter().copied().find(|a| !matches!(a, Action::Button { kind: ButtonKind::Cancel, .. } | Action::Pick(_))))
+                .unwrap_or(o[0])
+        });
+        g.apply(&a).expect("answers");
+    };
+    let hakuba = uid(&g, Seat::P0, ZoneKind::Characters, "OP05-087");
+    g.apply(&Action::Attack(hakuba)).expect("attacks");
+    g.apply(&Action::Pick(rested)).expect("the rested Mohji");
+    for _ in 0..8 {
+        if g.zone(Seat::P1, ZoneKind::Trash).iter().any(|(u, _)| *u == rested) && g.effect().is_none() && g.decision().actor == Seat::P0 {
+            break;
+        }
+        answer(&mut g, None);
+    }
+    let hand: Vec<Uid> = g.zone(Seat::P0, ZoneKind::Hand).into_iter().map(|(u, _)| u).collect();
+    for (event, target) in [(hand[0], active[0]), (hand[1], active[1])] {
+        g.apply(&Action::Activate { card: event, choice: 0 }).expect("ST38-017");
+        for _ in 0..6 {
+            if g.effect().is_none_or(|e| e.step >= 2) {
+                break;
+            }
+            answer(&mut g, Some(target));
+        }
+        if event == hand[0] {
+            for _ in 0..6 {
+                if g.effect().is_none() {
+                    break;
+                }
+                answer(&mut g, None);
+            }
+        }
+    }
+    assert_eq!(g.effect().map(|e| (e.card, e.step)), Some((hand[1], 2)), "the second ST38-017 asks its step 2");
+    let kod: Vec<Uid> = g.effect_kos().map(|k| k.cards.into_iter().map(|(u, _)| u).collect()).unwrap_or_default();
+    assert_eq!(kod, vec![active[1]], "the engine's record: this effect's K.O. only");
+    let mut c = Case::new(1000006, 8);
+    let version = c.rec.version;
+    c.engine = optcg_simfmt::normalize(&optcg_simfmt::export_state(&g), version);
+    let mut rec = c.engine.clone();
+    let trash = rec["players"][1]["trash"].as_array_mut().unwrap();
+    let at = trash.iter().position(|x| x["uid"] == json!(i64::from(active[1]))).expect("in the engine's trash");
+    let card = trash.remove(at);
+    rec["players"][1]["characters"].as_array_mut().unwrap().push(card);
+    c.recorded = rec;
+    let e = g.effect().expect("an effect");
+    c.effect = Some(EngineEffect { card: e.card, card_id: "ST38-017".to_owned(), action: e.action, step: e.step, targets: e.targets.clone() });
+    c.game = Some(g);
+    (c, [rested, active[0], active[1]].map(i64::from))
+}
+
+#[test]
+fn d083_puts_back_on_the_field_only_what_the_resolving_effect_kod() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let (c, [battle, first, this]) = kod_on_field();
+    assert_eq!(c.who_in(&db, Site::LeftOut(LeftOut::KodOnField)), Some("D083"));
+    assert_eq!(c.adjusted(LeftOut::KodOnField), c.recorded, "the engine's table with the card back is the recording's");
+    let back = |c: &mut Case, uid: i64| {
+        let trash = c.recorded["players"][1]["trash"].as_array_mut().unwrap();
+        let at = trash.iter().position(|x| x["uid"] == json!(uid)).expect("in the trash");
+        let card = trash.remove(at);
+        c.recorded["players"][1]["characters"].as_array_mut().unwrap().push(card);
+    };
+    let still_differs = |what: &str, edit: &dyn Fn(&mut Case)| {
+        let (mut c, _) = kod_on_field();
+        edit(&mut c);
+        assert!(c.who_in(&db, Site::LeftOut(LeftOut::KodOnField)).is_none() || c.adjusted(LeftOut::KodOnField) != c.recorded, "{what}");
+    };
+    still_differs("a Mohji K.O.'d in battle is on the recorded field too", &|c| back(c, battle));
+    still_differs("a Mohji the first effect K.O.'d is on the recorded field too", &|c| back(c, first));
+    still_differs("another card differs: Hakuba's power", &|c| {
+        let chars = c.recorded["players"][0]["characters"].as_array_mut().unwrap();
+        chars[0]["power"] = json!(chars[0]["power"].as_i64().unwrap() + 1000);
+    });
+    let refused = |what: &str, edit: &dyn Fn(&mut Case)| {
+        let (mut c, _) = kod_on_field();
+        edit(&mut c);
+        assert_eq!(c.who_in(&db, Site::LeftOut(LeftOut::KodOnField)), None, "{what}");
+    };
+    refused("its DON!! don't match: one given in the recording, none in the engine", &|c| {
+        let chars = c.recorded["players"][1]["characters"].as_array_mut().unwrap();
+        let k = chars.iter_mut().find(|x| x["uid"] == json!(this)).unwrap();
+        k["don"] = json!(1);
+    });
+    refused("the engine resolves another effect", &|c| {
+        c.effect = Some(EngineEffect { card: 999, card_id: "OP02-060".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    });
+    refused("the recording asks another effect", &|c| c.recorded["effect"]["card"] = json!(999));
+    refused("no engine game to say what it K.O.'d", &|c| c.game = None);
+    // The options: a recorded pick of the K.O.'d card is excused as listed, never as the recorded move.
+    let (mut c, _) = kod_on_field();
+    let click = |u: i64| json!({"kind": "click", "card": u});
+    let i = c.index;
+    c.rec.moves[i].actions = vec![click(this), cancel()];
+    c.rec.moves[i].chosen = 1;
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &click(this) }), Some("D083"));
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &click(first) }), None, "a card another effect K.O.'d");
+    c.rec.moves[i].chosen = 0;
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &click(this) }), None, "the recorded move picks the K.O.'d card");
+}
+
+/// D084: the recorded move picks a Character that D083 holds (the engine's effect K.O.'d it, the sim still has it on its
+/// field), and an earlier decision of the same effect, at an earlier step that K.O.s, clicked it too. Each near miss
+/// turns one of the entry's checks off by its case, and `d084` is called itself, so D083's earlier claim of a listing
+/// can't stand in for it. ST38-017's steps: 0 pays, 1 and 2 K.O.
+#[test]
+fn d084_stops_only_a_pick_of_a_card_the_recordings_own_earlier_step_took() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let click = |u: i64| json!({"kind": "click", "card": u});
+    let not_a_click = |u: i64| json!({"kind": "button", "button": "Cancel", "choice": -1, "card": u});
+    // The recorded move picks `pick`; the decision before it, of effect card `effect_card` at step `at_step`, chose `earlier`.
+    let case = |earlier: Value, at_step: u64, effect_card: Option<i64>, pick: Value| {
+        let (mut c, _) = kod_on_field();
+        let i = c.index;
+        c.recorded["effect"]["step"] = json!(2);
+        let card = c.recorded["effect"]["card"].clone();
+        c.rec.moves[i].state["effect"] = c.recorded["effect"].clone();
+        c.rec.moves[i].actions = vec![pick, cancel()];
+        c.rec.moves[i].chosen = 0;
+        let mut before = c.rec.moves[i].clone();
+        before.state["effect"] = json!({"card": effect_card.map_or(card, |x| json!(x)), "step": at_step, "targets": []});
+        before.actions = vec![cancel(), earlier];
+        before.chosen = 1;
+        c.rec.moves[i - 1] = before;
+        c
+    };
+    let (_, [_, first, this]) = kod_on_field();
+    let asked = |c: &Case, pick: &Value| -> bool {
+        let d084 = optcg_conform::differences::MATCHERS.iter().find(|(id, _)| *id == "D084").expect("D084").1;
+        let site = Site::RecordedExtra { action: Box::leak(Box::new(pick.clone())) };
+        d084(&MatchCtx { db: &db, ..c.ctx(site) })
+    };
+    let (p, e) = (click(this), click(this));
+    let c = case(e.clone(), 1, None, p.clone());
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &p }), Some("D084"));
+    assert!(asked(&c, &p));
+    let none = |what: &str, c: Case, pick: &Value| {
+        assert!(!asked(&c, pick), "{what}");
+        assert_ne!(c.who_in(&db, Site::RecordedExtra { action: pick }), Some("D084"), "{what}");
+    };
+    none("the earlier decision is at the same step", case(e.clone(), 2, None, p.clone()), &p);
+    none("the earlier click is at a step that doesn't K.O. (step 0 pays)", case(e.clone(), 0, None, p.clone()), &p);
+    none("the earlier decision is of another effect", case(e.clone(), 1, Some(999), p.clone()), &p);
+    none("the earlier step clicked another card", case(click(first), 1, None, p.clone()), &p);
+    // The held check: X was clicked at the K.O. step and is picked again, but the engine's effect did not K.O. it.
+    none("the picked card is not one the engine's effect K.O.'d", case(click(first), 1, None, click(first)), &click(first));
+    // The recorded-move check, called itself: D083 claims such a listing first, so `who_in` can't show it.
+    let mut c = case(e.clone(), 1, None, p.clone());
+    let i = c.index;
+    c.rec.moves[i].chosen = 1;
+    assert!(!asked(&c, &p), "the recorded move is another (Cancel)");
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &p }), Some("D083"), "D083 excuses the listing");
+    // The click checks: an action with a card that is no click, as the recorded move or as the earlier decision's.
+    let nc = not_a_click(this);
+    none("the recorded move is no click", case(e.clone(), 1, None, nc.clone()), &nc);
+    none("the earlier decision's choice is no click", case(nc.clone(), 1, None, p.clone()), &p);
+}
+
+/// Game 1000006 moves 8 and 9, doctored: Kyo's (-80) prompt at 8 is declined, and decision 9 is the Counter Step
+/// of a battle whose attacked card (-999) is not on the field, where ResolveAttack is pressed; the engine is in the
+/// main phase of the same turn with no battle (D079).
+fn counter_step_after_a_declined_replacement() -> Case {
+    let mut c = Case::new(1000006, 9);
+    let i = c.index;
+    c.rec.moves[i - 1].state["effect"] = json!({"card": -80, "step": 0, "targets": []});
+    c.rec.moves[i - 1].actions = vec![cancel(), json!({"kind": "click", "card": 10})];
+    c.rec.moves[i - 1].chosen = 0;
+    let m = &mut c.rec.moves[i];
+    m.state["phase"] = json!("Attack_WaitOnCounters");
+    m.state["effect"] = Value::Null;
+    m.state["attacker"] = json!(30);
+    m.state["defender"] = json!(-999);
+    m.actions = vec![json!({"kind": "button", "button": "ResolveAttack", "choice": -1})];
+    m.chosen = 0;
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[i].state, c.rec.version);
+    c.engine = c.recorded.clone();
+    c.engine["phase"] = json!("PlayerTurn_Action");
+    c.engine["attacker"] = Value::Null;
+    c.engine["defender"] = Value::Null;
+    c
+}
+
+#[test]
+fn d079_skips_the_counter_step_after_a_declined_replacement_and_no_other_case() {
+    let c = counter_step_after_a_declined_replacement();
+    assert_eq!(c.who(Site::RecordedOnly), Some("D079"));
+    assert_eq!(shared().skip_recorded(&c.ctx(Site::RecordedOnly)), Some(("D079", 1)));
+    let mut c = counter_step_after_a_declined_replacement();
+    let i = c.index;
+    c.rec.moves[i - 1].chosen = 1;
+    assert_eq!(c.who(Site::RecordedOnly), None, "the replacement wasn't declined");
+    let mut c = counter_step_after_a_declined_replacement();
+    let i = c.index;
+    c.rec.moves[i].actions = vec![json!({"kind": "click", "card": 10}), json!({"kind": "button", "button": "ResolveAttack", "choice": -1})];
+    c.rec.moves[i].chosen = 0;
+    assert_eq!(c.who(Site::RecordedOnly), None, "a Counter card is played, not ResolveAttack");
+    let mut c = counter_step_after_a_declined_replacement();
+    let i = c.index;
+    c.rec.moves[i].state["defender"] = json!(-80);
+    c.rec.moves[i].state["players"][1]["characters"][0]["uid"] = json!(-80);
+    c.recorded = optcg_simfmt::normalize(&c.rec.moves[i].state, c.rec.version);
+    assert_eq!(c.who(Site::RecordedOnly), None, "the attacked card is on the field");
+    let mut c = counter_step_after_a_declined_replacement();
+    c.engine["phase"] = json!("Attack_WaitOnCounters");
+    assert_eq!(c.who(Site::RecordedOnly), None, "the engine's battle goes on too");
+    let mut c = counter_step_after_a_declined_replacement();
+    c.rec.moves[c.index - 1].state["players"][1]["characters"][0]["id"] = json!("OP02-060");
+    assert_eq!(c.who(Site::RecordedOnly), None, "a card with no replacement");
+    let mut c = counter_step_after_a_declined_replacement();
+    let i = c.index;
+    c.rec.moves[i].state["effect"] = json!({"card": -80, "step": 0, "targets": []});
+    assert_eq!(c.who(Site::RecordedOnly), None, "an effect is running");
+}
+
+/// OP09-068 Chopper's step 1 ("return 1 or more DON!!") is running for seat 0: two DON!! cards given to a Character, one
+/// of them already named in the effect's targets as chosen (D078).
+fn optional_return_don() -> Case {
+    let mut c = Case::new(1000006, 7);
+    let i = c.index;
+    let st = &mut c.rec.moves[i].state;
+    st["players"][0]["characters"] = json!([card_json(30, "OP09-068", false)]);
+    st["effect"] = json!({"card": 30, "step": 1, "targets": [10004]});
+    st["don_cards"] = json!([[
+        {"uid": 10001, "rested": false, "held": false, "on": null},
+        {"uid": 10004, "rested": false, "held": false, "on": 30},
+        {"uid": 10003, "rested": false, "held": false, "on": 30}
+    ], []]);
+    c
+}
+
+fn click(card: i64) -> Value {
+    json!({"kind": "click", "card": card})
+}
+
+/// The sim counts the DON!! card it returned from a card as the other one given to it, so the engine lists the
+/// second one (D078). Nothing else is excused.
+#[test]
+fn d078_excuses_the_second_given_don_the_sim_counts_as_chosen_and_no_other_case() {
+    let c = optional_return_don();
+    assert_eq!(c.who(Site::EngineExtra { action: &click(10004) }), Some("D078"));
+    assert_eq!(c.who(Site::EngineExtra { action: &click(10003) }), None, "a given DON!! the effect doesn't name");
+    assert_eq!(c.who(Site::EngineExtra { action: &click(10001) }), None, "a DON!! that isn't given");
+    assert_eq!(c.who(Site::EngineExtra { action: &click(10099) }), None, "a DON!! the table doesn't list");
+    assert_eq!(c.who(Site::EngineExtra { action: &ability(30) }), None, "not a click");
+    assert_eq!(c.who(Site::RecordedExtra { action: &click(10004) }), None, "the recording listing it is no excuse");
+    let mut c = optional_return_don();
+    let i = c.index;
+    c.rec.moves[i].state["effect"]["step"] = json!(0);
+    assert_eq!(c.who(Site::EngineExtra { action: &click(10004) }), None, "step 0 is a price of \"DON!! -1\", not the optional return");
+    let mut c = optional_return_don();
+    let i = c.index;
+    c.rec.moves[i].state["effect"]["targets"] = json!([]);
+    assert_eq!(c.who(Site::EngineExtra { action: &click(10004) }), None, "named by no target");
+    let mut c = optional_return_don();
+    let i = c.index;
+    c.rec.moves[i].state["players"][0]["characters"] = json!([card_json(30, "OP02-060", false)]);
+    assert_eq!(c.who(Site::EngineExtra { action: &click(10004) }), None, "a card whose step doesn't return DON!!");
+}
+
 /// Seat 0 holds `id` in its hand at the main phase with `don` active DON!!, as the recording of game
 /// 1000006 move 7 has the table.
 fn event_in_hand(id: &str, don: u64) -> Case {
@@ -3863,6 +4576,57 @@ fn d071_skips_the_question_of_an_effect_whose_don_price_the_field_cannot_pay() {
     assert_eq!(c.who(Site::RecordedOnly), None, "the engine asks it too");
 }
 
+/// Run 3 game 94 at 189: OP09-076 Zoro is played by Katakuri's [On K.O.] in the middle of a battle, and its [On Play]
+/// asks "use this?" with no DON!! on the field for its "DON!! -N". Only a Character the table marks as just played
+/// asks an [On Play] in a battle (D071).
+#[test]
+fn d071_skips_the_on_play_of_a_character_an_effect_played_in_a_battle() {
+    let battle = |sick: bool| {
+        let mut c = foxy_prompt(0);
+        c.recorded["players"][1]["leader"] = json!({});
+        c.recorded["players"][1]["characters"] = json!([card_json(-90, "OP09-076", sick)]);
+        c.recorded["effect"] = json!({"card": -90, "step": 0, "targets": []});
+        if sick {
+            let i = c.index;
+            c.rec.moves[i].log.push("[Opponent] Charlotte Katakuri [<mark><link=\"ST34-001\">ST34-001</link></mark>]: Deploy Roronoa Zoro [<mark><link=\"OP09-076\">OP09-076</link></mark>]".to_owned());
+        }
+        c
+    };
+    assert_eq!(battle(true).who(Site::RecordedOnly), Some("D071"), "an effect's own Deploy line names it");
+    assert_eq!(battle(false).who(Site::RecordedOnly), None, "a Character no effect deployed just now (sick since its owner's last turn)");
+    // The id before "Deploy" is the source's: the deploying card itself, or an older copy of the deployed id, isn't what was played.
+    let mut c = battle(false);
+    let i = c.index;
+    c.rec.moves[i].log.push("[Opponent] Roronoa Zoro [<mark><link=\"OP09-076\">OP09-076</link></mark>]: Deploy Brook [<mark><link=\"OP09-073\">OP09-073</link></mark>]".to_owned());
+    c.recorded["players"][1]["characters"][0]["sick"] = json!(true);
+    assert_eq!(c.who(Site::RecordedOnly), None, "the deploying card is the one asking");
+    let mut c = battle(true);
+    c.recorded["players"][1]["characters"][0]["sick"] = json!(false);
+    assert_eq!(c.who(Site::RecordedOnly), None, "the Deploy line names the id, but the table doesn't mark this copy as played this round");
+}
+
+/// OP09-072 Franky: "[On Play] You may DON!! -2, trash 1 card from your hand: draw 2". The sim asks "use this?" with an
+/// empty hand, then refuses the step that trashes (`CanUseV3ActionStep` 3823, run 8 game 281 at 138).
+fn franky_prompt(hand: usize, don: u64) -> Case {
+    let mut c = foxy_prompt(don);
+    let t = &mut c.recorded;
+    t["phase"] = json!("PlayerTurn_Action");
+    t["players"][1]["leader"]["id"] = json!("OP09-072");
+    t["players"][1]["hand"] = json!((0..hand).map(|k| card_json(40 + k as i64, "OP02-060", false)).collect::<Vec<_>>());
+    c
+}
+
+#[test]
+fn d071_skips_the_question_of_an_effect_whose_hand_price_the_hand_cannot_pay() {
+    assert_eq!(franky_prompt(0, 9).who(Site::RecordedOnly), Some("D071"), "an empty hand");
+    assert_eq!(franky_prompt(1, 9).who(Site::RecordedOnly), None, "one card pays");
+    assert_eq!(franky_prompt(0, 1).who(Site::RecordedOnly), Some("D071"), "too few DON!! as well");
+    assert_eq!(franky_prompt(1, 1).who(Site::RecordedOnly), Some("D071"), "one card, but DON!! -2 with 1 DON!!");
+    let mut c = franky_prompt(0, 9);
+    c.recorded["phase"] = json!("Attack_WaitOnBlocker");
+    assert_eq!(c.who(Site::RecordedOnly), None, "Franky's [On Play] isn't asked in a battle");
+}
+
 /// D033 in the Counter Step: the attacked card (OP14-111 here) was K.O.'d by a Counter Event, lies in the
 /// trash, and both tables ask its [On K.O.]; the engine's battle still stands, the sim's is over.
 fn on_ko_after_a_counter_event() -> Case {
@@ -3938,6 +4702,7 @@ fn d062_excuses(game: &RecordedGame, index: usize, table: &Value, card: i64) -> 
         sim_line: false,
         sim_action: None,
         names_line: false,
+        game: None,
         site: Site::EngineExtra { action: &action },
     };
     shared().excuse(&ctx) == Some("D062")
@@ -4000,15 +4765,19 @@ fn d039_wave7_also_skips_the_order_question_of_laboon_with_too_few_active_cards_
     assert_eq!(who(&with(["OP15-035", "OP15-035"], &all_rested_with(2))), None, "two active DON!! pay");
     let up = |top_up: bool| {
         move |t: &mut Value, a: usize| {
-            let (mut first, second) = (card_json(7, "OP02-061", false), card_json(8, "OP02-062", false));
-            first["face_up"] = json!(top_up);
-            let mut second = second;
-            second["face_up"] = json!(false);
-            t["players"][a]["life"] = json!([first, second]);
+            // The table lists the Life cards bottom first: the last one is the top card.
+            let (mut bottom, mut top) = (card_json(7, "OP02-061", false), card_json(8, "OP02-062", false));
+            bottom["face_up"] = json!(false);
+            top["face_up"] = json!(top_up);
+            t["players"][a]["life"] = json!([bottom, top]);
         }
     };
     assert_eq!(who(&with(["ST29-008", "ST29-008"], &up(true))), Some("D039"), "Nami with the top card face up");
     assert_eq!(who(&with(["ST29-008", "ST29-008"], &up(false))), None, "Nami with it face down");
+    let bottom_up = |t: &mut Value, a: usize| {
+        t["players"][a]["life"] = json!([{"uid": 7, "id": "OP02-061", "face_up": true}, {"uid": 8, "id": "OP02-062", "face_up": false}]);
+    };
+    assert_eq!(who(&with(["ST29-008", "ST29-008"], &bottom_up)), None, "Nami with the top card face down and the bottom one up");
 }
 
 // Wave 7: the cards by their print that follow the words a second step further ----------------------
@@ -4035,6 +4804,7 @@ fn named_in(id: &str, c: &Case, db: &optcg_cards::CardDb, site: Site<'_>, sim_li
         sim_line,
         sim_action,
         names_line: false,
+        game: None,
         site,
     };
     MATCHERS.iter().find(|(i, _)| *i == id).unwrap_or_else(|| panic!("no matcher {id}")).1(&ctx)

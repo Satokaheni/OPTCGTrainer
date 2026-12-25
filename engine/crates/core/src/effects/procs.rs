@@ -112,10 +112,20 @@ impl Game {
     /// (OP07-083 Moria) is another shape, and so are an [On Play], an [On K.O.] and a replacement,
     /// which end with nothing lost.
     fn trash_price_short(&self, source: Uid, action: u8, act: &v3::Action) -> bool {
-        if !act.proc.activate_main || !act.steps.first().is_some_and(|s| s.effect.start_top_deck_from_trash) {
+        act.proc.activate_main && self.trash_price_unpaid(source, action, act, true)
+    }
+
+    /// Whether the trash can't pay the price of placing cards at the bottom of the deck: a step that
+    /// starts the look into the trash (`first_only`: it must be the first step), then the next step that is
+    /// required, with full targets and a way out, which sends cards of the look to the bottom. A
+    /// replacement (Koby OP11-001: its first step is only "use this?") has the look later, and its
+    /// price is judged at the same place (CR 8-1-3-4-5).
+    pub(crate) fn trash_price_unpaid(&self, source: Uid, action: u8, act: &v3::Action, first_only: bool) -> bool {
+        let Some(at) = act.steps.iter().position(|s| s.effect.start_top_deck_from_trash) else { return false };
+        if first_only && at != 0 {
             return false;
         }
-        let price = act.steps.iter().skip(1).find(|s| {
+        let price = act.steps.iter().skip(at + 1).find(|s| {
             s.details.required && !s.details.no_cancel && !s.details.full_targets_required.is_empty() && s.effect.send_to_deck_bottom
         });
         let Some(price) = price else { return false };

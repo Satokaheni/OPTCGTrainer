@@ -753,3 +753,14 @@ fn top_deck_reveal_line_follows_the_reveal_setting() {
     assert!(revealing.iter().any(|l| l.starts_with("RZ1|")), "the deck record: {revealing:?}");
     assert_eq!(lines("OP09-056"), Vec::<String>::new());
 }
+
+/// The hold on a cost change until the draws are written (the sim writes OP12-043 Kuzan's +1 right after the draw that
+/// brings the hand to 5) is for cards whose own passive counts the hand, and for no other card.
+#[test]
+fn only_a_card_whose_passive_counts_the_hand_has_its_cost_change_held_for_the_draw() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let def = |id: &str| db.def(db.idx(id).expect("the card"));
+    assert!(optcg_simfmt::log::cost_follows_the_hand(def("OP12-043")), "Kuzan: 5 or more cards in the hand");
+    assert!(!optcg_simfmt::log::cost_follows_the_hand(def("OP02-060")), "a card with no such passive");
+    assert!(!optcg_simfmt::log::cost_follows_the_hand(def("OP09-068")), "Chopper's effects don't count the hand");
+}

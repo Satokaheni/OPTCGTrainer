@@ -212,8 +212,24 @@ pub(crate) fn d074(ctx: &MatchCtx) -> bool {
     match &ctx.site {
         Site::EngineExtra { action } => by_text_explains(ctx, action),
         Site::WholeDecision => d074_one_card_more_in_the_trash(ctx),
+        Site::EngineOnlyDecision => d074_nothing_to_choose(ctx),
         _ => false,
     }
+}
+
+/// D074 for a step whose words say "add up to 1 card ..." (ST11-001 Uta) where the sim's data takes every match by
+/// itself (`AutoAllMatchingTargets`): with none to take the sim goes on to the next step, and the engine asks the
+/// player to press "Done choosing", the only option. The recording is at the next step of the same effect, so
+/// the replay presses it (run 2 game 163, decision 72).
+fn d074_nothing_to_choose(ctx: &MatchCtx) -> bool {
+    let (Some(e), Some(next)) = (ctx.engine_effect, ctx.rec.moves.get(ctx.index)) else { return false };
+    let Some((ours, sim)) = steps_of(ctx, e) else { return false };
+    let (ours, sim) = (ours.targets.first(), sim.targets.first());
+    let rec = &next.state["effect"];
+    ours.zip(sim).is_some_and(|(w, s)| s.auto_all_matching_targets && !w.auto_all_matching_targets)
+        && matches!(ctx.engine_options, [optcg_core::Action::Button { kind: optcg_core::ButtonKind::SelectFriendlyTargets, .. }])
+        && rec["card"].as_i64() == Some(i64::from(e.card))
+        && rec["step"].as_u64() == Some(u64::from(e.step) + 1)
 }
 
 /// D068: the sim offers a card or a button the words don't allow, where the engine doesn't. And the

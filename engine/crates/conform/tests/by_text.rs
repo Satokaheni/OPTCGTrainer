@@ -339,6 +339,7 @@ fn a_look_list_card_of_the_sims_own_spelling_is_not_excused() {
             sim_line: false,
             sim_action: None,
             names_line: false,
+            game: None,
             site: Site::Table,
         };
         diffs().excuse(&ctx) == Some("D073")
@@ -385,6 +386,7 @@ fn a_trigger_question_is_not_skipped_for_the_price_of_a_counter() {
             sim_line: false,
             sim_action: None,
             names_line: false,
+            game: None,
             site: Site::RecordedOnly,
         };
         diffs().excuse(&ctx) == Some("D025")
@@ -430,6 +432,7 @@ fn an_event_listed_by_the_engine_only_for_the_wrong_leader_is_excused() {
             sim_line: false,
             sim_action: None,
             names_line: false,
+            game: None,
             site: Site::EngineExtra { action: &action },
         };
         diffs().excuse(&ctx) == Some("D076")
@@ -482,6 +485,7 @@ fn a_press_that_paid_the_event_is_not_d076() {
         sim_line: false,
         sim_action: None,
         names_line: false,
+        game: None,
         site: Site::WholeDecision,
     };
     assert_ne!(diffs().excuse(&ctx), Some("D076"), "the Event was paid and is in the trash");
@@ -535,6 +539,7 @@ fn a_card_the_sims_own_spelling_names_is_not_excused() {
             sim_line: false,
             sim_action: None,
             names_line: false,
+            game: None,
             site: Site::RecordedExtra { action: &action },
         };
         let who = diffs().excuse(&ctx);

@@ -1,7 +1,7 @@
 //! K.O.ing Characters by an effect (sim `DoV3ActionStep` 2144 `KOCard` and 2183 `KOIfCostXOrLess`).
-//! The K.O. is queued here and carried out when the effect ends (`Game::queue_ko`), so a Character
-//! the step K.O.s is still on the field for the steps after it. A K.O. in battle is not an effect's
-//! and isn't here.
+//! The K.O. is queued here (`Game::queue_ko`) and carried out when the step is done, so a Character
+//! the step K.O.s is in its owner's trash for the steps after it (CR 10-2-1-2, 2-8-3). A K.O. in
+//! battle is not an effect's and isn't here.
 
 use optcg_cards::v3;
 

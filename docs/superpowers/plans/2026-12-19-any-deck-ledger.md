@@ -494,3 +494,141 @@ Plan: `docs/superpowers/plans/2026-12-19-any-deck.md`. Spec: `docs/superpowers/s
 - **10:58, frame time on a quiet Mac** (load 2.6, `A/final8/frame-time.txt`): medians 2.3 to 3.3 ms, worst 9.5 ms, at 1280×800 and 1600×1000; the 33 ms assert held. Part 3's owed rerun is done.
 - **11:01, the eighth update is installed** (`go-live8.sh`: live = base-wave7, all checks clean, nothing changed after the check, list 1,152 -> 1,152, app closed): 111 files; backup `.engine-before-update8.tgz`; protected 17 of 17. Release rebuilt in live and recompiled every changed crate (app first, then the workspace: cards, core, simfmt, play, conform, app, cli, py). Live checks: the app starts on the new page (picture at move 40), 8 of 8 saved games, cases 1 of 1, 500 games Blackbeard vs Buggy (181 to 319, 0 stuck), decks/mine 2 of 2, engine/ 6.3 GB. R75 appended to the e2 ledger. Zach's page: eighth edition (the new page, the warning, wave 7 waiting on the proving choice, the M2 growth, the word slips with Curly Dadan, Usopp).
 - **11:05, ledger times corrected:** the entries of 2026-12-24 from 00:45 on carried times ahead of the clock (the latest said 12:05 at 09:14). Each now has the time it was written, read from the session's own message times; the order of the entries is unchanged.
+- **11:10, committed and cleaned up:** 851caef pushed to the branch (main untouched at 1290d27; scan read: two hits, a test's variable named `secret`; no player names). Deleted wt-update8, wt-part3, wt-wave7, rv-wave7, rv-part3, wt-play3, base-play3, base-part3, base-wave7 and the six snapshots; their notes and results are in `A/reports/<copy>-work`. Live checked after: protected 17 of 17, decks 2 of 2, python/ 20,184 files, card-art-alt in place.
+- **12:26, 2,400 sim games recorded** (Zach: "Yes, record them", then "Yes, finish them" for the extra time; `A/rec7/`): 247 cards asked (122 of wave 7, 125 close older ones), seed 1231, runs of 300. The first two tries (3 sims, then 2) were stopped by the 4 GB guard at 4,172 and 4,145 MB after 75 and 107 games, all whole: each sim grows about 16 MB a game. From then on a copy of the recorder restarts each sim every 30 games, 2 sims: peak 2,884 MB, about 47 games a minute, sim time 58 minutes. Checked run by run with the live version: 1,666 whole, 486 stopped where the sim left the rules, **66 stopped at a difference nothing explains** (36 hold OP09-068 Chopper's end-of-turn DON!! return, 6 OP16-033, 4 OP08-119, the rest one each). Out1 and out1b (182) not yet checked.
+- **12:31, proving under way:** the replay of all 7,426 games of 1.46b with the live version (`rec7/prove7.sh`) runs; the 66 go to a repair worker (`briefs/rec-fix7.md`, copy `wt-rfix7`, entries from D078).
+- **12:55, replay of all 7,426 games of 1.46b with the live version** (`rec7/prove/r146.md`, peak 1,713 MB): 5,567 whole, 1,790 stopped where the sim left the rules, **69 unexplained** (the 66 plus 3 in out1/out1b). The list would go 1,152 -> 1,172 (20 added, 13 of wave 7, none lost); **280 more are held back only for being used in an unexplained game** (147 of them asked, 72 of wave 7). Nothing installed from this run: the list is built again after the repairs.
+- **13:05, print and Q&A check started** (opus, `briefs/sweep8.md`, `sweep/part8a.txt` and `part8b.txt`): the 176 candidates (the 20 added and the 280 held back) that no earlier sweep read, 85 of them wave 7. Two agents at work: this and the repair worker.
+- **13:24, the 176 compared with their print and the official answers** (opus, `reports/sweep8.md`; 71 answers: 67 agree, 1 differs, 3 can't tell): 165 as printed; costs and powers match the small pictures. **Hold 1: P-115 Boa Hancock** ([Trigger] "yellow Character card"; the data has no colour, so any colour is played). Ruling: Zach's standing rule of 2026-12-21 14:03 decides it (the print is clear and no answer says otherwise), so it follows the print. It's repaired with one by-text line (`OnlyColors` [5]) and tests after the repair worker's round, and it stays off the list until then. Notes 8 (go on the list as before): P-071 Marco (replacement for "[On K.O.] add to hand"; already on Zach's list), OP15-020 (answer: with 1 card in hand that card may be trashed; the engine can't), EB05-016/EB05-050/P-160 (OP18-050's wrong attribute), OP16-106, P-148, EB05-001. **Unclear 1: OP08-045 Thatch**, the print reads two ways ("by your opponent's effect" covers the K.O. or not). It's on Zach's list since wave 6 and stays locked until he answers. OP17-047 stays held by name.
+- **13:40, Zach's ruling on OP08-045 Thatch** (passed on by the ai training session; asked "When your own effect K.O.s Thatch, does he trash and draw 1 instead?", Zach picked "No, opponent only"): when his owner's own effect K.O.s him, he is K.O.'d as normal. That's what the engine does now, so the engine doesn't change. A battle K.O. is still replaced. The ruling didn't cover it, but battle K.O.s are always the opponent's doing, and with no official answer and a print that reads two ways, the sim decides: its `QueueUpPreKOAction` (GameplayLogicScript.cs 19004) runs `PreKO` with `OnlyOppActions` whenever the remover is the opponent, combat included. Owed with P-115's repair: tests that pin own effect -> normal K.O., opponent's effect -> replaced, battle -> replaced, and the ruling written in the docs. Thatch goes on the list once his games prove him, like any card.
+- **15:10, repair round for the 69 unexplained games done** (sonnet worker, copy `wt-rfix7`, `A/reports/rec-fix7.md`). 68 are repaired at their root:
+  - 40 are the dead Select button of Chopper's DON!! return, added to D032's list.
+  - D016 is widened for Morley and Laboon when there are fewer than 2 cards to rest.
+  - Kaido & Linlin needed D033, D071 and three changes in `queue.rs`.
+  - Marco's trash order is fixed in `replace.rs`.
+  - The reveal-log windows are fixed in `simfmt/log.rs`.
+  - Leo (D020), Nami (D039), Franky (D071), Uta (D074) and Shirahoshi (D044) each needed an entry fixed.
+  - New entries D078 (a second DON!! given to one card), D079 (the Counter Step after a declined replacement) and D080 (the Block Step's one-frame window).
+  - 15 new tests and 28 cut recordings, each red on the live tool first.
+  - Replay of all 7,426 games: 5,626 whole, 1,799 stopped where the sim left the rules, **1 unexplained** (run 3 game 126: Kaido K.O.s Mr.0 and Mr.8 when Mr.8's replacement can't be paid; not yet repaired). 1.44a, 1.45b and Zach's saved games: 0 unexplained.
+  - Suites: 2,012 + 464 passed, clippy clean, py 50.
+  - Scratch list 1,152 -> 1,313 (+161, 0 lost): 81 of wave 7's 122 asked cards and 80 of the 125 close ones.
+  - Nothing installed. Checked by me: the counts, 0 lost, the live list untouched, the 17 protected files.
+- **15:20, review and follow-ups started together:**
+  - An opus reviewer works in its own clone (`A/rv7`, brief `briefs/rec-fix7-review.md`).
+  - The same worker, resumed in `wt-rfix7`, takes P-115's yellow-only [Trigger], Thatch's three tests and the ruling in the docs, game 126, then the suites and one replay from the live list into `work/final2/`.
+  - A new `A/heavy.sh` (a `lockf` lock around room.sh and memguard 4096) lets only one heavy command run at a time across both agents.
+- **16:25, follow-up round done** (same worker, `wt-rfix7`, report section "Follow-up round"):
+  - **P-115** takes only a yellow Character (by-text `OnlyColors` [5]; red first: a blue one was offered). None of its 33 recorded picks was non-yellow, so no entry.
+  - **Thatch:** the engine already followed Zach's ruling in all three cases. There are 3 tests, none red, and the ruling is written as **D082** (`reading`, his answer quoted, the battle K.O. named as the sim's reading).
+  - **Game 126:** an engine change (`flush_kos_an_unpayable_replacement_holds`, K.O.s done at the next step when an unpayable replacement covers them) plus **D081** with 8 near cases. Next id D083.
+  - Suites: 2,018 + 464 passed, clippy clean, py 50.
+  - **Replay of all 7,426 games from the live list: 0 unexplained**; 1.44a, 1.45b and saved games 0.
+  - **List 1,152 -> 1,322 (+170, 0 lost).**
+  - Print check: 167 of the 170 were read by earlier sweeps. I read the other three (OP09-068, OP18-098, ST34-001; `A/reports/sweep8-extra.md`), and all three are as printed and agree with their answers.
+  - **Ruling:** the flush change copies the sim's K.O. timing in the engine, though the worker found the engine right by the rules. So a second opus reviewer reads this round alone (`briefs/rec-fix7-followup-review.md`, copy `A/rv7b`) beside the first (`A/rv7`).
+- **16:35, game 126, from the ai training session:**
+  - Its words: "If the engine was already right by the rules, it shouldn't change to copy the sim's K.O. timing. Undo that engine change and cover the sim's behaviour with a narrow difference entry (D081 or a new one) instead, unless the reviewer finds an official rule or ruling that backs the sim."
+  - The follow-up reviewer was asked to search the CR and the Q&A for such a rule, and to say what the entry must excuse.
+  - The undo goes into the fix round after both reviews.
+- **18:20, the reviews after a network drop (about 18:05):**
+  - Both reviewers were cut off. The follow-up review was already written (`A/reports/rec-fix7-followup-review.md`): Critical 1, Important 3, Minor 4.
+    - C1: an unpayable replacement must play as no replacement (CR 8-1-3-4-5; Q&A OP16-018, OP17-045). No official text backs the sim's timing in game 126. So the flush comes out and a narrow entry covers 194-201 and the trash order.
+    - I2: the nine cards added in `final2` all hang on game 126. Until the widened entry passes, the list is 1,313.
+    - I3: D081 is wider than its text (any copy of an id, any removal, a lone Mr. 8). Narrow it when it is widened.
+    - Its P-115 mutation (build 3) went red, as it should.
+  - The first reviewer's runs all finished (chain.log, 18:09), but not its report. It was resumed to write it.
+  - **Ruling:** game 126 goes the way the ai training session set. The flush is undone, and a narrow entry covers it. The reviewer found no rule backing the sim.
+  - **Open:** the follow-up reviewer says the engine holds every effect K.O. to the effect's end, and that the CR seems to put it at its place in the text. That was there before this round. 10-2-17-1 with 8-6-3 may back the hold for cards with [On K.O.]. An opus reader is checking the rules on its own (`A/reports/ko-timing-reading.md`) before anything goes to Zach. Nothing changes until then.
+- **18:35, the fix round:**
+  - The first review is in (`A/reports/rec-fix7-review.md`): Critical 0, Important 2, Minor 6.
+    - I1: D044 goes by a card id and a two-round window. Four cards rest on 4/136 alone.
+    - I2: the lone-choice rule copies half of the sim's count. In game 126 the clicks are Katakuri's [On K.O.], and the sim K.O.s at Mr. 8's Cancel.
+  - The worker (resumed) got both reviews as one brief (`A/briefs/rec-fix7-fix2.md`):
+    - the flush out;
+    - D081 rewritten and narrowed, by copy, K.O.s only, then adopting the trash order once;
+    - the lone-choice count matched to the sim's (a one-option click; no rule involved);
+    - D044 keyed on the engine's own mark;
+    - D071, D020 and the log.rs hold narrowed, plus the doc fixes;
+    - then the suites and a replay from the live list into `work/final3`.
+  - **Ruling:** the lone-choice count may follow the sim. It decides only whether a one-option click is asked, which changes no outcome under the rules. If wrong, it costs one click.
+- **18:45, K.O. timing (open, for Zach):**
+  - The rules reader (`A/reports/ko-timing-reading.md`) found:
+    - (a) a card with no [On K.O.] goes to the trash at its own step (high);
+    - (b) a card with [On K.O.] does the same (medium; 10-2-17-1's wording points the other way, Perona and Oars point this way);
+    - (c) an unpayable or declined replacement leaves the K.O. at its step (medium-high).
+  - The engine holds every effect K.O. to the effect's end (`effects/ko.rs` header), copying the sim's queue. No entry records it.
+  - My pick, written before reading the second model's: install the ninth update as it is, then move the K.O. to its own step as a separate piece of work, with an entry for the sim's hold, its own review and a replay. Why: "Follow the rules", the ninth update is reviewed and unrelated, and the change is broad. Risk: the ninth update ships with a known rules difference for a while.
+  - A sonnet agent is forming its own pick without seeing mine.
+  - The second model (sonnet, blind to mine) also picked option 2: install the ninth update as it is, then the timing as its own piece. It adds: record the hold now as a known difference from the rules. Taken: it goes on Zach's page under "Known, not fixed" with the ninth update.
+  - Asked of Zach through the ai training session. Nothing changes in the engine's K.O. timing until he answers.
+- **19:50, the fix round is done** (`A/reports/rec-fix7-fix2.md`):
+  - The flush is out. D081 was rewritten: by copy, K.O.s only, doing the sim's early K.O.s in the replay (`Game::carry_out_queued_kos`, called by follow.rs), then adopting the trash order once. It is provisional.
+  - D044 now asks the engine's own mark, D071 needs the effect's Deploy line, and D020 needs the replacement's own click. The log.rs hold covers only hand-counting passives. The lone-choice count follows the sim.
+  - Suites 2,032 + 464 passed, clippy clean, py 50.
+  - Replay of 7,426 games from the live 1,152: 0 unexplained, none lost, list 1,322 (the same 170 as final2). 1.44a, 1.45b and saved games 0.
+  - Scoped re-review started (opus, copy `A/rv7c`, diff `A/reviews/rfix7-fix2.diff`, brief `A/briefs/rec-fix7-fix2-review.md`).
+  - rv7b's target and rv7's tool copies deleted. Protected files 17 of 17 OK.
+- **20:25, re-review of the fix round** (`A/reports/rec-fix7-fix2-review.md`): Critical 0, Important 0, Minor 7.
+  - D081 counts a pick that was never K.O.'d; 11 of its 23 guards have no red test; the trash-order adoption takes the whole trash.
+  - `carry_out_queued_kos` is also reached by the live follower (the look-ahead). It mirrors the sim and reads only public zones.
+  - The ported D044 tests weren't red first, and D071's Deploy line matches the deploying card too.
+  - The lone-choice count was red on the old code and is never reached in a game.
+  - **Ruling:** one last small round on the minors (`A/briefs/rec-fix7-fix3.md`), since these excuses unlock cards. Then the suites, a replay into `work/final4`, and a small scoped check.
+- **21:20, last small round done** (`A/reports/rec-fix7-fix3.md`, diff `A/reviews/rfix7-fix3.diff`, 366 lines, snapshot `A/rev-rfix7d`):
+  - D081 needs the engine's queued K.O. and the recorded trash, and adopts the trash order only for its own cards; 5 new near misses, 4 untestable guards removed.
+  - D044 needs both the mark and the line; D071 reads only the deployed card, plus `sick`; D082 is plain provisional.
+  - Workspace 2,034 passed, clippy clean, py 50.
+  - Replay into `work/final4`: 0 unexplained, list 1,322 as final3, none lost; old sets 0.
+  - Checked by me: the 170 added cards were all read against their print and Q&A (sweep8, plus sweep8-extra for OP09-068, OP18-098 and ST34-001). None of `held-back.txt`'s 39 is on the list. The live source is still the candidate's base.
+  - Scoped check started (sonnet, copy `A/rv7d`, brief `A/briefs/rec-fix7-fix3-review.md`; it also runs the optcg_app suite).
+  - Next: the full check of the ninth update (as final8), then install.
+- **21:45, the scoped check is clean, and the full check has started:**
+  - The scoped check (`A/reports/rec-fix7-fix3-review.md`) confirmed M1-M6, with every guard red-first. The optcg_app suite passed. Two lows: L1 (`taken.is_empty()` was needed for the live look-ahead) and L2 (the `queued_kos()` filter had no red test).
+  - Both lows were fixed by the worker in one test (diff `A/reviews/rfix7-fix3b.diff`, 45 lines, snapshot `A/rev-rfix7e`). Read by me: right. Conform 470 passed, clippy clean, game 126 whole.
+  - The full check of the ninth update started (sonnet worker, brief `A/briefs/final9.md`, folder `A/final9`). `go-live9.sh` is ready, and also checks the shipped list against the worker's `final4`.
+  - Of the 247 cards asked of the 2,400 games: 170 unlocked (87 of wave 7's 131, 83 close), 61 used but in fewer than 3 games, 14 never used, and OP09-039/OP09-041 locked apart. Usopp OP10-081 is still held.
+  - Draft of Zach's page section: `A/zach-page-update9.md`.
+- **22:10, Zach: "Fix it now"** (from the ai training session; asked "Install the ninth update first, then fix the K.O. timing separately?"):
+  - The ninth update waits until an effect's K.O. happens at its own step, as the rules say (10-2-1-2, 2-8-3; Perona and Oars for [On K.O.]).
+  - It needs a red-first test, a narrow entry for the sim's hold, its own review, and a full replay with 0 unexplained and no live card lost. Recheck D081 and the nine game-126 cards.
+  - If an official ruling contradicts the reading, stop and bring it to the ai training session.
+  - The full check `final9` was stopped mid-way (whole_games running) by TaskStop on its agent. All 7 of its processes are gone, and its partial outputs in `A/final9` will be redone.
+  - An opus worker started in `wt-rfix7` (brief `A/briefs/ko-timing.md`, base `A/rev-rfix7e`, report `A/reports/ko-timing.md`). Its steps: tests first; K.O. at step end unless a K.O. replacement waits (Koby); measure with a full replay (`work/ko1`); a new D083 for the sim's hold; narrow D081 and D033; suites; a replay into `work/final5`; old sets into `work/old5`.
+- **2026-12-25 02:30, the K.O. timing change is built; its review has started:**
+  - Worker's report: `A/reports/ko-timing.md`. No official ruling against the reading. `steps.rs` `enter_step` now carries out the step before's K.O.s; [On K.O.] still waits for the effect. Replacements of the step go first (`ko_replacement_waits` counts the resolving one).
+  - With no entry, 133 of 7,426 games failed (`work/ko1`): 132 the sim showing K.O.'d cards on the field inside the effect, plus game 126. D083 (provisional) excuses those, by uid, with their DON!!, one trash adoption after the effect; it sits ahead of D068.
+  - D081 is narrowed to game 126's clicks (194-199); `carry_out_queued_kos` removed. The nine game-126 cards rest on D081 alone. D033's Kaido clause is about the battle's end, unchanged.
+  - Suites: workspace 2,047, optcg_app 464, clippy clean, py 50. Old sets 0 unexplained.
+  - 1.46b: **2 unexplained**, both a sim player giving EB05-049's +4000 to a Character the effect had already K.O.'d (old 3386 at 77, rec6 2/72 at 66). The list is 1,319 against final4's 1,322 (EB01-040, OP09-109, P-115 held back by 2/72). No live card lost.
+  - Older gap found: OP11-001 Koby's replacement is offered with 2 trash cards (`can_carry_out` reads only the first step).
+  - A cleanup removed `A/power.sh` and `A/room.sh` around midnight; both remade. The 3,800 new games (rec6 1,200, trial 200, rec7 2,400) were only in the scratch folder: copied byte-for-byte to `engine/recordings-1.46b/self/` (ignored by git) and the replay's links repointed there.
+  - Snapshot `A/rev-rfix7f`, diff `A/reviews/rfix7-ko.diff` (1,625 lines). Independent opus review started on clone `A/rv7e` (brief `A/briefs/ko-timing-review.md`); it also gives its own view on the two games and on Koby.
+- **02:45, the midnight cleanup was macOS's `com.apple.tmp_cleaner`** (daily at 00:00; deletes /tmp files untouched for more than 3 days). No worker or scheduled job of ours.
+  - Intact: Zach's 8 saved games (`engine/playtests`, hashes as on 2026-12-19, all 17 protected files OK); recordings 1.44a 1,000, 1.45b 1,050, 1.46b 3,626 + `self/` 3,800; `runs/*/human_games` 36 files; `data/replays/ranked` 12; the sim's own folder. None of them changed in the last 2 days.
+  - Lost from scratch: the 150 test saves in `oldsaves/live` (made by the live version on 2026-12-20; to be made again for the full check), about 14 small DON!! check games (`don/rec-*`, 2026-12-20, never part of a proof), older worker reports (wave2, wave2-review, wave3-fix1, rec-fix1 and review-test outputs). The scratch copies of rec4 (1,200), rec5 (900) and the small games were duplicates: they are 1090-3625 in `engine/recordings-1.46b`.
+  - From now on: games go straight into the project's ignored recording folders; everything else that can't be rebuilt is copied to `~/Work/optcg-ai-work/anydeck` (`A/keep.sh`, first copy 1.7 GB). Rule added to `A/constraints.md`.
+- **02:20, the K.O. timing change is reviewed** (`D/reports/ko-timing-review.md`, opus; D = `~/Work/optcg-ai-work/anydeck`): 0 Critical. The engine change is right and small; D083 and D081 are as narrow as reported; every guard checked turns its tests red; no Python caller of the removed code; the new K.O. record is read only by the replay, so no hidden card leaks.
+  - Important I1, older than the change: OP11-001 Koby is offered with 2 trash cards (its data lacks `TrashXOrMore` on step 0; `can_carry_out` reads only that step). Koby is on neither list.
+  - Minor: M1 (Block Step state: an extra one-option click, matches the rules and the sim), M2 (a possible one-option click to resume an effect that stepped aside), M3 (D083's trash adoption also places D010's [Trigger] card), M4, M5 (theoretical).
+  - Q7, the reviewer's own view, matching mine and the ai training session's: the two EB05-049 picks become a narrow `left_rules` entry, guarded by the sim's own K.O. pick of the same card.
+  - Fix round started (sonnet worker in `A/wt-rfix7`, brief `D/briefs/ko-timing-fix2.md`): Koby at the root, D084 `left_rules` for the two picks, the resume click, D083's words; then a full replay into `work/final6` with 0 unexplained as the target.
+- **03:37, the K.O. fix round is done** (`D/reports/ko-timing-fix2.md`, sonnet): Koby fixed at the root (`trash_price_unpaid` judges a replacement's price over all its steps; only Koby's offer changes); D084 `left_rules`, provisional, stops the two EB05-049 picks (old 3386 at 77, rec6 2/72 at 66) and nothing else (near-miss tests); the resume click left as is, since the sim asks the same click (rec_fix7 run 3 game 94 at 182) and removing it breaks that replay; D083 and `replace.rs` words.
+  - Checked by me: `work/final6` 7,426 games, 0 unexplained; list 1,322 = final4's, file for file; none of the live 1,152 lost; old sets 1,000 + 1,050 + 24, 0 unexplained. Tests 2,050 + 464 + 50, clippy clean.
+  - Diff `A/reviews/rfix7-fix2.diff` (308 lines, 8 files, rev-rfix7f to rev-rfix7g). Scoped re-review running (sonnet, copy `A/rv7f`, brief `D/briefs/ko-timing-fix2-review.md`).
+  - The 150 old saves are being made again by the live version, straight into `D/oldsaves/live` (sonnet worker, brief `D/briefs/oldsaves.md`).
+  - `D/briefs/final9.md` rewritten for this candidate (list = final6's, D083/D084 counts, a K.O. order check in the words part, report to D); `go-live9.sh` now checks final6's list and `D/reports/final9.md`. `keep.sh` now uses `--update`, so a file written straight to D is never overwritten by an older scratch copy.
+- **03:43, the 150 old saves are made again** (`D/reports/oldsaves.md`, sonnet): written by the live version's own save path into `D/oldsaves/live` (150 files, 3.1 MB; 51 finished, 99 stopped mid-game; all 32 deck pairs and first-player choices). The live version's `old_games.rs` on them: 150 opened, 450 replay positions, 150 continued, 0 refused. Live repo unchanged (protected files 17 of 17). Generator kept at `D/oldsaves/make_old_saves.rs`.
+- **03:49, the scoped re-review is back** (`D/reports/ko-timing-fix2-review.md`, sonnet): accept with changes; 0 Critical, 2 Important, 4 Minor. Koby, the words and privacy hold.
+  - I1: D084's "the engine's effect K.O.'d this card" guard turns no test red when switched off.
+  - I2: the recording cited for the resume click (rec7 3/94 at 182) is a three-option click by the turn player, not the test's one-option click by the other player; the sim's behavior for that shape isn't shown.
+  - M1-M4: the recorded-move guard is shadowed by D083's order; two click-kind checks are untested; D084's code takes any earlier click of the card, its doc says "the K.O. step"; one doc clause.
+  - Note: the new D084 doc line uses the file's standing "Zach has not looked at it yet" wording (about 115 such lines already).
+  - Fix round 3 started with the same worker (brief `D/briefs/ko-timing-fix3.md`): a near-miss test for each guard, settle the resume click from the sim's code, match D084's code to its doc (an earlier K.O. step), then the replays into `work/final7` and `work/old7`.
+- **04:47, fix round 3 is done** (`D/reports/ko-timing-fix3.md`): no engine code changed; only the `d084` matcher, its tests and the docs. Each of D084's 8 checks now turns a test red when switched off; D084 now needs the earlier decision at a step that K.O.s (`KOCard` or `KOIfCostXOrLess`). The resume click stays: the sim's `CreateActionChoices` (decompiled 1.46b, 33926-33946) gives the non-turn player a click even for one effect.
+  - Checked by me: `work/final7` 7,426 games, 0 unexplained; list = final6's (1,322); none of the live 1,152 lost; old sets 0 unexplained. Diff `A/reviews/rfix7-fix3.diff` (156 lines, 4 files). Scoped re-review (same reviewer, copy `A/rv7g`) started.
+- **04:56, the K.O. timing fix is reviewed**: the scoped re-review of round 3 accepts (all six findings answered; 0 Critical, 0 Important, 1 Minor: `docs/differences.md` cited a scratch report as proof). I fixed that one line myself (now names the test `d084_stops_only_a_pick_of_a_card_the_recordings_own_earlier_step_took`), copied into `rev-rfix7h`; the privacy scan of the changed files is clean.
+  - Full check of the ninth update started (sonnet worker, brief `D/briefs/final9.md`, outputs `A/final9`, report `D/reports/final9.md`), with the 150 new saves in `D/oldsaves/live`.
+- **06:45, full check of the ninth update clean** (`D/reports/final9.md`, every `final9/*.code` 0, rechecked by me): workspace 2,050 and app 460 + 2 + 2 tests, clippy both; whole games 200 + 200 by clicks, 0 other option, 0 stuck; twins at 3,000 (8 + 8); saved games 8 of 8 and the 150 remade saves 150 of 150; Python 50 + 180, python/ unchanged; replays 7,426 / 1,050 / 1,000 / 24 human games, 0 unexplained, peak 1,440 MB; known-differences table identical to final6's (D081 1 use, D083 163 in 133 games, D084 2 stops); list 1,322 = final6 = expected, 0 live cards lost, 0 held-back on it; 1,200 board games (170 new cards, 64 Events) 0 stuck; no wording changed against live, only game-path lines; K.O. order read in 1,500 games (836 K.O.s inside an effect, each trashed before the effect went on, no [On K.O.] early; live 0). Nits for a later wave: Miyagi OP08-031 adds "rested" (on Zach's page now).
+- **06:55, frame time on a quiet Mac** (load 3.1, after Spotlight finished indexing final9's 4,300 deck files; `A/final9/frame-time.txt`): medians 2.2 to 3.2 ms, worst 9.4 ms, at 1280×800 and 1600×1000.
+- **06:56, the ninth update is installed** (`go-live9.sh`: live = base-rfix7, all checks clean, list 1,152 -> 1,322, app closed): 57 files; backup `.engine-before-update9.tgz`; protected 17 of 17. Release rebuilt in live (app: cards, core, play, app; then the workspace: cards, core, simfmt, play, conform, app, cli, py); `optcg_conform` carries D084. Live checks (`A/live9/`): the app starts (picture at move 40, same as after the eighth), 8 of 8 saved games (output same as after the eighth), cases 1 of 1, 500 games Blackbeard vs Buggy (181 to 319, 0 stuck), decks/mine 2 of 2, engine/ 6.6 GB. The candidate's stray `crates/target/` (82 MB, a conform build) came in with the rsync: deleted from live and from wt-rfix7 before the commit. Zach's page: ninth edition (1,322 cards, the K.O. timing, D083/D084, Thatch, P-115, the repairs, game 126, the checks; Miyagi added to the word slips; "what comes next" now says the locked cards stay locked until Zach says).

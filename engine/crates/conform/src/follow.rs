@@ -27,7 +27,8 @@ use serde_json::{Value, json};
 
 use crate::differences::{
     Differences, EngineEffect, LeftOut, MatchCtx, Ordering, Site, TriggerTrash, d013_answer, note_trigger_trash,
-    attackers_counter_window, block_window_leftover, dead_button, needs_recorded_order, order_click, order_question,
+    attackers_counter_window, block_window_leftover, counter_step_after_a_declined_prompt, dead_button,
+    needs_recorded_order, order_click, order_question,
 };
 use crate::gaps;
 use crate::load::{RecordedGame, RecordedMove};
@@ -223,6 +224,9 @@ struct State {
     old_counter: Option<(Uid, i32)>,
     /// The game as it stood before the pick that started an old span (D066).
     old_pre: Option<OldPre>,
+    /// D083: the effect whose K.O.s (`Game::effect_kos`) the trash has already had one chance to take the recording's
+    /// order for.
+    d083_done: Option<(Uid, u8, Vec<Uid>)>,
 }
 
 #[derive(Clone)]
@@ -240,6 +244,32 @@ struct OldPre {
 }
 
 impl State {
+    /// D083: at the first decision after an effect that K.O.'d at its own steps has ended, the sim has trashed those
+    /// Characters only at its end, after what its later steps trashed. Their places take the recording's order once (as
+    /// D060 does, `Game::adopt_trash_order`, public zones only), where the other cards of that trash are in the same
+    /// order in both; else the table fails. An effect that steps aside for a replacement has not ended.
+    fn d083_trash_order(&mut self, rec: &Value) {
+        let Some(kod) = self.g.effect_kos() else { return };
+        let (card, action) = (kod.card, kod.action);
+        let key = (card, action, kod.cards.iter().map(|k| k.0).collect::<Vec<Uid>>());
+        let db = card_db(&self.g);
+        let resolving = self.g.effect().is_some_and(|e| {
+            (e.card, e.action) == (card, action) || db.def(self.g.card(e.card).card).actions[usize::from(e.action)].proc.is_replacement()
+        });
+        if resolving || self.d083_done.as_ref() == Some(&key) {
+            return;
+        }
+        let want = old_format::recorded_trash(rec);
+        for seat in Seat::BOTH {
+            let have: Vec<Uid> = self.g.zone(seat, ZoneKind::Trash).iter().map(|x| x.0).collect();
+            let rest = |v: &[Uid]| v.iter().copied().filter(|u| !key.2.contains(u)).collect::<Vec<Uid>>();
+            if have != want[seat.index()] && rest(&have) == rest(&want[seat.index()]) && self.g.adopt_trash_order(seat, &want[seat.index()]) {
+                self.old_used.push("D083");
+            }
+        }
+        self.d083_done = Some(key);
+    }
+
     fn new(mut g: Game, setup: &FollowSetup, report: GameReport, next: usize) -> State {
         // The sim keeps a put-back open with one card left and asks for Finalize.
         g.set_wait_for_finalize(true);
@@ -268,6 +298,7 @@ impl State {
             old_used: Vec::new(),
             old_counter: None,
             old_pre: None,
+            d083_done: None,
         }
     }
 }
@@ -1006,6 +1037,7 @@ impl Follow {
             sim_line: false,
             sim_action: None,
             names_line: false,
+            game: Some(&s.g),
             site,
         }
     }
@@ -1061,6 +1093,7 @@ impl Follow {
             }
         }
         let rec = normalize(&m.state, version);
+        self.s.d083_trash_order(&rec);
         if self.s.after_old == Some(i) {
             let want = old_format::recorded_trash(&rec);
             for seat in Seat::BOTH {
@@ -1176,7 +1209,14 @@ impl Follow {
         let missing = don_cards.is_none() && self.rec.moves.iter().any(|m| m.state.get("don_cards").is_some());
         let missing_diff =
             missing.then(|| format!("don_cards is missing at decision {i}, and the recording has it at others"));
-        if let Some(diff) = missing_diff.or_else(|| don_cards.and_then(|d| don_cards_difference(&self.s.g, d))) {
+        let mut excused: Vec<&'static str> = Vec::new();
+        // D083: the DON!! the recording still gives to Characters the engine's effect has K.O.'d are back rested.
+        let held = don_cards.and_then(|d| crate::differences::d083_don_cards(&self.ctx(i, t, Site::LeftOut(LeftOut::KodOnField)), d));
+        let don_cards_now = held.as_ref().or(don_cards);
+        if held.is_some() && don_cards.is_some_and(|d| don_cards_difference(&self.s.g, d).is_some()) {
+            excused.push("D083");
+        }
+        if let Some(diff) = missing_diff.or_else(|| don_cards_now.and_then(|d| don_cards_difference(&self.s.g, d))) {
             return Verdict::Fail(Box::new(mismatch(
                 &self.rec,
                 i,
@@ -1187,7 +1227,6 @@ impl Follow {
                 Value::Null,
             )));
         }
-        let mut excused: Vec<&'static str> = Vec::new();
         let options_failure = |cause: String, detail: String| {
             Verdict::Fail(Box::new(mismatch(
                 &self.rec,
@@ -1381,10 +1420,12 @@ impl Follow {
             }
             let legal = self.s.g.decision().options.clone();
             if let Some(id) = self.engine_only(i) {
-                let answer = d013_answer(
-                    &legal,
-                    &normalize(&self.rec.moves[i].state, self.rec.version),
-                );
+                // D013 orders the cards; every other entry of the engine's own question answers its only option.
+                let answer = if id == "D013" || legal.len() != 1 {
+                    d013_answer(&legal, &normalize(&self.rec.moves[i].state, self.rec.version))
+                } else {
+                    legal[0]
+                };
                 if self.play_move(&answer).is_err() {
                     break;
                 }
@@ -1443,7 +1484,10 @@ impl Follow {
         let m = &self.rec.moves[i];
         let state = &m.state;
         let outcome = self.s.g.outcome();
-        let dead = dead_button(&self.rec, i) || attackers_counter_window(&self.rec, i) || block_window_leftover(&self.rec, i);
+        let dead = dead_button(&self.rec, i)
+            || attackers_counter_window(&self.rec, i)
+            || block_window_leftover(&self.rec, i)
+            || counter_step_after_a_declined_prompt(&self.rec, i);
         if state["effect"].is_null() && !order_question(m) && outcome.is_none() && !dead {
             return Later::Compare;
         }
@@ -1470,6 +1514,7 @@ impl Follow {
             None => Later::Compare,
         }
     }
+
 
     /// An entry that says the engine's current question is one the recordings never contain.
     fn engine_only(&self, i: usize) -> Option<&'static str> {

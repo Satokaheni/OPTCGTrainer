@@ -32,6 +32,9 @@ impl Game {
             if self.effects.active.is_some() {
                 return;
             }
+            // The K.O.s just carried out may have taken the card of a waiting effect off the field: the sim clears
+            // those effects (`ClearInvalidV3` 34562) in the frame before it picks the next one (`CheckPendingActions`).
+            self.drop_invalid_pending();
             if let Step::TriggerResolving {
                 attacker,
                 defender,
@@ -157,17 +160,20 @@ impl Game {
             .collect()
     }
 
-    /// Sim `InvalidV3ActionChoice`: not while another waiting effect has a lower stack number, and
+    /// Sim `InvalidV3ActionChoice` 22299: not while another waiting effect has a lower stack number, and
     /// a [Trigger] first.
     fn may_start(&self, i: usize) -> bool {
         let p = &self.effects.pending[i];
         let trigger = |q: &super::PendingEffect| self.action_of(q.source, q.action).proc.trigger;
+        // A replacement effect is valid whatever the [Trigger] effects that wait (`InvalidV3ActionChoice` 22303: run 2
+        // game 118, a Trigger's effect asleep behind Laboon's replacement), but not before one with a lower number.
+        let replacement = self.action_of(p.source, p.action).proc.is_replacement();
         !self
             .effects
             .pending
             .iter()
             .enumerate()
-            .any(|(j, q)| j != i && (q.stack < p.stack || trigger(q) && !trigger(p)))
+            .any(|(j, q)| j != i && (q.stack < p.stack || trigger(q) && !trigger(p) && !replacement))
     }
 
     fn next_effect(&self) -> Next {
@@ -179,10 +185,19 @@ impl Game {
             .into_iter()
             .filter(|&i| self.may_start(i))
             .collect();
-        // Sim `CreateActionChoices` 32507 starts only the turn player's lone choice by itself; the
-        // other player always clicks theirs.
+        // Sim `CreateActionChoices` 33808 starts only the turn player's lone choice by itself, and only while the
+        // turn player is the one acting (33814); the other player always clicks theirs. The player who isn't taking the
+        // turn acts while a [Trigger] resolves (the hit player's, 33881) and in the Block Step after one of their own
+        // effects ended with more waiting (`ResolveAction` 14907, the state `Attack_BeforeBlocker`): a lone replacement
+        // of the turn player's own Character waits for a click then (run 2 game 118 at 144), and so do the rest of an
+        // effect and its Characters' [On K.O.] (run 3 game 94 at 182).
+        let other_acts = matches!(self.step, Step::TriggerResolving { .. } | Step::BeforeBlocker { .. });
+        // The count behind "lone" is `NumActionChoicesForCurrentPlayer` (33573): every waiting effect of the player at
+        // the lowest number, startable or not (the [Trigger] rule of `may_start` doesn't enter it, 33818-33838).
+        let lowest = self.lowest_stack();
+        let at_lowest = self.choice_list().into_iter().filter(|&i| self.effects.pending[i].stack == lowest).count();
         match valid[..] {
-            [i] if self.chooser() == self.turn_player => Next::Start(i),
+            [i] if self.chooser() == self.turn_player && !other_acts && at_lowest == 1 => Next::Start(i),
             [_] => Next::Ask,
             [] => Next::Start(
                 (0..self.effects.pending.len())
@@ -206,6 +221,8 @@ impl Game {
             return;
         }
         let steps = self.action_of(p.source, p.action).steps.len();
+        // A new use of the ability whose K.O.s `kod` holds starts a new record.
+        self.effects.kod.retain(|(k, _)| (k.source, k.action) != (p.source, p.action));
         self.effects.active = Some(ActiveEffect {
             stack: p.stack,
             seat: p.seat,
@@ -334,7 +351,9 @@ mod tests {
 
     /// Sim `TriggerEffect` 29109: a [Trigger] is numbered one below the current stack, so it goes
     /// before an effect that has waited since an earlier effect started (`InvalidV3ActionChoice`
-    /// would otherwise refuse both, and the older one would start).
+    /// would otherwise refuse both, and the older one would start). The two have the same number then, and the sim counts
+    /// both (`NumActionChoicesForCurrentPlayer` 33573 counts every waiting effect at the lowest number, startable or
+    /// not): with two it asks the click, and only the [Trigger] can be clicked first.
     #[test]
     fn trigger_goes_before_an_effect_waiting_from_earlier() {
         let mut g = Scenario::new(vanilla_db(), ["L1", "L2"])
@@ -352,13 +371,20 @@ mod tests {
         g.queue_trigger(trigger);
         let mut ev = Vec::new();
         g.run_effects(&mut ev);
-        let started: Vec<_> = ev
-            .iter()
-            .filter_map(|e| match e {
-                Event::EffectStarted { uid, .. } => Some(*uid),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(started, [trigger, older]);
+        let started = |ev: &[Event]| -> Vec<_> {
+            ev.iter()
+                .filter_map(|e| match e {
+                    Event::EffectStarted { uid, .. } => Some(*uid),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(started(&ev), [] as [i32; 0], "two waiting effects at the lowest number: the click is asked");
+        assert_eq!(g.action_choices().len(), 2, "both are listed, as the sim lists them");
+        let offered = g.order_decision().options;
+        assert_eq!(offered.len(), 1, "and only the [Trigger] may go first: {offered:?}");
+        g.answer_order(offered[0], &mut ev);
+        g.run_effects(&mut ev);
+        assert_eq!(started(&ev), [trigger, older]);
     }
 }
