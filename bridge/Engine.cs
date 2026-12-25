@@ -40,6 +40,10 @@ namespace OptcgBridge
         static readonly MethodInfo AvailableDonMethod = G.GetMethod("AvailableDon", Any, null, new[] { typeof(PlayerState) }, null);
         static readonly MethodInfo CanUseV3ActionMethod = G.GetMethod("CanUseV3Action", Any, null, new[] { Go, typeof(int) }, null);
         static readonly MethodInfo CanUseV3ActionStepMethod = G.GetMethod("CanUseV3ActionStep", Any, null, new[] { typeof(ActivatedCardAction) }, null);
+        // The older card format (`cardActions`): its own offer and target checks, which the V3 ones throw on.
+        static readonly MethodInfo CanUseCardActionMethod = G.GetMethod("CanUseCardAction", Any, null, new[] { Go, typeof(CardAction), typeof(int) }, null);
+        static readonly MethodInfo CardViableTargetMethod = G.GetMethod("CardIsViableTarget", Any, null, new[] { typeof(ActivatedCardAction), Go, Go, typeof(CardAction) }, null);
+        static readonly FieldInfo AcaPending = G.GetField("acaPending", Any);
         static readonly MethodInfo ShowFocusedCardMethod = G.GetMethod("ShowFocusedCard", Any, null, Type.EmptyTypes, null);
 
         static readonly (string name, MemberInfo member)[] Required =
@@ -56,6 +60,9 @@ namespace OptcgBridge
             ("CanUseV3Action(GameObject,int)", CanUseV3ActionMethod),
             ("CanUseV3ActionStep(ActivatedCardAction)", CanUseV3ActionStepMethod),
             ("ShowFocusedCard()", ShowFocusedCardMethod),
+            ("CanUseCardAction(GameObject,CardAction,int)", CanUseCardActionMethod),
+            ("CardIsViableTarget(ActivatedCardAction,GameObject,GameObject,CardAction)", CardViableTargetMethod),
+            ("acaPending", AcaPending),
             ("bTopDeckingToTop", TopDeckingToTop), ("V3ArrangingTopDeck(ActivatedCardAction)", ArrangingTopDeckMethod),
             ("RefreshTopDeckPositions(bool)", RefreshTopDeckMethod),
         };
@@ -81,7 +88,54 @@ namespace OptcgBridge
         // The engine only ever evaluates these on cards a player could click in context. Asked about other
         // cards they can throw; a throw means "not a legal choice", exactly as a click there would do nothing.
         public static bool CanBlock(GameplayLogicScript gls, GameObject go) => Ask(CanBlockMethod, gls, false, go);
-        public static bool ViableTarget(GameplayLogicScript gls, ActivatedCardAction aca, GameObject go) => Ask(ViableTargetMethod, gls, false, aca, go, -1);
+        public static bool ViableTarget(GameplayLogicScript gls, ActivatedCardAction aca, GameObject go) =>
+            aca.UsesV3() || aca.bIsTriggerChance ? Ask(ViableTargetMethod, gls, false, aca, go, -1) : ViableOldTarget(gls, aca, go);
+
+        /// <summary>A card with `cardActions` and no V3 actions: the sim's older format, which CanUseV3Action and
+        /// CheckCardIsViableTargetV3 throw on (so no ability and no target was ever listed for it).</summary>
+        public static bool IsOld(GameObject card)
+        {
+            var cls = card.GetComponent<CardLogicScript>();
+            return !cls.UsesV3() && (cls.GetCardActions()?.Count ?? 0) > 0;
+        }
+
+        /// <summary>The older format's offer check (CanUseCardAction, sim 27544), which the button press asks. It does
+        /// not look at the first step as FirstStepRuns does: an old action has no steps.</summary>
+        public static bool CanUseCardAction(GameplayLogicScript gls, GameObject card, int index)
+        {
+            var actions = card.GetComponent<CardLogicScript>().GetCardActions();
+            if (index < 0 || index >= actions.Count)
+                return false;
+            return WithPendingKept(gls, () => Ask(CanUseCardActionMethod, gls, false, card, actions[index], index));
+        }
+
+        /// <summary>The older format's target check (CardIsViableTarget, sim 17500) for the card the active action
+        /// asks about.</summary>
+        public static bool ViableOldTarget(GameplayLogicScript gls, ActivatedCardAction aca, GameObject go)
+        {
+            var actor = aca.goActor;
+            var actions = actor.GetComponent<CardLogicScript>().GetCardActions();
+            if (aca.iChoiceAction < 0 || aca.iChoiceAction >= actions.Count)
+                return false;
+            return WithPendingKept(gls, () => Ask(CardViableTargetMethod, gls, false, aca, go, actor, actions[aca.iChoiceAction]));
+        }
+
+        /// <summary>Asking whether a hand card is a viable target at a trash price removes a waiting effect of that
+        /// card (sim 16678-16682). The list is copied before and put back after.</summary>
+        static bool WithPendingKept(GameplayLogicScript gls, Func<bool> ask)
+        {
+            var pending = AcaPending.GetValue(gls) as List<ActivatedCardAction>;
+            var kept = pending == null ? null : new List<ActivatedCardAction>(pending);
+            try { return ask(); }
+            finally
+            {
+                if (pending != null)
+                {
+                    pending.Clear();
+                    pending.AddRange(kept);
+                }
+            }
+        }
         public static bool ReturnableDon(GameplayLogicScript gls, GameObject go) => Ask(ReturnableDonMethod, gls, false, go);
         public static bool CanAttackLeader(GameplayLogicScript gls, GameObject attacker) => Ask(CanAttackLeaderMethod, gls, false, attacker);
         public static bool CanAttackActive(GameplayLogicScript gls, GameObject attacker) => Ask(CanAttackActiveMethod, gls, false, attacker);

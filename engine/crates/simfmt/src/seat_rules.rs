@@ -1,6 +1,6 @@
 //! What the bridge hides from a seat or plays for it, which the recordings therefore lack.
 
-use optcg_core::{Action, ButtonKind, Game};
+use optcg_core::{Action, ButtonKind, Game, Seat};
 
 /// One seat's side of the bridge. An AI seat is the bridge's own player; the other seat is a
 /// person whose every listed decision was recorded.
@@ -96,3 +96,15 @@ impl SeatRules {
         }
     }
 }
+
+/// Tells both seats' rules that `actor` played `a`. The bridge keeps one record of the cancelled
+/// abilities for the seats it plays (`GameDriver.TrackCancelledAbility`, run by `Perform` for every
+/// move of either), so a move of one AI seat also ends what the other's record holds. A person's
+/// moves don't go through it.
+pub fn observe_move(rules: &mut [SeatRules; 2], actor: Seat, a: &Action, cancelled: bool) {
+    rules[actor.index()].observe(a, cancelled);
+    if rules[actor.index()].ai && rules[actor.other().index()].ai {
+        rules[actor.other().index()].observe(a, cancelled);
+    }
+}
+

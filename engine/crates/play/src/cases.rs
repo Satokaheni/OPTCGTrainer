@@ -55,6 +55,7 @@ fn session_at(db: Arc<CardDb>, playtest: &Playtest, at: usize) -> Result<Session
         cut.saved.choices.truncate(at);
         cut.flags.retain(|flag| flag.decision <= at);
         cut.log.clear();
+        cut.opens.clear();
         cut.result = None;
     }
     Session::resume(db, cut).map_err(|e| e.to_string())

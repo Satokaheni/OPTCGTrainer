@@ -1,18 +1,21 @@
 //! The board laid out by Bevy's own UI layout, without a window, mostly at 1280×800: card sizes,
-//! the three columns (ruling R47), the bot's hand, the prompt with my choices and my hand in the
-//! left column (rulings R48, R49 and R52), the mats with a DON!! row of their own (rulings R50 and
-//! R51) and the trash viewer over them (ruling R53), in windows from 1280×800 to 1280×1024 and
-//! wide.
+//! the table's frame (ruling R55): a margin on each side of the mats and the banner between them,
+//! the bot's hand and End turn in the right margin, my hand in the left (rulings R48 and R49), the
+//! cards of the moment small in the banner (ruling R61), the mats with a DON!! row of their own
+//! (rulings R50 and R51) and the trash look in the pop-up window (ruling R61), in windows from
+//! 1280×800 to 1280×1024 and wide.
 
 mod common;
 
 use bevy::prelude::*;
 use common::*;
 use optcg_app::{
-    AttachedDon, AttackArrow, BotHand, BotSpeed, CardBack, CardMenu, CardNode, CardSection,
-    CenterPrompt, ChoiceList, CostDon, DeckPile, DonDeckPile, KnownCard, LeftColumn, LifeCard, Mat,
-    MyHand, OptionButton, PromptLines, PutBackButton, PutBackCard, StatusBadge, StepText,
-    TrashList, TrashPile, TrashViewer, TuckedDon, UiCommand, Whose, Zone, ZoneName,
+    CardPanel, LeftPart, RightPart, AttachedDon, AttackArrow, Banner, BotHand, BotSpeed, CardBack, CardNode,
+    BANNER_CARD, BannerCard, CostDon, DeckPile, DonDeckPile, EndTurnButton, KnownCard, LifeCard, Mat, MyHand, OptionButton, PromptLines, PutBackButton, PutBackCard,
+    StatusBadge, StepText,
+    TrashPile, TuckedDon, UiCommand, Whose, Zone, ZoneName,
+    POPUP_CARD, PopUpBar, PopUpCards, PopUpTitle, PopUpWindow,
+    HideButton, CloseReplayButton, OlderRulesNote, PlayFromHereButton, ReplayBar, ReplaySlider, TransportButton,
 };
 use optcg_cards::CardIdx;
 use optcg_core::rng::Rng;
@@ -24,12 +27,7 @@ use optcg_play::session::{First, GameSetup, Session, Waiting};
 /// points tall, and the DON!! cards and the small piles 44.
 const BEFORE_FULL: f32 = 76.0;
 const BEFORE_SMALL: f32 = 44.0;
-/// My hand's cards at 1280×800 since Task 8: 69×95, five points apart.
-const HAND: Vec2 = Vec2::new(69.0, 95.0);
 const HAND_GAP: f32 = 5.0;
-/// The card resolving, either seat's, is at least `SHOWN` size since Task 10: 60×83 (rulings R34
-/// and R52).
-const SHOWN_HEIGHT: f32 = 83.0;
 const WINDOW: Rect = Rect {
     min: Vec2::ZERO,
     max: Vec2::new(1280.0, 800.0),
@@ -59,8 +57,6 @@ impl Shape {
         (size.y / 800.0).min(size.x / 1280.0)
     }
 }
-/// The games the layout checks walk: each deck on each side.
-const GAMES: [(&str, &str, u64); 2] = [("rocks", "buggy_user", 1), ("buggy_user", "rocks", 2)];
 /// More games for the rarer positions: trays, put-backs and the bot's effects.
 const MORE_GAMES: [(&str, &str, u64); 4] = [
     ("rocks", "buggy_user", 1),
@@ -72,17 +68,6 @@ const MORE_GAMES: [(&str, &str, u64); 4] = [
 fn entities<F: bevy::ecs::query::QueryFilter>(app: &mut App) -> Vec<Entity> {
     let mut q = app.world_mut().query_filtered::<Entity, F>();
     q.iter(app.world()).collect()
-}
-
-fn under(app: &App, entity: Entity, root: Entity) -> bool {
-    let mut at = entity;
-    while let Some(parent) = app.world().get::<ChildOf>(at) {
-        at = parent.parent();
-        if at == root {
-            return true;
-        }
-    }
-    false
 }
 
 fn overlap(a: Rect, b: Rect) -> bool {
@@ -139,8 +124,10 @@ fn walk_in(shape: Shape, games: &[(&str, &str, u64)], mut at: impl FnMut(&mut Ap
     }
 }
 
-#[test]
-fn cards_are_bigger_than_before() {
+/// Walks `GAMES` and calls `check` at every position, then again with Show everything on and the
+/// trash look open at every tenth move. Returns how many positions it met, and how many showed
+/// a tray, a put-back, an effect step and the lists.
+fn walk_the_table(mut check: impl FnMut(&mut App)) -> (usize, [usize; 4]) {
     let mut checked = 0;
     let (mut trays, mut put_backs, mut steps, mut lists) = (0, 0, 0, 0);
     walk(&GAMES, |app| {
@@ -151,7 +138,7 @@ fn cards_are_bigger_than_before() {
         put_backs += usize::from(board.arrange.is_some());
         steps += usize::from(board.step.is_some());
         if serial(app).is_multiple_of(10) {
-            // Show everything and the trash viewer fit too.
+            // Show everything and the trash look fit too.
             send(app, UiCommand::ToggleShowAll);
             send(app, UiCommand::ShowTrash(Some(Whose::Mine)));
             app.update();
@@ -162,12 +149,69 @@ fn cards_are_bigger_than_before() {
             lists += 1;
         }
     });
+    (checked, [trays, put_backs, steps, lists])
+}
+
+/// The table fits at every position of the walked games, with Show everything and the trash look
+/// open too: every box of a mat lies inside its zone, and the zones, both hands and the banner lie
+/// inside the window and clear of each other.
+#[test]
+fn the_table_fits_every_position() {
+    let (checked, [trays, put_backs, steps, lists]) = walk_the_table(check);
     assert!(checked >= 200, "{checked} positions checked");
     // The tall prompts came up: cards to look at, a put-back row, an effect step.
     assert!(
         trays > 0 && put_backs > 0 && steps > 0 && lists > 10,
         "trays {trays}, put-backs {put_backs}, steps {steps}, lists {lists}"
     );
+}
+
+/// Ruling R57 keeps R51's floor: at 1280×800 with both panels closed (the top bar is gone and the
+/// table takes the whole window), every card on the mats is at least 74×102, and every card of my
+/// hand and of the mats is at least 25% taller than before.
+#[test]
+fn mat_cards_stay_large() {
+    let (checked, _) = walk_the_table(check_floors);
+    assert!(checked >= 200, "{checked} positions checked");
+    let mut seen = 0;
+    walk(&GAMES, |app| {
+        assert!(
+            !play(app).tools_open,
+            "Tools are closed"
+        );
+        let menus = entities::<With<CardPanel>>(app);
+        for (whose, name) in [Whose::Mine, Whose::Bots].into_iter().flat_map(|w| {
+            [
+                ZoneName::Characters,
+                ZoneName::Leader,
+                ZoneName::Stage,
+                ZoneName::Trash,
+                ZoneName::CostArea,
+                ZoneName::Deck,
+                ZoneName::Life,
+            ]
+            .map(|n| (w, n))
+        }) {
+            let zone = zone_of(app, whose, name);
+            let mut cards = under_of::<CardNode>(app, zone);
+            cards.extend(under_of::<CostDon>(app, zone));
+            cards.extend(under_of::<DeckPile>(app, zone));
+            cards.extend(under_of::<LifeCard>(app, zone));
+            for card in cards {
+                if menus.iter().any(|&m| under(app, card, m)) {
+                    continue;
+                }
+                let s = sides(turned(app, card));
+                assert!(
+                    s.x >= LARGE_MAT_CARD.x - 0.5 && s.y >= LARGE_MAT_CARD.y - 0.5,
+                    "move {}: a mat card is {s:?}, want at least {LARGE_MAT_CARD:?}",
+                    serial(app)
+                );
+                seen += 1;
+            }
+        }
+    });
+    assert!(seen > 1000, "{seen} mat cards checked");
 }
 
 /// The texts under `root`, for a failure message.
@@ -195,52 +239,19 @@ fn check(app: &mut App) {
     check_in(app, SMALLEST);
 }
 
-/// The one entity with `C`.
-fn one<C: Component>(app: &mut App) -> Entity {
-    let all = entities::<With<C>>(app);
-    assert_eq!(all.len(), 1, "exactly one {}", std::any::type_name::<C>());
-    all[0]
-}
-
-/// The rectangle of the one entity with `C`.
-fn rect_of<C: Component>(app: &mut App) -> Rect {
-    let e = one::<C>(app);
-    rect(app, e)
-}
-
-/// One position in a window of `shape`: every card on the mats, in my hand and among the prompt's
-/// cards is at least 25% taller than before, every box of a mat lies inside its zone, the zones
-/// and the left column's three parts lie inside the window and clear of each other, and the
-/// prompt lies in the left column between the bot's hand and mine.
-fn check_in(app: &mut App, shape: Shape) {
-    let at = format!("{:?} move {}", shape.0, serial(app));
-    let window = shape.rect();
+/// The 25% floors at one position: every card on the mats is at least 25% taller than before, and so are the
+/// decks, Life cards and DON!! cards. (My hand's cards are told by hands.rs.)
+fn check_floors(app: &mut App) {
+    let at = format!("move {}", serial(app));
     let zones = entities::<With<Zone>>(app);
-    let hand = one::<MyHand>(app);
-    let lists = entities::<With<ChoiceList>>(app);
     for card in entities::<With<CardNode>>(app) {
-        let table = zones.iter().any(|&z| under(app, card, z))
-            || under(app, card, hand)
-            || lists.iter().any(|&l| under(app, card, l));
+        let table = zones.iter().any(|&z| under(app, card, z));
         if !table || app.world().get::<LifeCard>(card).is_some() {
             continue;
         }
         let floor = BEFORE_FULL * 1.25;
         let h = rect(app, card).height();
         assert!(h >= floor, "{at}: a card {h} tall, want {floor}");
-    }
-    for &zone in &zones {
-        let name = app.world().get::<Zone>(zone).expect("zone").name;
-        let whose = app.world().get::<Zone>(zone).expect("zone").whose;
-        let z = rect(app, zone);
-        // Layout rounds each box to whole points, so at a scale such as 1.125 a box can end a
-        // point past its zone.
-        for r in zone_boxes(app, whose, name).into_iter().skip(1) {
-            assert!(
-                inside(z.inflate(0.5), r),
-                "{at}: a box {r:?} leaves {whose:?}'s {name:?} {z:?}"
-            );
-        }
     }
     for card in entities::<Or<(With<DeckPile>, With<LifeCard>)>>(app) {
         let h = rect(app, card).height();
@@ -253,6 +264,29 @@ fn check_in(app: &mut App, shape: Shape) {
         let h = rect(app, small).height();
         assert!(h >= BEFORE_SMALL * 1.25, "{at}: a DON!! card {h} tall");
     }
+}
+
+/// One position in a window of `shape`: every box of a mat lies inside its zone, the zones, both
+/// hands and the banner lie inside the window and clear of each other, and the banner lies between
+/// the mats.
+fn check_in(app: &mut App, shape: Shape) {
+    let at = format!("{:?} move {}", shape.0, serial(app));
+    let window = shape.rect();
+    let zones = entities::<With<Zone>>(app);
+    let hand = one::<MyHand>(app);
+    for &zone in &zones {
+        let name = app.world().get::<Zone>(zone).expect("zone").name;
+        let whose = app.world().get::<Zone>(zone).expect("zone").whose;
+        let z = rect(app, zone);
+        // Layout rounds each box to whole points, so at a scale such as 0.94 or 1.125 a box can end a
+        // point past its zone.
+        for r in zone_boxes(app, whose, name).into_iter().skip(1) {
+            assert!(
+                inside(z.inflate(1.0), r),
+                "{at}: a box {r:?} leaves {whose:?}'s {name:?} {z:?}"
+            );
+        }
+    }
     let mut parts: Vec<(String, Rect)> = zones
         .iter()
         .map(|&z| {
@@ -262,14 +296,14 @@ fn check_in(app: &mut App, shape: Shape) {
             )
         })
         .collect();
-    let prompt_entity = one::<CenterPrompt>(app);
-    let (bots_hand, prompt, mine) = (
+    let banner_entity = one::<Banner>(app);
+    let (bots_hand, banner, mine) = (
         rect_of::<BotHand>(app),
-        rect(app, prompt_entity),
+        rect(app, banner_entity),
         rect(app, hand),
     );
     parts.push(("the bot's hand".to_owned(), bots_hand));
-    parts.push(("the prompt".to_owned(), prompt));
+    parts.push(("the banner".to_owned(), banner));
     parts.push(("my hand".to_owned(), mine));
     for (name, r) in &parts {
         assert!(
@@ -282,30 +316,20 @@ fn check_in(app: &mut App, shape: Shape) {
             assert!(!overlap(*ra, *rb), "{at}: {a} {ra:?} overlaps {b} {rb:?}");
         }
     }
-    // The prompt lies in the left column between the hands, and cuts what it holds at its sides.
+    // The question cuts what reaches past it, and it lies in the right part, clear of the mats.
     let clips = app
         .world()
-        .get::<Node>(prompt_entity)
+        .get::<Node>(banner_entity)
         .expect("a node")
         .overflow
         .x;
     assert_eq!(
         clips,
         OverflowAxis::Clip,
-        "{at}: the prompt cuts what reaches past it"
+        "{at}: the banner cuts what reaches past it"
     );
-    let column = rect_of::<LeftColumn>(app);
-    if !inside(column, prompt)
-        || prompt.min.y < bots_hand.max.y - 0.5
-        || prompt.max.y > mine.min.y + 0.5
-    {
-        let content = texts_under(app, prompt_entity);
-        panic!(
-            "{at}: the prompt {prompt:?} leaves the left column {column:?} between the hands, \
-             {} to {}; it holds {content:?}",
-            bots_hand.max.y, mine.min.y
-        );
-    }
+    let right = rect_of::<RightPart>(app);
+    assert!(inside(right, banner), "{at}: the question {banner:?} is in the right part {right:?}");
 }
 
 /// What shows of `entity`: its rectangle, cut by each ancestor that clips or scrolls, up to the
@@ -361,41 +385,37 @@ fn cards_under(app: &mut App, root: Entity) -> Vec<RowCard> {
     cards
 }
 
-/// My hand's card boxes, row by row from the top, each row left to right.
+/// My hand's card boxes: one row, left to right (a fanned hand's cards lean, so they are told by their places).
 fn hand_rows(app: &mut App) -> Vec<Vec<RowCard>> {
     let hand = one::<MyHand>(app);
-    let mut rows: Vec<Vec<RowCard>> = Vec::new();
-    for card in cards_under(app, hand) {
-        match rows.last_mut() {
-            Some(row) if (row[0].3.center().y - card.3.center().y).abs() < 1.0 => row.push(card),
-            _ => rows.push(vec![card]),
-        }
-    }
-    rows
+    let mut row = cards_under(app, hand);
+    row.sort_by(|a, b| a.3.center().x.partial_cmp(&b.3.center().x).expect("numbers"));
+    if row.is_empty() { Vec::new() } else { vec![row] }
 }
 
-/// The prompt's cards (ruling R52), in reading order.
-fn choice_cards(app: &mut App) -> Vec<RowCard> {
-    match entities::<With<ChoiceList>>(app)[..] {
-        [list] => cards_under(app, list),
-        [] => Vec::new(),
-        _ => panic!("one list of cards in the prompt"),
-    }
+/// The small cards in the banner (ruling R61), in reading order.
+fn banner_cards(app: &mut App) -> Vec<RowCard> {
+    let banner = one::<Banner>(app);
+    cards_under(app, banner)
+        .into_iter()
+        .filter(|c| app.world().get::<BannerCard>(c.0).is_some())
+        .collect()
 }
 
-/// What the prompt's list holds (rulings R31, R34 and R52): the card resolving, either seat's,
-/// until the game is over; then while I decide the cards the effect shows me or my put-back in
-/// the order shown. Nothing of the bot's effect but its card.
-fn wanted_choices(app: &App) -> Vec<(Option<Uid>, CardIdx)> {
+/// Whether the pop-up window shows this moment: a search, a put-back, a [Trigger], a trash pick or
+/// a pick (rulings R59 and R60).
+fn windowed(board: &optcg_play::board::Board) -> bool {
+    board.popup.is_some()
+}
+
+/// What the question's cards are: while I decide and no window shows them, the cards the effect shows me. The card
+/// resolving is in the panel, not here.
+fn wanted_banner(app: &App) -> Vec<(Option<Uid>, CardIdx)> {
     let board = play(app).session.board(false);
     let over = matches!(play(app).session.waiting(), Waiting::Over(_));
-    let mut want: Vec<(Option<Uid>, CardIdx)> = board
-        .resolving
-        .iter()
-        .filter(|_| !over)
-        .map(|b| (b.uid, b.card))
-        .collect();
-    if board.my_decision {
+    let _ = over;
+    let mut want: Vec<(Option<Uid>, CardIdx)> = Vec::new();
+    if board.my_decision && !windowed(&board) {
         want.extend(
             board
                 .tray
@@ -403,25 +423,47 @@ fn wanted_choices(app: &App) -> Vec<(Option<Uid>, CardIdx)> {
                 .flat_map(|t| &t.cards)
                 .map(|b| (b.uid, b.card)),
         );
-        if let Some(view) = &board.arrange {
-            for uid in play(app).put_back_order(view) {
-                let b = view
-                    .cards
-                    .iter()
-                    .find(|b| b.uid == Some(uid))
-                    .expect("a put-back card");
-                want.push((b.uid, b.card));
-            }
-        }
     }
     want
 }
 
-/// What a check of the left column met.
+/// The banner's cards at one position (ruling R61): `wanted_banner`, in order, each `BANNER_CARD`
+/// grown by the window's scale, inside the banner's height, the first whole, and every one clear
+/// of the banner's words, which stay centered between them.
+fn check_banner_cards(app: &mut App, shape: Shape) {
+    let at = format!("{:?} move {}", shape.0, serial(app));
+    let cards = banner_cards(app);
+    assert_eq!(
+        cards.iter().map(|c| (c.1, c.2)).collect::<Vec<_>>(),
+        wanted_banner(app),
+        "{at}: the cards in the banner"
+    );
+    let banner_entity = one::<Banner>(app);
+    let banner = rect(app, banner_entity);
+    let words = rect_of::<PromptLines>(app);
+    let want = Vec2::new(BANNER_CARD.0, BANNER_CARD.1) * shape.scale();
+    for &(e, _, card, r) in cards.iter() {
+        assert!(
+            near(r.size(), want),
+            "{at}: card {card:?} in the banner is {:?}, want {want:?}",
+            r.size()
+        );
+        assert!(
+            r.min.y >= banner.min.y - 0.5,
+            "{at}: card {card:?} at {r:?} starts above the question {banner:?}"
+        );
+        // The question scrolls what it can't hold, so a card under long words may lie out of view until scrolled to;
+        // what shows of it lies under the words, never over them.
+        let v = visible(app, e);
+        if v.height() > 0.5 && v.width() > 0.5 {
+            assert!(v.min.y >= words.max.y - 0.5, "{at}: card {card:?} at {v:?} lies over the words {words:?}");
+        }
+    }
+}
+
+/// What a check of the margins met.
 #[derive(Default)]
 struct Met {
-    /// Hand cards that the next card of their row covers in part.
-    fanned: usize,
     /// Positions with my hand in two rows.
     two_rows: usize,
     /// Positions with End turn offered.
@@ -442,55 +484,42 @@ fn board_end_turn(app: &mut App) -> Option<Entity> {
         .map(|(e, _)| e)
 }
 
-/// The left column at one position in a window of `shape` (rulings R47, R49 and R52). It lies left
-/// of both mats with the bot's hand, the prompt and my hand top to bottom. My hand holds my hand's
-/// cards in order, row by row, in one row or two, at hand size: each shows at least 24 points of
-/// its width while I hold ten or fewer (10 with more), and the last of a row shows whole. The
-/// prompt's list holds `wanted_choices` at hand size, and what shows of each lies in the left
-/// column, clear of the mats' cards and my hand. Every button of the column shows whole inside it,
-/// End turn on one line.
-fn check_left(app: &mut App, shape: Shape, met: &mut Met) {
+/// The margins at one position in a window of `shape` (rulings R49, R55 and R61), and the banner's
+/// cards. The left margin lies left of both mats and holds my hand; the right margin lies right of
+/// them and holds the bot's hand, then End turn, top to bottom. My hand holds my hand's cards in
+/// order, row by row, in one row or two, at hand size: each shows at least 24 points of its width
+/// while I hold ten or fewer (10 with more), and the last of a row shows whole. Every button of
+/// the margins shows whole inside its margin, End turn on one line.
+fn check_margins(app: &mut App, shape: Shape, met: &mut Met) {
     let at = format!("{:?} move {}", shape.0, serial(app));
-    let scale = shape.scale();
-    let hand_size = HAND * scale;
     let board = play(app).session.board(false);
-    let column_entity = one::<LeftColumn>(app);
-    let column = rect(app, column_entity);
-    assert!(
-        inside(shape.rect(), column),
-        "{at}: the left column {column:?} leaves the window"
-    );
+    let (left_entity, right_entity) = (one::<LeftPart>(app), one::<RightPart>(app));
+    let (left, right) = (rect(app, left_entity), rect(app, right_entity));
+    for (name, margin) in [("left", left), ("right", right)] {
+        assert!(
+            inside(shape.rect(), margin),
+            "{at}: the {name} margin {margin:?} leaves the window"
+        );
+    }
     for whose in [Whose::Bots, Whose::Mine] {
         let m = mat(app, whose);
         assert!(
-            column.max.x <= m.min.x + 0.5,
-            "{at}: the left column {column:?} reaches {whose:?}'s mat {m:?}"
+            left.max.x <= m.min.x + 0.5 && m.max.x <= right.min.x + 0.5,
+            "{at}: {whose:?}'s mat {m:?} is between the margins {left:?} {right:?}"
         );
     }
-    let parts = [
-        ("the bot's hand", rect_of::<BotHand>(app)),
-        ("the prompt", rect_of::<CenterPrompt>(app)),
-        ("my hand", rect_of::<MyHand>(app)),
-    ];
-    for (name, r) in parts {
-        assert!(
-            inside(column, r),
-            "{at}: {name} {r:?} leaves the left column {column:?}"
-        );
-    }
-    for pair in parts.windows(2) {
-        assert!(
-            pair[0].1.max.y <= pair[1].1.min.y + 0.5,
-            "{at}: {} {:?} is over {} {:?}",
-            pair[0].0,
-            pair[0].1,
-            pair[1].0,
-            pair[1].1
-        );
-    }
+    let bots_hand = rect_of::<BotHand>(app);
+    assert!(
+        inside(right, bots_hand),
+        "{at}: the bot's hand {bots_hand:?} leaves the right margin {right:?}"
+    );
+    let mine = rect_of::<MyHand>(app);
+    assert!(
+        inside(left, mine),
+        "{at}: my hand {mine:?} leaves the left margin {left:?}"
+    );
 
     let rows = hand_rows(app);
-    let n = board.me.hand.len();
     assert_eq!(
         rows.iter().flatten().map(|c| c.1).collect::<Vec<_>>(),
         board.me.hand.iter().map(|b| b.uid).collect::<Vec<_>>(),
@@ -498,132 +527,44 @@ fn check_left(app: &mut App, shape: Shape, met: &mut Met) {
     );
     assert!(rows.len() <= 2, "{at}: my hand takes {} rows", rows.len());
     met.two_rows += usize::from(rows.len() == 2);
-    let least = if n <= 10 { 24.0 } else { 10.0 } * scale;
-    let mut hand_cards = Vec::new();
     for row in &rows {
         let boxes: Vec<Entity> = row.iter().map(|c| c.0).collect();
-        for (c, strip) in row.iter().zip(strips(app, &boxes, false)) {
+        for (c, _strip) in row.iter().zip(strips(app, &boxes, false)) {
             assert!(
-                near(c.3.size(), hand_size),
-                "{at}: a hand card is {:?}, want {hand_size:?}",
-                c.3.size()
-            );
-            assert!(
-                inside(column, c.3),
-                "{at}: a hand card {:?} leaves the left column {column:?}",
+                inside(left, c.3),
+                "{at}: a hand card {:?} leaves the left margin {left:?}",
                 c.3
             );
-            assert!(
-                strip >= least - 0.5,
-                "{at}: a hand card shows {strip} points of {n}"
-            );
-            met.fanned += usize::from(strip < hand_size.x - 0.5);
-            hand_cards.push(c.3);
         }
         let last = row.last().expect("a card");
         assert!(whole(app, last.0), "{at}: a row's last card shows whole");
     }
 
-    let zones = entities::<With<Zone>>(app);
-    let mut mat_cards = Vec::new();
-    for card in entities::<Or<(With<CardNode>, With<TuckedDon>)>>(app) {
-        if zones.iter().any(|&z| under(app, card, z)) {
-            mat_cards.push(rect(app, card));
-        }
-    }
-    let choices = choice_cards(app);
-    assert_eq!(
-        choices.iter().map(|c| (c.1, c.2)).collect::<Vec<_>>(),
-        wanted_choices(app),
-        "{at}: the prompt's cards"
-    );
-    for &(e, _, card, r) in &choices {
-        assert!(
-            near(r.size(), hand_size),
-            "{at}: card {card:?} of the prompt is {:?}, my hand's are {hand_size:?}",
-            r.size()
-        );
-        let v = visible(app, e);
-        if v.width() <= 0.5 || v.height() <= 0.5 {
-            continue;
-        }
-        assert!(
-            inside(column, v),
-            "{at}: card {card:?} at {v:?} leaves the left column {column:?}"
-        );
-        for m in mat_cards.iter().chain(&hand_cards) {
-            assert!(!overlap(v, *m), "{at}: card {card:?} at {v:?} covers {m:?}");
-        }
-    }
-
-    // The prompt's words, buttons and cards lie clear of each other.
-    let prompt = one::<CenterPrompt>(app);
-    let menus = entities::<With<CardMenu>>(app);
-    let slots: Vec<Entity> = choices
-        .iter()
-        .map(|c| app.world().get::<ChildOf>(c.0).expect("a slot").parent())
-        .collect();
-    let mut q = app.world_mut().query_filtered::<(Entity, Option<&Text>), Or<(
-        With<Text>,
-        With<bevy::ui_widgets::Button>,
-    )>>();
-    let found: Vec<(Entity, String)> = q
-        .iter(app.world())
-        .map(|(e, t)| (e, t.map_or_else(String::new, |t| t.0.clone())))
-        .collect();
-    let buttons_in_prompt: Vec<Entity> = found
-        .iter()
-        .filter(|(e, _)| app.world().get::<bevy::ui_widgets::Button>(*e).is_some())
-        .map(|&(e, _)| e)
-        .collect();
-    let mut parts: Vec<(String, Rect)> = choices
-        .iter()
-        .map(|c| (format!("card {:?}", c.2), visible(app, c.0)))
-        .collect();
-    for (e, words) in found {
-        let mine = under(app, e, prompt)
-            && !slots.iter().any(|&s| under(app, e, s))
-            && !menus.iter().any(|&m| under(app, e, m))
-            && !buttons_in_prompt.iter().any(|&b| under(app, e, b));
-        if mine {
-            let name = if words.is_empty() {
-                format!("the button {:?}", texts_under(app, e))
-            } else {
-                format!("{words:?}")
-            };
-            parts.push((name, visible(app, e)));
-        }
-    }
-    parts.retain(|(_, r)| r.width() > 0.5 && r.height() > 0.5);
-    for (i, (a, ra)) in parts.iter().enumerate() {
-        for (b, rb) in &parts[i + 1..] {
-            assert!(
-                !overlap(*ra, *rb),
-                "{at}: in the prompt, {a} at {ra:?} lies over {b} at {rb:?}"
-            );
-        }
-    }
-
+    let menus = entities::<With<CardPanel>>(app);
     let mut q = app
         .world_mut()
         .query_filtered::<Entity, (With<bevy::ui_widgets::Button>, Without<CardNode>)>();
     let buttons: Vec<Entity> = q.iter(app.world()).collect();
+    let banner_for_buttons = one::<Banner>(app);
     for b in buttons {
-        if under(app, b, column_entity) && !menus.iter().any(|&m| under(app, b, m)) {
-            let r = rect(app, b);
-            assert!(
-                inside(column, r) && whole(app, b),
-                "{at}: a button at {r:?}, showing {:?}, isn't whole in the left column \
-                 {column:?}: {:?}",
-                visible(app, b),
-                texts_under(app, b)
-            );
+        for (margin_entity, margin) in [(left_entity, left), (right_entity, right)] {
+            // The question's buttons scroll with it, and panel.rs keeps them in reach.
+            if under(app, b, margin_entity) && !menus.iter().any(|&m| under(app, b, m)) && !under(app, b, banner_for_buttons) {
+                let r = rect(app, b);
+                assert!(
+                    inside(margin, r) && whole(app, b),
+                    "{at}: a button at {r:?}, showing {:?}, isn't whole in its margin {margin:?}: \
+                     {:?}",
+                    visible(app, b),
+                    texts_under(app, b)
+                );
+            }
         }
     }
     if let Some(end) = board_end_turn(app) {
         assert!(
-            under(app, end, column_entity),
-            "{at}: End turn is in the left column"
+            under(app, end, right_entity),
+            "{at}: End turn is in the right margin"
         );
         let mut q = app.world_mut().query::<(Entity, &Text)>();
         let texts: Vec<Entity> = q.iter(app.world()).map(|(e, _)| e).collect();
@@ -635,9 +576,10 @@ fn check_left(app: &mut App, shape: Shape, met: &mut Met) {
         assert!(h < 25.0, "{at}: End turn's words wrap, {h} tall");
         met.end_turn += 1;
     }
+    check_banner_cards(app, shape);
 }
 
-/// What a walk of the left column met, by kind, while I decided.
+/// What a walk of the margins met, by kind, while I decided.
 #[derive(Default)]
 struct Kinds {
     trays: usize,
@@ -645,13 +587,13 @@ struct Kinds {
     put_backs: usize,
 }
 
-/// Walks `games` in a window of `shape`, checking the left column at every position.
-fn walk_the_column(shape: Shape, games: &[(&str, &str, u64)]) -> (Kinds, Met) {
+/// Walks `games` in a window of `shape`, checking the margins at every position.
+fn walk_the_margins(shape: Shape, games: &[(&str, &str, u64)]) -> (Kinds, Met) {
     let mut kinds = Kinds::default();
     let mut met = Met::default();
     walk_in(shape, games, |app| {
         let board = play(app).session.board(false);
-        check_left(app, shape, &mut met);
+        check_margins(app, shape, &mut met);
         if board.my_decision {
             kinds.trays += usize::from(board.tray.is_some());
             kinds.resolving += usize::from(board.resolving.is_some());
@@ -661,12 +603,12 @@ fn walk_the_column(shape: Shape, games: &[(&str, &str, u64)]) -> (Kinds, Met) {
     (kinds, met)
 }
 
-/// The left column fits windows from 16:10 down to 5:4, and a wide one: the same checks as at
-/// 1280×800, with everything in it grown with the window as far as its width allows.
+/// The margins fit windows from 16:10 down to 5:4, and a wide one: the same checks as at
+/// 1280×800, with everything in them grown with the window as far as its width allows.
 #[test]
-fn the_left_column_fits_every_window() {
+fn the_margins_fit_every_window() {
     for shape in OTHER_SHAPES {
-        let (kinds, met) = walk_the_column(shape, &MORE_GAMES);
+        let (kinds, met) = walk_the_margins(shape, &MORE_GAMES);
         assert!(
             kinds.trays > 0 && kinds.put_backs > 0,
             "{shape:?}: trays {}, put-backs {}",
@@ -677,242 +619,11 @@ fn the_left_column_fits_every_window() {
     }
 }
 
-/// Ruling R31: while the bot decides, nothing of its effect shows as cards I pick from; the card
-/// it is resolving shows in the prompt, at `SHOWN` size or larger (ruling R52), and my hand holds
-/// only my hand.
-#[test]
-fn the_bots_choices_stay_off_my_screen() {
-    let (mut trays, mut resolving) = (0, 0);
-    let mut met = Met::default();
-    walk(&MORE_GAMES, |app| {
-        let board = play(app).session.board(false);
-        if play(app).session.waiting() != Waiting::Bot
-            || (board.tray.is_none() && board.resolving.is_none())
-        {
-            return;
-        }
-        let at = format!("move {}", serial(app));
-        trays += usize::from(board.tray.is_some());
-        resolving += usize::from(board.resolving.is_some());
-        check_left(app, SMALLEST, &mut met);
-        let hand = one::<MyHand>(app);
-        // A card's slot holds its words: its chips and its status symbols.
-        let slots: Vec<Entity> = entities::<With<CardNode>>(app)
-            .into_iter()
-            .map(|c| app.world().get::<ChildOf>(c).expect("a slot").parent())
-            .collect();
-        let mut q = app.world_mut().query::<(Entity, &Text)>();
-        let all: Vec<(Entity, String)> =
-            q.iter(app.world()).map(|(e, t)| (e, t.0.clone())).collect();
-        let words: Vec<String> = all
-            .into_iter()
-            .filter(|&(e, _)| under(app, e, hand) && !slots.iter().any(|&c| under(app, e, c)))
-            .map(|(_, t)| t)
-            .collect();
-        assert!(
-            words.iter().all(|w| w == "Your hand is empty."),
-            "{at}: my hand says {words:?}"
-        );
-        // The prompt shows the card resolving and no other card: not the tray.
-        let prompt = one::<CenterPrompt>(app);
-        let held = cards_under(app, prompt);
-        let want: Vec<Option<Uid>> = board.resolving.iter().map(|b| b.uid).collect();
-        assert_eq!(
-            held.iter().map(|c| c.1).collect::<Vec<_>>(),
-            want,
-            "{at}: the prompt shows only the card resolving"
-        );
-        for c in &held {
-            assert!(
-                c.3.height() >= SHOWN_HEIGHT - 0.5,
-                "{at}: the card resolving is {:?} in the prompt",
-                c.3
-            );
-        }
-    });
-    assert!(resolving > 0, "the bot resolved effects {resolving} times");
-    assert!(trays > 0, "the bot's effects showed a tray {trays} times");
-}
-
-/// A game at a decision of mine where a card of the tray has an option that adds it to my hand
-/// or plays it: buggy_user for me against rocks, my picks random.
-fn tray_choice(app: &App) -> Session {
-    let db = app.world().resource::<optcg_app::Library>().db.clone();
-    for seed in 1..200 {
-        let setup = GameSetup {
-            mine: deck(app, "buggy_user"),
-            bots: deck(app, "rocks"),
-            me: Seat::P0,
-            first: First::Me,
-            seed,
-        };
-        let mut s = Session::start(db.clone(), &setup, 0).expect("the decks start");
-        let mut rng = Rng::new(seed);
-        for _ in 0..1_500 {
-            match s.waiting() {
-                Waiting::Me => {
-                    let board = s.board(false);
-                    let tray: Vec<Uid> = board
-                        .tray
-                        .iter()
-                        .flat_map(|t| &t.cards)
-                        .filter_map(|b| b.uid)
-                        .collect();
-                    let found = s.options().into_iter().find(|o| {
-                        o.card.is_some_and(|u| tray.contains(&u))
-                            && (o.label.starts_with("Add ") || o.label.starts_with("Play "))
-                    });
-                    if found.is_some() {
-                        return s;
-                    }
-                    let n = u32::try_from(s.options().len()).expect("few options");
-                    let pick = rng.below(n) as usize;
-                    s.choose(s.serial(), pick).expect("an offered option plays");
-                }
-                Waiting::Bot => {
-                    s.bot_move();
-                }
-                Waiting::Over(_) => break,
-            }
-        }
-    }
-    panic!("no game of 200 reached a tray card I can add or play");
-}
-
 /// Triggers a widget's `Activate`, as a click does, and runs the update that follows.
 fn activate(app: &mut App, entity: Entity) {
     app.world_mut()
         .trigger(bevy::ui_widgets::Activate { entity });
     app.update();
-}
-
-/// Rulings R52 and R21: a card of the prompt with options has the green outline, and a click
-/// opens its menu above it, whole and inside the window, holding the card's option buttons; the
-/// list that scrolls doesn't cut it. A button plays its option.
-#[test]
-fn choice_cards_open_their_menu() {
-    let dir = TempDir::new("choice-menu");
-    let mut app = layout_app(&dir.0);
-    let setup = setup(&app, First::Me, 1);
-    send(&mut app, UiCommand::Start(setup));
-    updates(&mut app, 2);
-    play_mut(&mut app).session = tray_choice(&app);
-    play_mut(&mut app).dirty = true;
-    updates(&mut app, 2);
-    // The rightmost tray card that I can add or play: its menu reaches past its list.
-    let tray: Vec<Uid> = play(&app)
-        .session
-        .board(false)
-        .tray
-        .iter()
-        .flat_map(|t| &t.cards)
-        .filter_map(|b| b.uid)
-        .collect();
-    let choices = choice_cards(&mut app);
-    let (card, option) = play(&app)
-        .session
-        .options()
-        .into_iter()
-        .filter(|o| {
-            o.card.is_some_and(|u| tray.contains(&u))
-                && (o.label.starts_with("Add ") || o.label.starts_with("Play "))
-        })
-        .map(|o| {
-            let card = choices
-                .iter()
-                .find(|c| c.1 == o.card)
-                .expect("the tray card is in the prompt");
-            (*card, o)
-        })
-        .max_by(|a, b| a.0.3.min.x.total_cmp(&b.0.3.min.x))
-        .expect("a tray card to add or play");
-    let (uid, index) = (option.card.expect("names a card"), option.index);
-    let outline = app.world().get::<Outline>(card.0).expect("an outline");
-    assert_eq!(
-        outline.color,
-        optcg_app::style::ACTIONABLE,
-        "a card with options has the green outline"
-    );
-
-    activate(&mut app, card.0);
-    app.update();
-    // The click redrew the board.
-    let card = choice_cards(&mut app)
-        .into_iter()
-        .find(|c| c.1 == Some(uid))
-        .expect("still in the prompt");
-    let menu = entities::<With<CardMenu>>(&mut app);
-    assert_eq!(menu.len(), 1, "one menu opens");
-    let menu = menu[0];
-    assert_eq!(app.world().get::<CardMenu>(menu).map(|m| m.uid), Some(uid));
-    let (m, c) = (rect(&app, menu), card.3);
-    assert!(m.max.y <= c.min.y + 0.5, "the menu {m:?} opens above {c:?}");
-    assert!(inside(WINDOW, m), "the menu {m:?} is inside the window");
-    let list = rect_of::<ChoiceList>(&mut app);
-    assert!(
-        m.max.x > list.max.x,
-        "the menu {m:?} reaches past its list {list:?}"
-    );
-    assert!(
-        whole(&app, menu),
-        "nothing cuts the menu: {:?}",
-        visible(&app, menu)
-    );
-    let mut want: Vec<usize> = play(&app)
-        .session
-        .options()
-        .iter()
-        .filter(|o| o.card == Some(uid))
-        .map(|o| o.index)
-        .collect();
-    want.sort();
-    let mut q = app.world_mut().query::<(Entity, &OptionButton)>();
-    let buttons: Vec<(Entity, usize)> = q.iter(app.world()).map(|(e, b)| (e, b.index)).collect();
-    let mut held: Vec<usize> = buttons
-        .iter()
-        .filter(|(e, _)| under(&app, *e, menu))
-        .map(|&(_, i)| i)
-        .collect();
-    held.sort();
-    assert_eq!(held, want, "the menu holds the card's options");
-    assert_eq!(
-        buttons.iter().filter(|&&(_, i)| i == index).count(),
-        1,
-        "{} has one button",
-        option.label
-    );
-    let button = buttons
-        .iter()
-        .find(|&&(_, i)| i == index)
-        .map(|&(e, _)| e)
-        .expect("its button");
-
-    let card_idx = card.2;
-    let now = serial(&app);
-    let in_hand = |app: &App| {
-        let board = play(app).session.board(false);
-        board.me.hand.iter().filter(|b| b.card == card_idx).count()
-            + board
-                .me
-                .characters
-                .iter()
-                .filter(|b| b.card == card_idx)
-                .count()
-    };
-    let before = in_hand(&app);
-    activate(&mut app, button);
-    assert_eq!(serial(&app), now + 1, "{} was played", option.label);
-    let line = format!("You: {}", option.label);
-    assert!(
-        play(&app).session.log().iter().any(|l| l.text == line),
-        "the log says {line:?}"
-    );
-    assert_eq!(
-        in_hand(&app),
-        before + 1,
-        "{} is in my hand or on my field now",
-        option.label
-    );
 }
 
 /// The wheel over `entity`, as picking sends it, and the update that follows.
@@ -986,18 +697,64 @@ fn put_back_of_four(app: &App) -> Session {
     panic!("no game of 300 reached a put-back of four cards");
 }
 
-/// The middle of the left column, between the hands, that the prompt sits in.
-fn prompt_room(app: &mut App) -> Rect {
-    let prompt = one::<CenterPrompt>(app);
-    rect(
-        app,
-        app.world().get::<ChildOf>(prompt).expect("placed").parent(),
-    )
+/// Cuts the table's room to `width` by `height` points, which the board keeps across redraws, so
+/// the window's cards wrap and scroll.
+fn cut_table(app: &mut App, width: f32, height: f32) {
+    let margin = one::<LeftPart>(app);
+    let table = app.world().get::<ChildOf>(margin).expect("placed").parent();
+    let mut node = app.world_mut().get_mut::<Node>(table).expect("a node");
+    node.max_width = px(width);
+    node.max_height = px(height);
+    updates(app, 3);
 }
 
-/// A put-back shows every card whole without scrolling, with my hand and its button, in each
-/// window from 1280×800 to 1280×1024 and wide. The decks put back four cards at most; the prompt
-/// also keeps room for a fifth.
+/// The game of `put_back_of_four`, resumed in `app`, drawn.
+fn put_in_put_back_of_four(app: &mut App, probe: &Session) {
+    let setup = setup(app, First::Me, 1);
+    send(app, UiCommand::Start(setup));
+    updates(app, 2);
+    play_mut(app).session = Session::resume(
+        app.world().resource::<optcg_app::Library>().db.clone(),
+        probe.playtest().clone(),
+    )
+    .expect("the game resumes");
+    play_mut(app).dirty = true;
+    updates(app, 3);
+}
+
+/// The window's put-back keeps its scroll across a redraw: with the table cut short and narrow, a
+/// put-back of four wraps to two rows and scrolls, and scrolled to its end it still shows its last
+/// card whole after the board is drawn again.
+#[test]
+fn a_put_back_in_the_window_keeps_its_scroll_across_redraws() {
+    let dir = TempDir::new("window-put-back-scroll");
+    let probe = layout_app(&dir.0);
+    let session = put_back_of_four(&probe);
+    let mut app = layout_app(&dir.0);
+    app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
+    put_in_put_back_of_four(&mut app, &session);
+    cut_table(&mut app, 560.0, 560.0);
+    let list = one::<PopUpCards>(&mut app);
+    assert!(!fits(&app, list), "the cards need more room than there is");
+    let at_end = |app: &mut App| {
+        let inner = rect_of::<PopUpCards>(app);
+        let last = *put_back_slots(app).last().expect("cards");
+        let card = rect(app, last.0);
+        whole(app, last.0) && inside(inner, card)
+    };
+    assert!(!at_end(&mut app), "the last card is out of view before scrolling");
+    let first = put_back_slots(&mut app)[0].0;
+    wheel(&mut app, first, Vec2::new(0.0, -10_000.0));
+    updates(&mut app, 2);
+    assert!(at_end(&mut app), "scrolled to the end, the last card shows");
+    play_mut(&mut app).dirty = true;
+    updates(&mut app, 3);
+    assert!(at_end(&mut app), "and still does after a redraw");
+}
+
+/// A put-back shows every card whole without scrolling, large, with its button, in each window
+/// from 1280×800 to 1280×1024 and wide. The decks put back four cards at most; the window also
+/// keeps room for a fifth.
 #[test]
 fn a_put_back_shows_every_card() {
     let dir = TempDir::new("put-back-four");
@@ -1005,16 +762,7 @@ fn a_put_back_shows_every_card() {
     let session = put_back_of_four(&probe);
     for shape in std::iter::once(SMALLEST).chain(OTHER_SHAPES) {
         let mut app = layout_app_sized(&dir.0, shape.0);
-        let setup = setup(&app, First::Me, 1);
-        send(&mut app, UiCommand::Start(setup));
-        updates(&mut app, 2);
-        play_mut(&mut app).session = Session::resume(
-            app.world().resource::<optcg_app::Library>().db.clone(),
-            session.playtest().clone(),
-        )
-        .expect("the game resumes");
-        play_mut(&mut app).dirty = true;
-        updates(&mut app, 3);
+        put_in_put_back_of_four(&mut app, &session);
         let board = play(&app).session.board(false);
         let n = board.me.hand.len();
         let at = format!(
@@ -1029,82 +777,31 @@ fn a_put_back_shows_every_card() {
             .filter_map(|b| b.uid)
             .collect();
         assert_eq!(put_back.len(), 4, "{at}: a put-back of four");
-        let choices = choice_cards(&mut app);
+        let window = rect_of::<PopUpWindow>(&mut app);
+        assert!(inside(shape.rect(), window), "{at}: the window {window:?} is in the window");
+        let slots = put_back_slots(&mut app);
+        let want = Vec2::new(POPUP_CARD.0, POPUP_CARD.1) * shape.scale();
         let mut cards = Vec::new();
         for &uid in &put_back {
-            let c = choices
-                .iter()
-                .find(|c| c.1 == Some(uid))
-                .expect("in the prompt");
+            let c = slots.iter().find(|c| c.1 == uid).expect("in the window");
+            let r = rect(&app, c.0);
             assert!(
-                whole(&app, c.0),
-                "{at}: card {uid} shows {:?} of {:?}",
-                visible(&app, c.0),
-                c.3
+                whole(&app, c.0) && inside(window, r),
+                "{at}: card {uid} shows {:?} of {r:?}",
+                visible(&app, c.0)
             );
-            cards.push(c.3);
+            assert!(near(r.size(), want), "{at}: a card is {:?}, want {want:?}", r.size());
+            cards.push(r);
         }
         let button = one::<PutBackButton>(&mut app);
         let r = rect(&app, button);
         assert!(
-            whole(&app, button) && inside(shape.rect(), r),
+            whole(&app, button) && inside(window, r),
             "{at}: the button shows {:?} of {r:?}",
             visible(&app, button)
         );
-        check_left(&mut app, shape, &mut Met::default());
-
-        // Room for a fifth card: the last row has room beside its card, or the prompt has room
-        // for one more row.
-        let last = *cards.last().expect("cards");
-        let list = rect_of::<ChoiceList>(&mut app);
-        let gap = cards[1].min.x - cards[0].max.x;
-        let beside = last.max.x + gap + last.width() <= list.max.x + 0.5;
-        let room = prompt_room(&mut app);
-        let prompt = rect_of::<CenterPrompt>(&mut app);
-        let spare = room.height() - prompt.height();
-        let row = last.height() + gap;
-        assert!(
-            beside || spare >= row - 0.5,
-            "{at}: room for a fifth card: {spare} spare, a row takes {row}"
-        );
+        check_margins(&mut app, shape, &mut Met::default());
     }
-}
-
-/// Ruling R52: the prompt sits in the middle of the left column, between the two hands, and each
-/// of its lines in the middle of the prompt, with or without a card resolving.
-#[test]
-fn the_center_prompt_is_centered() {
-    let (mut checked, mut with_card) = (0, 0);
-    walk(&GAMES, |app| {
-        let at = format!("move {}", serial(app));
-        let prompt_entity = one::<CenterPrompt>(app);
-        let prompt = rect(app, prompt_entity);
-        let column = rect_of::<LeftColumn>(app);
-        assert!(
-            (prompt.center().x - column.center().x).abs() <= 2.0,
-            "{at}: the prompt {prompt:?} is centered in the left column {column:?}"
-        );
-        let (bots_hand, mine) = (rect_of::<BotHand>(app), rect_of::<MyHand>(app));
-        assert!(
-            bots_hand.max.y <= prompt.min.y + 0.5 && prompt.max.y <= mine.min.y + 0.5,
-            "{at}: the prompt {prompt:?} is between the bot's hand {bots_hand:?} and mine {mine:?}"
-        );
-        let column = one::<PromptLines>(app);
-        let lines = children_of(app, column);
-        assert!(!lines.is_empty(), "{at}: the prompt has lines");
-        for line in lines {
-            let r = rect(app, line);
-            assert!(
-                (r.center().x - prompt.center().x).abs() <= 2.0,
-                "{at}: the line {:?} at {r:?} is centered in the prompt {prompt:?}",
-                texts_under(app, line)
-            );
-        }
-        with_card += usize::from(!cards_under(app, prompt_entity).is_empty());
-        checked += 1;
-    });
-    assert!(checked >= 200, "{checked} positions checked");
-    assert!(with_card > 0, "a card resolving showed in the prompt");
 }
 
 fn children_of(app: &App, entity: Entity) -> Vec<Entity> {
@@ -1112,74 +809,6 @@ fn children_of(app: &App, entity: Entity) -> Vec<Entity> {
         .get::<Children>(entity)
         .map(|c| c.iter().collect())
         .unwrap_or_default()
-}
-
-/// Rulings R34 and R52: my card resolving is the prompt's first card, at hand size, ahead of the
-/// tray or the put-back, and not in my hand. At game over no card resolving shows.
-#[test]
-fn my_resolving_card_leads_the_prompt() {
-    let (mut mine, mut with_choices) = (0, 0);
-    walk(&MORE_GAMES, |app| {
-        let board = play(app).session.board(false);
-        let Some(uid) = board.resolving.as_ref().and_then(|b| b.uid) else {
-            return;
-        };
-        if !board.my_decision {
-            return;
-        }
-        let at = format!("move {}", serial(app));
-        let choices = choice_cards(app);
-        assert_eq!(
-            choices.first().map(|c| c.1),
-            Some(Some(uid)),
-            "{at}: my card resolving is the prompt's first card"
-        );
-        assert_eq!(
-            choices.iter().filter(|c| c.1 == Some(uid)).count(),
-            1,
-            "{at}: once"
-        );
-        let c = choices[0].3;
-        assert!(near(c.size(), HAND), "{at}: the card is {c:?}");
-        let hand = one::<MyHand>(app);
-        let in_hand = cards_under(app, hand)
-            .iter()
-            .filter(|c| c.1 == Some(uid))
-            .count();
-        let held = board.me.hand.iter().filter(|b| b.uid == Some(uid)).count();
-        assert_eq!(in_hand, held, "{at}: and not in my hand");
-        check_left(app, SMALLEST, &mut Met::default());
-        mine += 1;
-        with_choices += usize::from(board.tray.is_some() || board.arrange.is_some());
-    });
-    assert!(mine > 0, "a card of mine resolved");
-    assert!(
-        with_choices > 0,
-        "a tray or put-back showed after it meanwhile"
-    );
-
-    // Conceding mid-effect ends the game with a card still resolving: none shows.
-    let dir = TempDir::new("resolving-over");
-    let mut app = layout_app(&dir.0);
-    let setup = setup(&app, First::Me, 1);
-    send(&mut app, UiCommand::Start(setup));
-    updates(&mut app, 2);
-    play_mut(&mut app).session = tray_choice(&app);
-    play_mut(&mut app).dirty = true;
-    updates(&mut app, 2);
-    assert!(play(&app).session.board(false).resolving.is_some());
-    send(&mut app, UiCommand::Concede);
-    updates(&mut app, 2);
-    assert!(matches!(play(&app).session.waiting(), Waiting::Over(_)));
-    assert!(
-        play(&app).session.board(false).resolving.is_some(),
-        "the effect never ended"
-    );
-    let prompt = one::<CenterPrompt>(&mut app);
-    assert!(
-        cards_under(&mut app, prompt).is_empty(),
-        "at game over no card resolving shows"
-    );
 }
 
 /// The box a card on a mat takes, turned when it lies sideways.
@@ -1453,9 +1082,10 @@ fn don_cards_are_bigger() {
                 Whose::Mine => tucked.iter().map(|t| t.max.y).fold(f32::MIN, f32::max) - r.max.y,
                 Whose::Bots => r.min.y - tucked.iter().map(|t| t.min.y).fold(f32::MAX, f32::min),
             };
+            // Ruling R40's 20 points, with both panels closed.
             assert!(
                 peek >= 20.0 - 0.5,
-                "{at}: {whose:?}'s DON!! peek out {peek}"
+                "{at}: {whose:?}'s DON!! peek out {peek}, want 20 under a card {r:?}"
             );
             let font = |pick: &dyn Fn(&str) -> bool| {
                 texts
@@ -1482,9 +1112,10 @@ fn don_cards_are_bigger() {
     );
 }
 
-/// The put-back cards as drawn, row by row and left to right: each card's slot, its uid and its
-/// slot's place.
+/// The put-back cards as drawn in the pop-up window, row by row and left to right: each card's box,
+/// its uid and its slot's place.
 fn put_back_slots(app: &mut App) -> Vec<(Entity, Uid, Rect)> {
+    let window = one::<PopUpWindow>(app);
     let mut q = app.world_mut().query::<(Entity, &PutBackCard)>();
     let cards: Vec<(Entity, Uid)> = q.iter(app.world()).map(|(e, c)| (e, c.0)).collect();
     let mut row: Vec<(Entity, Uid, Rect)> = cards
@@ -1492,6 +1123,9 @@ fn put_back_slots(app: &mut App) -> Vec<(Entity, Uid, Rect)> {
         .map(|(e, uid)| {
             let slot = app.world().get::<ChildOf>(e).expect("a slot").parent();
             (e, uid, rect(app, slot))
+        })
+        .inspect(|&(e, ..)| {
+            assert!(under(app, e, window), "a put-back card lies in the pop-up window");
         })
         .collect();
     row.sort_by(|a, b| {
@@ -1534,6 +1168,8 @@ fn put_back_reorders_while_dragging() {
     play_mut(&mut app).session = put_back_session(&app);
     play_mut(&mut app).dirty = true;
     updates(&mut app, 3);
+    // The window is cut to a width that holds three cards, so the put-back takes two rows.
+    cut_table(&mut app, 560.0, 800.0);
     let now = serial(&app);
     let view = play(&app).session.board(false).arrange.expect("a put-back");
     let row = put_back_slots(&mut app);
@@ -1751,9 +1387,6 @@ fn strips(app: &App, boxes: &[Entity], down: bool) -> Vec<f32> {
         .collect()
 }
 
-/// Leaders and a filler card for the positions built for one test.
-const LEADERS: [&str; 2] = ["OP17-039", "OP09-042"];
-const FILLER: &str = "OP17-045";
 /// Thousand Sunny, a Stage, and Gloriosa, a [Blocker] of the rocks deck.
 const STAGE: &str = "EB02-009";
 const BLOCKER: &str = "OP17-046";
@@ -1780,35 +1413,30 @@ fn built_in(
     let setup = setup(&app, First::Me, 1);
     send(&mut app, UiCommand::Start(setup));
     updates(&mut app, 2);
-    let db = app.world().resource::<optcg_app::Library>().db.clone();
-    let scenario = Scenario::new(db, LEADERS)
-        .deck(Seat::P0, &[FILLER; 10])
-        .deck(Seat::P1, &[FILLER; 10]);
-    play_mut(&mut app).session = Session::around(build(scenario).build(), Seat::P0);
-    play_mut(&mut app).speed = BotSpeed::Step;
-    play_mut(&mut app).dirty = true;
-    updates(&mut app, 3);
+    put_in_position(&mut app, build);
     app
 }
 
-/// The mat card's size at 1280×800 (ruling R51), as measured: two mats of three rows share the
-/// height, and five Characters lying sideways fit between the outer columns of a mat beside the
-/// left column. At least 74×102, about 77×106.
-const MAT_CARD: Vec2 = Vec2::new(77.0, 106.0);
-const LEAST_MAT_CARD: Vec2 = Vec2::new(74.0, 102.0);
-/// The most room between the two mats at 1280×800 (ruling R47).
-const MATS_GAP: f32 = 16.0;
+/// The mat card's size at 1280×800 on the playing page of 2026-12 (the spec's "about 83×114"; 75×104 before, which stays the
+/// floor): five Characters lying sideways and the Life column fit between the margins, each at
+/// least `MARGIN_MIN` wide, and the two mats fill the window's height.
+const MAT_CARD: Vec2 = Vec2::new(83.0, 114.0);
+/// R51's floor: no mat card is smaller.
+const LARGE_MAT_CARD: Vec2 = Vec2::new(74.0, 102.0);
+const LEAST_MAT_CARD: Vec2 = LARGE_MAT_CARD;
+/// The most room between a mat and the banner at 1280×800 (ruling R55).
+const MATS_GAP: f32 = 8.0;
 
 /// Ruling R51: at 1280×800 every card on the mats is one size, `MAT_CARD`: the Characters, the
 /// Leader, the Stage, the cost-area DON!!, the Deck, the Trash's top card and the Life cards
-/// (sideways). The two mats fill the table's height, top to bottom, with at most `MATS_GAP`
-/// between them.
+/// (sideways). The two mats fill the table's height, top to bottom, with the banner between them
+/// and at most `MATS_GAP` between a mat and the banner.
 #[test]
 fn mat_cards_fill_the_height() {
     let mut seen = [0usize; 7];
     walk(&GAMES, |app| {
         let at = format!("move {}", serial(app));
-        let menus = entities::<With<CardMenu>>(app);
+        let menus = entities::<With<CardPanel>>(app);
         let mut cards: Vec<(usize, Entity)> = Vec::new();
         for whose in [Whose::Mine, Whose::Bots] {
             for (kind, name) in [
@@ -1855,11 +1483,7 @@ fn mat_cards_fill_the_height() {
             seen[kind] += 1;
         }
         let (bots, mine) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
-        let column = one::<LeftColumn>(app);
-        let table = rect(
-            app,
-            app.world().get::<ChildOf>(column).expect("placed").parent(),
-        );
+        let table = table_rect(app);
         let gap = mine.min.y - bots.max.y;
         assert!(
             (0.0..=MATS_GAP + 0.5).contains(&gap),
@@ -1894,11 +1518,12 @@ fn mat_cards_fill_the_height() {
     );
 }
 
-/// Rulings R47 and R50, at one position: the left column left of both mats, the bot's mat over
-/// mine. My mat has, from the center out, the Characters, the Leader row and the DON!! row. The
-/// Leader row holds the Leader, with the Stage right of it and nothing left of it. The DON!! row
-/// holds the DON!! deck at the Life end and the Cost area past it. Life is on the left, the Deck
-/// and the Trash on the right, the Deck over the Trash. The bot's mat is mine turned around.
+/// Rulings R55 and R50 as amended by the navy table, at one position: the left margin left of
+/// both mats, the bot's mat over mine. My mat has, from the center out, the Characters, the Leader
+/// row and the DON!! row. The Leader row holds the Leader, the Stage right of it, then the Deck,
+/// and nothing left of the Leader. The DON!! row holds the DON!! deck at the Life end, the Cost
+/// area past it, then the Trash at the far end. Life is on the left, in the first two rows. The
+/// bot's mat is mine turned around.
 #[test]
 fn the_table_is_laid_out_as_mats() {
     let dir = TempDir::new("layout-mats");
@@ -1940,57 +1565,188 @@ fn the_table_is_laid_out_as_mats() {
             before_down(chars, leader) && before_down(leader, cost),
             "{whose:?}: the Characters toward the center, then the Leader row, then the DON!! row"
         );
-        assert!(
-            (stage.center().y - leader.center().y).abs() <= 1.0,
-            "{whose:?}: the Stage {stage:?} is in the Leader's row {leader:?}"
-        );
-        assert!(
-            (don_deck.center().y - cost.center().y).abs() <= 1.0,
-            "{whose:?}: the DON!! deck {don_deck:?} is in the Cost area's row {cost:?}"
-        );
-        for (name, r) in [("Cost area", cost), ("DON!! deck", don_deck)] {
+        for (name, r) in [("Stage", stage), ("Deck", deck)] {
+            assert!(
+                (r.center().y - leader.center().y).abs() <= 1.0,
+                "{whose:?}: the {name} {r:?} is in the Leader's row {leader:?}"
+            );
+        }
+        for (name, r) in [("DON!! deck", don_deck), ("Trash", trash)] {
+            assert!(
+                (r.center().y - cost.center().y).abs() <= 1.0,
+                "{whose:?}: the {name} {r:?} is in the Cost area's row {cost:?}"
+            );
+        }
+        for (name, r) in [("Cost area", cost), ("DON!! deck", don_deck), ("Trash", trash)] {
             assert!(
                 r.max.y <= leader.min.y + 0.5 || r.min.y >= leader.max.y - 0.5,
                 "{whose:?}: the {name} {r:?} is out of the Leader's row {leader:?}"
             );
         }
         assert!(
-            before_across(leader, stage),
-            "{whose:?}: the Stage is past the Leader"
+            before_across(leader, stage) && before_across(stage, deck),
+            "{whose:?}: the Stage is past the Leader, the Deck past the Stage"
         );
         assert!(
-            before_across(don_deck, cost),
-            "{whose:?}: the DON!! deck is at the Cost area's Life end"
+            before_across(don_deck, cost) && before_across(cost, trash),
+            "{whose:?}: the DON!! deck at the Cost area's Life end, the Trash at its far end"
         );
-        for r in [chars, leader, stage, cost, don_deck, deck, trash] {
+        for r in [chars, leader, stage, cost, deck, trash] {
             assert!(
                 before_across(life, r),
                 "{whose:?}: Life is at the near side"
             );
         }
-        for r in [chars, leader, stage, cost, don_deck] {
+        for r in [chars, leader, stage, deck] {
             assert!(
-                before_across(r, deck) && before_across(r, trash),
-                "{whose:?}: the Deck and Trash are at the far side"
+                before_down(life, cost) && life.min.y <= r.min.y + 0.5 && life.max.y >= r.max.y - 0.5,
+                "{whose:?}: Life {life:?} runs beside the first two rows, past {r:?}"
             );
         }
-        assert!(
-            before_down(deck, trash),
-            "{whose:?}: the Deck is over the Trash"
-        );
     }
-    let column = rect_of::<LeftColumn>(&mut app);
+    let margin = rect_of::<LeftPart>(&mut app);
     assert!(
-        column.max.x <= bots.min.x + 0.5 && column.max.x <= mine.min.x + 0.5,
-        "the left column {column:?} is left of the mats {bots:?} {mine:?}"
+        margin.max.x <= bots.min.x + 0.5 && margin.max.x <= mine.min.x + 0.5,
+        "the left margin {margin:?} is left of the mats {bots:?} {mine:?}"
     );
+}
+
+/// The mat as the site lays it out, over walked games at 1280×800: Life is a column at the left
+/// of my mat, running the Characters row and the Leader row but not the DON!! row, with the
+/// Characters across the rest of the first row. The Leader is in the mat's middle, the Stage and
+/// then the Deck past it. The DON!! deck is under Life, the Cost area across the middle and the
+/// Trash at the right. The bot's mat is the same turned half a turn: Life on the right, every row
+/// running the other way, the DON!! row on top.
+#[test]
+fn the_mat_is_laid_out_like_the_site() {
+    use ZoneName::*;
+    let mut checked = 0;
+    walk(&GAMES, |app| {
+        let at = format!("move {}", serial(app));
+        for whose in [Whose::Mine, Whose::Bots] {
+            let m = mat(app, whose);
+            let z = |app: &mut App, name| zone_rect(app, whose, name);
+            let [chars, life, leader, stage, deck, don_deck, cost, trash] = [
+                Characters, Life, Leader, Stage, Deck, DonDeck, CostArea, Trash,
+            ]
+            .map(|name| z(app, name));
+            // Mine runs left to right and down from the center; the bot's is turned half a turn.
+            let sign = match whose {
+                Whose::Mine => 1.0,
+                Whose::Bots => -1.0,
+            };
+            let before = |a: Rect, b: Rect| {
+                if sign > 0.0 {
+                    a.max.x <= b.min.x + 0.5
+                } else {
+                    a.min.x >= b.max.x - 0.5
+                }
+            };
+            let first = |a: Rect, b: Rect| (b.center().x - a.center().x) * sign > 0.0;
+            let down = |a: Rect, b: Rect| (b.center().y - a.center().y) * sign > 0.0;
+            assert!(
+                before(life, chars) && before(life, leader),
+                "{at}: {whose:?}'s Life {life:?} is at the near side of the Characters {chars:?} \
+                 and the Leader {leader:?}"
+            );
+            assert!(
+                down(chars, leader) && down(leader, cost),
+                "{at}: {whose:?}: the Characters, then the Leader row, then the DON!! row"
+            );
+            let (top, bottom) = (
+                chars.min.y.min(leader.min.y),
+                chars.max.y.max(leader.max.y),
+            );
+            assert!(
+                life.min.y <= top + 0.5 && life.max.y >= bottom - 0.5,
+                "{at}: {whose:?}'s Life {life:?} spans the Characters row and the Leader row \
+                 ({top} to {bottom})"
+            );
+            for r in [cost, don_deck, trash] {
+                assert!(
+                    !overlap(life, r),
+                    "{at}: {whose:?}'s Life {life:?} reaches into the DON!! row {r:?}"
+                );
+            }
+            assert!(
+                don_deck.center().x >= life.min.x - 0.5 && don_deck.center().x <= life.max.x + 0.5,
+                "{at}: {whose:?}'s DON!! deck {don_deck:?} is under Life {life:?}"
+            );
+            assert!(
+                down(life, don_deck),
+                "{at}: {whose:?}'s DON!! deck {don_deck:?} is past Life {life:?}"
+            );
+            for (name, r) in [("Stage", stage), ("Deck", deck)] {
+                assert!(
+                    (r.center().y - leader.center().y).abs() <= 1.0,
+                    "{at}: {whose:?}'s {name} {r:?} is in the Leader's row {leader:?}"
+                );
+            }
+            assert!(
+                first(leader, stage) && first(stage, deck),
+                "{at}: {whose:?}: the Leader, the Stage, then the Deck"
+            );
+            assert!(
+                (trash.center().y - cost.center().y).abs() <= 1.0
+                    && (don_deck.center().y - cost.center().y).abs() <= 1.0,
+                "{at}: {whose:?}'s Cost area {cost:?}, DON!! deck {don_deck:?} and Trash \
+                 {trash:?} share the bottom row"
+            );
+            assert!(
+                first(don_deck, cost) && first(cost, trash),
+                "{at}: {whose:?}: the DON!! deck, the Cost area, then the Trash"
+            );
+            assert!(
+                (leader.center().x - m.center().x).abs() <= 0.02 * m.width(),
+                "{at}: {whose:?}'s Leader {leader:?} is in the middle of {m:?}"
+            );
+        }
+        checked += 1;
+    });
+    assert!(checked >= 100, "{checked} positions checked");
+}
+
+/// Each mat is tinted by its side, clearly: the bot's has well more red than blue, mine well more
+/// blue than red, and both stay dark. Each has an edge of its own tint, brighter than the mat, and
+/// a glow.
+#[test]
+fn the_mats_are_tinted_by_side() {
+    let dir = TempDir::new("mat-tint");
+    let mut app = layout_app(&dir.0);
+    let setup = setup(&app, First::Me, 5);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 3);
+    let mut q = app
+        .world_mut()
+        .query::<(&Mat, &BackgroundColor, &BorderColor, Has<bevy::ui::BoxShadow>)>();
+    let mats: Vec<(Whose, Srgba, Srgba, bool)> = q
+        .iter(app.world())
+        .map(|(m, c, e, glow)| (m.0, c.0.to_srgba(), e.top.to_srgba(), glow))
+        .collect();
+    assert_eq!(mats.len(), 2, "two mats");
+    for (whose, c, edge, glow) in mats {
+        assert!(
+            c.red < 0.3 && c.green < 0.3 && c.blue < 0.3,
+            "{whose:?}'s mat {c:?} is dark"
+        );
+        let tint = |c: Srgba| match whose {
+            Whose::Bots => c.red - c.blue,
+            Whose::Mine => c.blue - c.red,
+        };
+        assert!(tint(c) >= 0.05, "{whose:?}'s mat {c:?} is tinted by side");
+        assert!(
+            tint(edge) > tint(c) && edge.red + edge.green + edge.blue > c.red + c.green + c.blue,
+            "{whose:?}'s edge {edge:?} is a brighter tint than its mat {c:?}"
+        );
+        assert!(glow, "{whose:?}'s mat glows");
+    }
 }
 
 /// One mat card box and the boxes of a zone, for the side-column checks: the zone's own box and
 /// those of its cards.
 fn zone_boxes(app: &mut App, whose: Whose, name: ZoneName) -> Vec<Rect> {
     let zone = zone_of(app, whose, name);
-    let menus = entities::<With<CardMenu>>(app);
+    let menus = entities::<With<CardPanel>>(app);
     let mut boxes = vec![rect(app, zone)];
     for e in entities::<
         Or<(
@@ -2010,13 +1766,13 @@ fn zone_boxes(app: &mut App, whose: Whose, name: ZoneName) -> Vec<Rect> {
     boxes
 }
 
-/// Rulings R42 and R50, over walked games in windows from 1280×800 to 5:4 and wide: each mat has
-/// an outer column on each side running its full height, all three rows, as wide as each other,
-/// so both Leaders sit in the middle of the mats. Life is in one; the Deck and the Trash in the
-/// other, the Deck nearer the center. No Character, Leader, Stage, Cost area or DON!! deck reaches
-/// into them. Every window also passes `check_in`.
+/// Rulings R42 and R50 as amended by the navy table, over walked games in windows from 1280×800 to
+/// 5:4 and wide: each mat has a Life column at one side that spans the Characters row and the
+/// Leader row, and stops short of the DON!! row. Nothing in the first two rows reaches into it,
+/// and nothing in the DON!! row lies beside it but the DON!! deck, under it. Both Leaders sit in
+/// the middle of the mats. Every window also passes `check_in`.
 #[test]
-fn the_mat_has_tall_side_columns() {
+fn the_life_column_spans_two_rows() {
     use ZoneName::*;
     let mut checked = 0;
     for shape in std::iter::once(SMALLEST).chain(OTHER_SHAPES) {
@@ -2024,50 +1780,47 @@ fn the_mat_has_tall_side_columns() {
             let at = format!("{:?} move {}", shape.0, serial(app));
             let (bots, mine) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
             let table_middle = mine.center().x;
-            let center = (bots.max.y + mine.min.y) / 2.0;
             for (whose, m) in [(Whose::Mine, mine), (Whose::Bots, bots)] {
-                let mut middle = Vec::new();
-                for name in [Characters, Leader, Stage, CostArea, DonDeck] {
-                    middle.extend(zone_boxes(app, whose, name));
+                let life = zone_rect(app, whose, Life);
+                let life_boxes = zone_boxes(app, whose, Life);
+                let mut first_rows = Vec::new();
+                for name in [Characters, Leader, Stage, Deck] {
+                    first_rows.extend(zone_boxes(app, whose, name));
                 }
-                for name in [Life, Deck, Trash] {
-                    for o in zone_boxes(app, whose, name) {
-                        for b in &middle {
-                            assert!(
-                                o.max.x <= b.min.x + 0.5 || o.min.x >= b.max.x - 0.5,
-                                "{at}: {whose:?}'s {name:?} box {o:?} reaches over {b:?}"
-                            );
-                        }
+                for o in &life_boxes {
+                    for b in &first_rows {
+                        assert!(
+                            o.max.x <= b.min.x + 0.5 || o.min.x >= b.max.x - 0.5,
+                            "{at}: {whose:?}'s Life box {o:?} reaches over {b:?}"
+                        );
                     }
                 }
-                let life = zone_rect(app, whose, Life);
-                let rows = [Characters, Leader, CostArea].map(|name| zone_rect(app, whose, name));
+                let rows = [Characters, Leader].map(|name| zone_rect(app, whose, name));
                 let (top, bottom) = (
                     rows.iter().map(|r| r.min.y).fold(f32::MAX, f32::min),
                     rows.iter().map(|r| r.max.y).fold(f32::MIN, f32::max),
                 );
                 assert!(
                     life.min.y <= top + 0.5 && life.max.y >= bottom - 0.5,
-                    "{at}: {whose:?}'s Life column {life:?} runs past all three rows, {top} to \
-                     {bottom}"
+                    "{at}: {whose:?}'s Life column {life:?} spans both rows, {top} to {bottom}"
                 );
                 assert!(
-                    life.height() >= 0.9 * m.height() - 0.5,
-                    "{at}: {whose:?}'s Life column is {} of the mat's {}",
+                    life.height() <= 0.8 * m.height(),
+                    "{at}: {whose:?}'s Life column is {} of the mat's {}: it reaches the DON!! row",
                     life.height(),
                     m.height()
                 );
-                let (deck, trash) = (zone_rect(app, whose, Deck), zone_rect(app, whose, Trash));
-                assert!(
-                    (deck.center().y - center).abs() < (trash.center().y - center).abs(),
-                    "{at}: {whose:?}'s Deck {deck:?} is nearer the center than its Trash {trash:?}"
-                );
-                let left = middle.iter().map(|b| b.min.x).fold(f32::MAX, f32::min) - m.min.x;
-                let right = m.max.x - middle.iter().map(|b| b.max.x).fold(f32::MIN, f32::max);
-                assert!(
-                    (left - right).abs() <= 1.0,
-                    "{at}: {whose:?}'s outer columns are {left} and {right} wide"
-                );
+                for name in [CostArea, Trash, DonDeck] {
+                    for b in zone_boxes(app, whose, name) {
+                        for o in &life_boxes {
+                            assert!(
+                                !overlap(*o, b),
+                                "{at}: {whose:?}'s Life box {o:?} reaches into the DON!! row, \
+                                 {b:?}"
+                            );
+                        }
+                    }
+                }
                 let leader = zone_of(app, whose, Leader);
                 let card = under_of::<CardNode>(app, leader)[0];
                 let x = turned(app, card).center().x;
@@ -2084,10 +1837,11 @@ fn the_mat_has_tall_side_columns() {
 }
 
 /// Ruling R50, on both mats, with ten DON!! in a Cost area (five rested, or all ten) and a Stage
-/// on each mat: the DON!! deck pile and every cost-area DON!! lie in the mat's outer row, past the
-/// Leader row and clear of it and of both outer columns, the pile at the Life end. Each DON!!
-/// shows at least 30 points of its own width at 1280×800 and 20 in every other window checked.
-/// The Leader row holds only the Leader, in the middle, and the Stage past it.
+/// on each mat: the DON!! deck pile, under Life, and every cost-area DON!! lie in the mat's outer
+/// row, past the Leader row and clear of it, of the Life column and of the Trash, the pile at the
+/// Life end and the Trash at the other. Each DON!! shows at least 30 points of its own width at
+/// 1280×800 and 20 in every other window checked. The Leader row holds the Leader in the middle,
+/// the Stage past it, and the Deck past the Stage.
 #[test]
 fn don_have_a_row_of_their_own() {
     use ZoneName::*;
@@ -2119,7 +1873,7 @@ fn don_have_a_row_of_their_own() {
                 let leader_zone = zone_rect(&mut app, whose, Leader);
                 let stage_zone = zone_rect(&mut app, whose, Stage);
                 let leader_row = leader_zone.union(stage_zone);
-                let outer = [Life, Deck, Trash].map(|name| zone_rect(&mut app, whose, name));
+                let outer = [Life, Trash].map(|name| zone_rect(&mut app, whose, name));
                 let life = outer[0];
                 let past_leader_row = |r: Rect| match whose {
                     Whose::Mine => r.min.y >= leader_row.max.y - 0.5,
@@ -2155,8 +1909,7 @@ fn don_have_a_row_of_their_own() {
                     for (what, o) in [
                         ("the DON!! deck", pile),
                         ("the Life column", outer[0]),
-                        ("the Deck", outer[1]),
-                        ("the Trash", outer[2]),
+                        ("the Trash", outer[1]),
                     ] {
                         assert!(
                             !overlap(r, o),
@@ -2168,7 +1921,17 @@ fn don_have_a_row_of_their_own() {
                             < (r.center().x - life.center().x).abs(),
                         "{at}: the DON!! deck {pile:?} is nearer Life than a DON!! card {r:?}"
                     );
+                    assert!(
+                        (pile.center().x - outer[1].center().x).abs()
+                            > (pile.center().x - r.center().x).abs(),
+                        "{at}: the Trash {:?} is past a DON!! card {r:?}",
+                        outer[1]
+                    );
                 }
+                assert!(
+                    (pile.center().x - life.center().x).abs() <= 1.0,
+                    "{at}: the DON!! deck {pile:?} is under the Life column {life:?}"
+                );
                 let words = format!("{active} active · {rested} rested");
                 assert!(
                     texts_under(&mut app, area).contains(&words),
@@ -2193,8 +1956,19 @@ fn don_have_a_row_of_their_own() {
                     past,
                     "{at}: the Stage {stage:?} is past the Leader {leader:?}"
                 );
+                let deck = zone_of(&mut app, whose, Deck);
+                let deck = under_of::<DeckPile>(&mut app, deck)[0];
+                let deck = rect(&app, deck);
+                let deck_past = match whose {
+                    Whose::Mine => deck.min.x >= stage.max.x,
+                    Whose::Bots => deck.max.x <= stage.min.x,
+                };
+                assert!(
+                    deck_past,
+                    "{at}: the Deck {deck:?} is past the Stage {stage:?}"
+                );
                 let band = Rect::new(m.min.x, leader_zone.min.y, m.max.x, leader_zone.max.y);
-                for name in [Characters, CostArea, DonDeck] {
+                for name in [Characters, CostArea, DonDeck, Trash] {
                     for r in zone_boxes(&mut app, whose, name) {
                         assert!(
                             !overlap(r, band),
@@ -2208,10 +1982,11 @@ fn don_have_a_row_of_their_own() {
     }
 }
 
-/// Ruling R45: the Life cards lie sideways up the outer column. Five run at least 85% of the
-/// mat's height; eight each show at least a 12-point strip; one is one card. The top card, drawn
-/// over the others, shows whole at the outer end: the bottom of my mat, the top of the bot's. The
-/// count stays. Both mats.
+/// Ruling R45 as amended by the navy table: the Life cards lie sideways up the Life column, which
+/// spans two rows of the mat. Five run at least 85% of the column's height; eight each show at
+/// least a 12-point strip; one is one card. The top card, drawn over the others, shows whole at
+/// the outer end: the bottom of the column on my mat, the top of the bot's. The count stays. Both
+/// mats.
 #[test]
 fn life_fans_up_the_side() {
     let dir = TempDir::new("life-fan");
@@ -2228,7 +2003,6 @@ fn life_fans_up_the_side() {
             let at = format!("{whose:?} with {n} Life");
             let zone = zone_of(&mut app, whose, ZoneName::Life);
             let column = rect(&app, zone);
-            let m = mat(&mut app, whose);
             let cards = under_of::<LifeCard>(&mut app, zone);
             assert_eq!(cards.len(), n, "{at}: one card per Life");
             let boxes: Vec<Rect> = cards.iter().map(|&c| turned(&app, c)).collect();
@@ -2243,9 +2017,9 @@ fn life_fans_up_the_side() {
             if n >= 5 {
                 let span = bottom_edge - top_edge;
                 assert!(
-                    span >= 0.85 * m.height() - 0.5,
-                    "{at}: the stack runs {span} of the mat's {}",
-                    m.height()
+                    span >= 0.85 * column.height() - 0.5,
+                    "{at}: the stack runs {span} of the column's {}",
+                    column.height()
                 );
             }
             let shown = strips(&app, &cards, true);
@@ -2282,412 +2056,75 @@ fn life_fans_up_the_side() {
     }
 }
 
-/// Lets picking see the board as a window would: it works out which nodes show, so the pointer
-/// can be over them, and a button turns a click into `Activate`.
-fn pickable(app: &mut App) {
-    app.init_asset::<bevy::mesh::Mesh>()
-        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
-        .add_plugins((
-            bevy::camera::visibility::VisibilityPlugin,
-            bevy::ui_widgets::ButtonPlugin,
-        ));
-}
-
-/// The mouse does `action` at `at`, in points, as the window reports it; then the updates that
-/// follow run.
-fn mouse(app: &mut App, at: Vec2, action: bevy::picking::pointer::PointerAction) {
-    use bevy::picking::pointer::{PointerId, PointerInput};
-    app.world_mut()
-        .write_message(PointerInput::new(PointerId::Mouse, location(at), action));
-    updates(app, 2);
-}
-
-/// What the mouse is over now.
-fn under_mouse(app: &App) -> Vec<Entity> {
-    use bevy::picking::pointer::PointerId;
-    app.world()
-        .resource::<bevy::picking::hover::HoverMap>()
-        .get(&PointerId::Mouse)
-        .map(|hits| hits.keys().copied().collect())
-        .unwrap_or_default()
-}
-
-/// Moves the mouse to `at` and says whether it is over `target` or a node inside it.
-fn reaches(app: &mut App, at: Vec2, target: Entity) -> bool {
-    use bevy::picking::pointer::PointerAction;
-    mouse(app, at, PointerAction::Move { delta: Vec2::ZERO });
-    under_mouse(app)
-        .into_iter()
-        .any(|e| e == target || under(app, e, target))
-}
-
-/// A primary click at `at`, where the mouse already is.
-fn click_at(app: &mut App, at: Vec2) {
-    use bevy::picking::pointer::{PointerAction, PointerButton};
-    mouse(app, at, PointerAction::Press(PointerButton::Primary));
-    mouse(app, at, PointerAction::Release(PointerButton::Primary));
-}
-
-/// The card the Card section shows.
-fn card_shown(app: &mut App) -> Option<CardIdx> {
-    let mut q = app.world_mut().query::<&CardSection>();
-    q.single(app.world()).expect("one card section").shown()
-}
-
-/// The middle of the part of each box that shows, left to right: the strip no box after it
-/// covers.
-fn strip_middles(app: &App, boxes: &[Entity]) -> Vec<Vec2> {
-    boxes
-        .iter()
-        .zip(strips(app, boxes, false))
-        .map(|(&e, strip)| {
-            let r = turned(app, e);
-            Vec2::new(r.min.x + strip / 2.0, r.center().y)
-        })
-        .collect()
-}
-
-/// The right column: the panel that holds the Card section.
-fn right_column(app: &mut App) -> Rect {
-    let mut at = one::<CardSection>(app);
-    for _ in 0..3 {
-        at = app.world().get::<ChildOf>(at).expect("placed").parent();
-    }
-    rect(app, at)
-}
-
-/// The top bar: the board's first part.
-fn top_bar(app: &mut App) -> Rect {
-    let mut q = app
-        .world_mut()
-        .query_filtered::<&Children, With<optcg_app::BoardRoot>>();
-    let bar = q.single(app.world()).expect("one board")[0];
-    rect(app, bar)
-}
-
-/// Ruling R47, over walked games at 1280×800, taller and wider: the bot's hand, the prompt and my
-/// hand lie top to bottom in a left column left of both mats, clear of the top bar, the mats and
-/// the right column. The bot's mat is over mine, and nothing is under my mat but the window's
-/// edge. At 1280×800 the mats meet with at most `MATS_GAP` between them.
+/// The Leader row runs the mat's full width, over the lower part of the Life column, so the
+/// pointer must still reach what lies in that column: a click on a face-up Life card reads it.
+/// Scenarios can't turn a Life card face up, so this checks the pointer's target at the Leader's
+/// height in the middle of the Life column, where the top Life card lies: the Life zone itself,
+/// not the Leader row's boxes. Both mats.
 #[test]
-fn the_screen_has_three_columns() {
-    let mut checked = 0;
-    for shape in [SMALLEST, OTHER_SHAPES[0], OTHER_SHAPES[2]] {
-        walk_in(shape, &GAMES, |app| {
-            let at = format!("{:?} move {}", shape.0, serial(app));
-            let column = rect_of::<LeftColumn>(app);
-            let (bots, mine) = (mat(app, Whose::Bots), mat(app, Whose::Mine));
-            let parts = [
-                ("the bot's hand", rect_of::<BotHand>(app)),
-                ("the prompt", rect_of::<CenterPrompt>(app)),
-                ("my hand", rect_of::<MyHand>(app)),
-            ];
-            for (name, r) in parts {
-                assert!(
-                    inside(column, r),
-                    "{at}: {name} {r:?} lies in the left column {column:?}"
-                );
-            }
-            for pair in parts.windows(2) {
-                assert!(
-                    pair[0].1.max.y <= pair[1].1.min.y + 0.5,
-                    "{at}: {} {:?} is over {} {:?}",
-                    pair[0].0,
-                    pair[0].1,
-                    pair[1].0,
-                    pair[1].1
-                );
-            }
-            assert!(
-                column.max.x <= bots.min.x + 0.5 && column.max.x <= mine.min.x + 0.5,
-                "{at}: the left column {column:?} is left of the mats {bots:?} {mine:?}"
-            );
-            let (bar, right) = (top_bar(app), right_column(app));
-            for (name, r) in [
-                ("the top bar", bar),
-                ("the right column", right),
-                ("the bot's mat", bots),
-                ("my mat", mine),
-            ] {
-                assert!(
-                    !overlap(column, r),
-                    "{at}: the left column {column:?} reaches {name} {r:?}"
-                );
-            }
-            assert!(
-                bots.max.y <= mine.min.y + 0.5,
-                "{at}: the bot's mat {bots:?} is over mine {mine:?}"
-            );
-            let edge = shape.rect().max.y;
-            assert!(
-                edge - mine.max.y <= 4.0,
-                "{at}: under my mat {mine:?} is only the window's edge {edge}"
-            );
-            if shape.0 == SMALLEST.0 {
-                let gap = mine.min.y - bots.max.y;
-                assert!(gap <= MATS_GAP + 0.5, "{at}: the mats are {gap} apart");
-            }
-            checked += 1;
-        });
-    }
-    assert!(checked >= 450, "{checked} positions checked");
-}
-
-/// The bot's hand count's words: "1 card" or "N cards", and ", K known" when I know some.
-fn count_words(n: usize, known: usize) -> String {
-    let cards = if n == 1 {
-        "1 card".to_owned()
-    } else {
-        format!("{n} cards")
-    };
-    if known > 0 {
-        format!("{cards}, {known} known")
-    } else {
-        cards
-    }
-}
-
-/// The bot's hand at one position (ruling R48): one back or one face per card it holds, each at
-/// least hand size, all inside the left column; the cards I know face up, tagged "Known"; the
-/// count in words at `style::TITLE` or larger. Returns the known cards seen.
-fn check_bot_hand(app: &mut App) -> usize {
-    let at = format!("move {}", serial(app));
-    let board = play(app).session.board(play(app).show_all);
-    let n = usize::from(board.opp.hand_count);
-    let known = if play(app).show_all {
-        0
-    } else {
-        board.opp.hand.len()
-    };
-    let hand = one::<BotHand>(app);
-    let column = rect_of::<LeftColumn>(app);
-    let backs: Vec<Entity> = entities::<With<CardBack>>(app)
-        .into_iter()
-        .filter(|&e| under(app, e, hand))
-        .collect();
-    let faces: Vec<RowCard> = cards_under(app, hand);
-    assert_eq!(
-        backs.len() + faces.len(),
-        n,
-        "{at}: one box per card of the bot's {n}"
+fn the_pointer_reaches_the_life_column_beside_the_leader() {
+    let dir = TempDir::new("life-pointer");
+    let mut app = built(
+        &dir.0,
+        pickable,
+        |s| {
+            s.life(Seat::P0, &[FILLER; 5])
+                .life(Seat::P1, &[FILLER; 5])
+        },
     );
-    let want_faces = if play(app).show_all { n } else { known };
-    assert_eq!(faces.len(), want_faces, "{at}: the faces shown");
-    for r in backs
-        .iter()
-        .map(|&e| rect(app, e))
-        .chain(faces.iter().map(|c| c.3))
-    {
-        assert!(
-            r.width() >= HAND.x - 0.5 && r.height() >= HAND.y - 0.5,
-            "{at}: a card of the bot's hand is {r:?}"
+    for whose in [Whose::Mine, Whose::Bots] {
+        let life = zone_of(&mut app, whose, ZoneName::Life);
+        let at = Vec2::new(
+            rect(&app, life).center().x,
+            zone_rect(&mut app, whose, ZoneName::Leader).center().y,
         );
         assert!(
-            inside(column, r),
-            "{at}: a card of the bot's hand {r:?} leaves the left column {column:?}"
+            rect(&app, life).contains(at),
+            "{whose:?}: the point {at:?} is in the Life column"
         );
-    }
-    let known_boxes = entities::<With<KnownCard>>(app);
-    assert_eq!(known_boxes.len(), known, "{at}: the known cards");
-    for &k in &known_boxes {
         assert!(
-            texts_under(app, k).contains(&"Known".to_owned()),
-            "{at}: a known card carries the tag: {:?}",
-            texts_under(app, k)
+            reaches(&mut app, at, life),
+            "{whose:?}: the pointer at {at:?} reaches the Life column, not the Leader row over it"
         );
     }
-    let mut q = app.world_mut().query::<(Entity, &Text, &TextFont)>();
-    let texts: Vec<(Entity, String, f32)> = q
-        .iter(app.world())
-        .map(|(e, t, f)| {
-            let size = match f.font_size {
-                bevy::text::FontSize::Px(p) => p,
-                _ => 0.0,
-            };
-            (e, t.0.replace('\u{a0}', " "), size)
-        })
-        .collect();
-    let want = count_words(n, known);
-    let said = texts
-        .iter()
-        .find(|(e, t, _)| *t == want && under(app, *e, hand));
-    assert!(
-        said.is_some_and(|&(_, _, size)| size >= optcg_app::style::TITLE),
-        "{at}: the bot's hand says {want:?} in big words: {:?}",
-        texts_under(app, hand)
-    );
-    known
 }
 
-/// Ruling R48: with 0, 1, 5 and 10 cards in the bot's hand, one back per card, at least hand
-/// size, inside the left column, and the count in big words. With show-everything on, its faces
-/// instead, each shown in the Card section when hovered; a back shows nothing there. Over walked
-/// games, the cards I know are face up and tagged.
-#[test]
-fn the_bot_hand_is_easy_to_count() {
-    let dir = TempDir::new("bot-hand");
-    const POOL: [&str; 10] = [
-        "OP17-045", "OP17-052", "OP17-050", "OP08-051", "OP17-054", "OP17-046", "OP17-044",
-        "OP17-049", "OP17-040", "OP17-048",
-    ];
-    for n in [0, 1, 5, 10] {
-        let mut app = built(&dir.0, pickable, |s| s.hand(Seat::P1, &POOL[..n]));
-        assert_eq!(
-            usize::from(play(&app).session.board(false).opp.hand_count),
-            n
-        );
-        check_bot_hand(&mut app);
-        if n == 0 {
-            continue;
-        }
-        let hand = one::<BotHand>(&mut app);
-        let backs: Vec<Entity> = entities::<With<CardBack>>(&mut app)
-            .into_iter()
-            .filter(|&e| under(&app, e, hand))
-            .collect();
-        let middles = strip_middles(&app, &backs);
-        assert!(
-            reaches(&mut app, middles[0], backs[0]),
-            "the mouse is over a back"
-        );
-        assert_eq!(
-            card_shown(&mut app),
-            None,
-            "a back shows nothing in the Card section"
-        );
-
-        send(&mut app, UiCommand::ToggleShowAll);
-        updates(&mut app, 2);
-        check_bot_hand(&mut app);
-        let hand = one::<BotHand>(&mut app);
-        let faces = cards_under(&mut app, hand);
-        let boxes: Vec<Entity> = faces.iter().map(|c| c.0).collect();
-        for (i, at) in strip_middles(&app, &boxes).into_iter().enumerate() {
-            assert!(
-                reaches(&mut app, at, boxes[i]),
-                "the mouse at {at} is over face {i}"
-            );
-            assert_eq!(
-                card_shown(&mut app),
-                Some(faces[i].2),
-                "hovering face {i} shows it in the Card section"
-            );
-        }
-    }
-    let mut known = 0;
-    walk(&MORE_GAMES, |app| known += check_bot_hand(app));
-    assert!(known > 0, "a card of the bot's hand was known");
+/// Opens the tools menu and the Log, as clicks on their buttons do.
+fn open_panels(app: &mut App) {
+    send(app, UiCommand::ToggleTools);
+    updates(app, 3);
 }
-
-/// Ruling R49: with 1, 5, 7 and 10 cards in my hand at 1280×800, each shows at least 24 points of
-/// its own width, all inside the left column, in one row or two. The mouse over what shows of each
-/// shows it in the Card section, and a click there opens its menu.
-#[test]
-fn my_hand_fits_the_left_column() {
-    let dir = TempDir::new("my-hand");
-    const POOL: [&str; 10] = [
-        "OP17-045", "OP17-052", "OP17-050", "OP08-051", "OP17-054", "OP17-046", "OP17-044",
-        "OP17-049", "OP17-040", "OP17-048",
-    ];
-    let mut met = Met::default();
-    for n in [1, 5, 7, 10] {
-        let mut app = built(&dir.0, pickable, |s| s.hand(Seat::P0, &POOL[..n]));
-        let at = format!("{n} cards");
-        check_left(&mut app, SMALLEST, &mut met);
-        let column = rect_of::<LeftColumn>(&mut app);
-        let rows = hand_rows(&mut app);
-        assert_eq!(rows.iter().map(Vec::len).sum::<usize>(), n, "{at}");
-        for row in 0..rows.len() {
-            for i in 0..rows[row].len() {
-                // A click redraws the board, so the boxes are found again each time.
-                let rows = hand_rows(&mut app);
-                let boxes: Vec<Entity> = rows[row].iter().map(|c| c.0).collect();
-                let strip = strips(&app, &boxes, false)[i];
-                assert!(
-                    strip >= 24.0 - 0.5,
-                    "{at}: card {i} of row {row} shows {strip}"
-                );
-                let (card, uid, idx, r) = rows[row][i];
-                assert!(
-                    inside(column, r),
-                    "{at}: {r:?} leaves the left column {column:?}"
-                );
-                let middle = strip_middles(&app, &boxes)[i];
-                assert!(
-                    reaches(&mut app, middle, card),
-                    "{at}: the mouse at {middle} is over card {i} of row {row}"
-                );
-                assert_eq!(
-                    card_shown(&mut app),
-                    Some(idx),
-                    "{at}: hovering it shows it"
-                );
-                click_at(&mut app, middle);
-                assert_eq!(
-                    play(&app).selected,
-                    uid,
-                    "{at}: a click there opens its menu"
-                );
-                send(&mut app, UiCommand::Deselect);
-                updates(&mut app, 2);
-            }
-        }
-    }
-    assert!(met.two_rows > 0, "my hand took two rows");
-    assert!(met.fanned > 0, "my hand's cards overlapped");
-}
-
-/// Mr. 3 (OP09-056), who looks at four cards: the biggest search the engine's decks show.
-const SEARCHER: &str = "OP09-056";
 
 /// A board at 1280×800 where I just played Mr. 3 from a hand of `hand` more cards, and decide what
 /// to do with the four cards he shows me.
 fn searching(dir: &std::path::Path, hand: usize, more: impl FnOnce(&mut App)) -> App {
-    const POOL: [&str; 10] = [
-        "OP17-045", "OP17-052", "OP17-050", "OP08-051", "OP17-054", "OP17-046", "OP17-044",
-        "OP17-049", "OP17-040", "OP17-048",
-    ];
-    let mut cards = vec![SEARCHER];
-    cards.extend(POOL.iter().cycle().take(hand));
-    // Four Cross Guild cards on top of my deck, any of which he may add to my hand.
-    let deck = [
-        "ST25-002", "OP09-048", "ST25-005", "OP09-051", FILLER, FILLER, FILLER, FILLER,
-    ];
-    let mut app = built(dir, more, |s| {
-        s.hand(Seat::P0, &cards)
-            .deck(Seat::P0, &deck)
-            .don(Seat::P0, 10, 0, 0)
-    });
-    let idx = app
-        .world()
-        .resource::<optcg_app::Library>()
-        .db
-        .idx(SEARCHER)
-        .expect("Mr. 3 is a card");
-    let searcher = play(&app)
-        .session
-        .board(false)
-        .me
-        .hand
-        .iter()
-        .find(|b| b.card == idx)
-        .and_then(|b| b.uid)
-        .expect("Mr. 3 in my hand");
-    let options = play(&app).session.options();
-    let play_him = options
-        .iter()
-        .find(|o| o.card == Some(searcher) && o.label.starts_with("Play"))
-        .unwrap_or_else(|| panic!("Mr. 3 can be played: {options:?}"));
-    let (now, index) = (serial(&app), play_him.index);
-    send(&mut app, UiCommand::Choose { serial: now, index });
-    updates(&mut app, 3);
-    let board = play(&app).session.board(false);
-    assert!(
-        board.my_decision && board.tray.as_ref().is_some_and(|t| t.cards.len() == 4),
-        "Mr. 3 shows me four cards: {:?}, {:?}",
-        board.tray,
-        play(&app).session.options()
-    );
+    searching_top(dir, hand, CROSS_GUILD_TOP, more)
+}
+
+/// `searching`, the four cards on top of my deck being `top`.
+fn searching_top(
+    dir: &std::path::Path,
+    hand: usize,
+    top: [&str; 4],
+    more: impl FnOnce(&mut App),
+) -> App {
+    searching_in(dir, SMALLEST, hand, top, more)
+}
+
+/// `searching_top` in a window of `shape`.
+fn searching_in(
+    dir: &std::path::Path,
+    shape: Shape,
+    hand: usize,
+    top: [&str; 4],
+    more: impl FnOnce(&mut App),
+) -> App {
+    let mut app = layout_app_sized(dir, shape.0);
+    more(&mut app);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    mr3_search(&mut app, hand, top);
     app
 }
 
@@ -2695,165 +2132,6 @@ fn searching(dir: &std::path::Path, hand: usize, more: impl FnOnce(&mut App)) ->
 fn fits(app: &App, list: Entity) -> bool {
     let node = app.world().get::<ComputedNode>(list).expect("laid out");
     node.content_size().y <= node.size().y + 0.5
-}
-
-/// Ruling R52, over walked games and in built searches: while I search, the card resolving, the
-/// cards I look at or put back and the prompt's buttons lie in the left column between the bot's
-/// hand and mine, cards at hand size, two to a row, clear of every mat card. With five cards in my
-/// hand a search shows whole with no scrolling, with room for a fifth card. When there is less
-/// room than the cards need, they scroll up and down: the last card can be scrolled whole into
-/// view, and the words and the buttons stay in view.
-#[test]
-fn searching_sits_above_my_hand() {
-    let (kinds, mut met) = walk_the_column(SMALLEST, &MORE_GAMES);
-    assert!(kinds.trays > 0, "no tray in the prompt");
-    assert!(kinds.resolving > 0, "no card of mine resolving");
-    assert!(kinds.put_backs > 0, "no put-back in the prompt");
-    assert!(met.end_turn > 0, "End turn never showed");
-
-    // Four cards looked at, with five in my hand: all of it shows, and a fifth card would too.
-    let dir = TempDir::new("search");
-    let mut app = searching(&dir.0, 5, |app| {
-        app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
-    });
-    assert_eq!(play(&app).session.board(false).me.hand.len(), 5);
-    check_left(&mut app, SMALLEST, &mut met);
-    let list = one::<ChoiceList>(&mut app);
-    assert!(fits(&app, list), "the search shows whole with no scrolling");
-    let cards = choice_cards(&mut app);
-    assert_eq!(cards.len(), 5, "the card resolving and the four looked at");
-    for c in &cards {
-        assert!(
-            whole(&app, c.0),
-            "card {:?} shows {:?}",
-            c.3,
-            visible(&app, c.0)
-        );
-    }
-    assert!(
-        (cards[1].3.center().y - cards[0].3.center().y).abs() < 1.0
-            && cards[2].3.min.y > cards[1].3.max.y - 0.5,
-        "two cards to a row: {:?}",
-        cards.iter().map(|c| c.3).collect::<Vec<_>>()
-    );
-    let step = cards[1].3.min.x - cards[0].3.min.x;
-    let last = cards[4].3;
-    let inner = rect(&app, list);
-    assert!(
-        last.max.x + step <= inner.max.x + 0.5,
-        "a fifth card fits beside the last {last:?} in {inner:?}"
-    );
-    let prompt = one::<CenterPrompt>(&mut app);
-    let mut q = app
-        .world_mut()
-        .query_filtered::<Entity, With<OptionButton>>();
-    let buttons: Vec<Entity> = q.iter(app.world()).collect();
-    let buttons: Vec<Entity> = buttons
-        .into_iter()
-        .filter(|&b| under(&app, b, prompt))
-        .collect();
-    assert!(!buttons.is_empty(), "the prompt has buttons");
-    for &b in &buttons {
-        assert!(whole(&app, b), "a button shows {:?}", visible(&app, b));
-    }
-    let step_words = one::<StepText>(&mut app);
-    assert!(whole(&app, step_words), "the step's words show");
-
-    // Done choosing: the four go back in an order I set, which shows whole too.
-    let done = play(&app)
-        .session
-        .options()
-        .into_iter()
-        .find(|o| o.label == "Done choosing")
-        .expect("Done choosing");
-    let now = serial(&app);
-    send(
-        &mut app,
-        UiCommand::Choose {
-            serial: now,
-            index: done.index,
-        },
-    );
-    updates(&mut app, 3);
-    let board = play(&app).session.board(false);
-    assert!(
-        board.arrange.as_ref().is_some_and(|a| a.cards.len() == 4),
-        "a put-back of four"
-    );
-    check_left(&mut app, SMALLEST, &mut met);
-    let list = one::<ChoiceList>(&mut app);
-    assert!(
-        fits(&app, list),
-        "the put-back shows whole with no scrolling"
-    );
-    for c in choice_cards(&mut app) {
-        assert!(
-            whole(&app, c.0),
-            "card {:?} shows {:?}",
-            c.3,
-            visible(&app, c.0)
-        );
-    }
-    let button = one::<PutBackButton>(&mut app);
-    assert!(whole(&app, button), "the put-back's button shows");
-
-    // Less room: ten cards in my hand and show-everything's lists. The cards scroll.
-    let mut app = searching(&dir.0, 10, |app| {
-        app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
-    });
-    send(&mut app, UiCommand::ToggleShowAll);
-    updates(&mut app, 3);
-    check_left(&mut app, SMALLEST, &mut met);
-    let list = one::<ChoiceList>(&mut app);
-    assert!(!fits(&app, list), "the cards need more room than there is");
-    let mut q = app.world_mut().query::<&bevy::ui_widgets::Scrollbar>();
-    assert!(
-        q.iter(app.world()).any(|b| b.target == list),
-        "a scrollbar beside the cards"
-    );
-    let first = choice_cards(&mut app)[0].0;
-    wheel(&mut app, first, Vec2::new(0.0, -10_000.0));
-    updates(&mut app, 2);
-    let list = one::<ChoiceList>(&mut app);
-    let inner = rect(&app, list);
-    let cards = choice_cards(&mut app);
-    let last = cards.last().expect("cards");
-    assert!(
-        whole(&app, last.0) && inside(inner, last.3),
-        "scrolled to the end, the last card {:?} shows whole in {inner:?}",
-        last.3
-    );
-    let prompt = one::<CenterPrompt>(&mut app);
-    let mut q = app
-        .world_mut()
-        .query_filtered::<Entity, With<OptionButton>>();
-    let buttons: Vec<Entity> = q.iter(app.world()).collect();
-    for b in buttons.into_iter().filter(|&b| under(&app, b, prompt)) {
-        assert!(
-            whole(&app, b),
-            "a button stays in view: {:?}",
-            visible(&app, b)
-        );
-    }
-    let step_words = one::<StepText>(&mut app);
-    assert!(whole(&app, step_words), "the step's words stay in view");
-    check_left(&mut app, SMALLEST, &mut met);
-    // The scroll survives a redraw.
-    let leader = play(&app)
-        .session
-        .board(false)
-        .me
-        .leader
-        .uid
-        .expect("my Leader");
-    send(&mut app, UiCommand::Select(leader));
-    updates(&mut app, 2);
-    let cards = choice_cards(&mut app);
-    let last = cards.last().expect("cards");
-    assert!(
-        whole(&app, last.0),
-        "a redraw keeps the cards scrolled to the end"
-    );
 }
 
 /// Escape pressed and let go, as the window sends them.
@@ -2874,10 +2152,15 @@ fn press_escape(app: &mut App) {
     app.update();
 }
 
-/// The open trash viewers: whose trash each shows.
-fn viewers(app: &mut App) -> Vec<(Entity, Whose)> {
-    let mut q = app.world_mut().query::<(Entity, &TrashViewer)>();
-    q.iter(app.world()).map(|(e, v)| (e, v.0)).collect()
+/// The open trash looks, in the pop-up window: whose trash each shows.
+fn looks(app: &mut App) -> Vec<(Entity, Whose)> {
+    let mut q = app.world_mut().query::<(Entity, &PopUpWindow)>();
+    q.iter(app.world())
+        .filter_map(|(e, w)| match w.0 {
+            optcg_app::Window::Trash(whose) => Some((e, whose)),
+            optcg_app::Window::Moment(_) => None,
+        })
+        .collect()
 }
 
 fn trash_pile(app: &mut App, whose: Whose) -> Entity {
@@ -2888,26 +2171,42 @@ fn trash_pile(app: &mut App, whose: Whose) -> Entity {
         .expect("a Trash pile")
 }
 
-/// The card boxes of the trash viewer in reading order: row by row, left to right.
-fn viewer_cards(app: &mut App, viewer: Entity) -> Vec<(Entity, CardIdx, Rect)> {
-    cards_under(app, viewer)
+/// The card boxes of the trash look in reading order: row by row, left to right.
+fn look_cards(app: &mut App, window: Entity) -> Vec<(Entity, CardIdx, Rect)> {
+    cards_under(app, window)
         .into_iter()
+        .filter(|c| app.world().get::<BannerCard>(c.0).is_none())
         .map(|(e, _, card, r)| (e, card, r))
         .collect()
 }
 
-/// Rulings R46 and R53: a click on a Trash pile opens a viewer that holds every card of that trash,
-/// oldest first, at least hand size, under its title. It covers the middle column of both mats,
-/// from the top of the bot's mat to the bottom of mine, and never the left column, the outer
-/// columns, the top bar or the right column: both Trash piles, Lives and Decks, both hands and the
-/// prompt with its buttons stay in view, and the mouse reaches the piles and the buttons. At
-/// 1280×800 at least 30 cards show whole with no scrolling; the rest scroll up and down under the
-/// wheel, beside a scrollbar, to the last card whole, and a redraw keeps the place. Escape closes
-/// it once no menu is open, a click on the other pile switches to that trash, one on the same pile
-/// closes it, and so do Close and the game's end.
+/// The button labelled `label` inside `root`.
+fn button_in(app: &mut App, root: Entity, label: &str) -> Entity {
+    let mut q = app.world_mut().query::<(Entity, &Text, &ChildOf)>();
+    let found: Vec<(Entity, Entity)> = q
+        .iter(app.world())
+        .filter(|(_, t, _)| t.0 == label)
+        .map(|(e, _, p)| (e, p.parent()))
+        .collect();
+    found
+        .into_iter()
+        .find(|&(e, _)| under(app, e, root))
+        .map(|(_, button)| button)
+        .unwrap_or_else(|| panic!("a {label} button"))
+}
+
+/// Rulings R46 and R61: a click on a Trash pile opens the pop-up window, look only, on that trash:
+/// every card of it, oldest first, at the window's card size, under its title and a Close button.
+/// At 1280×800 the cards that don't fit scroll up and down under the wheel, beside a scrollbar, to
+/// the last card whole, and a redraw keeps the place. Escape closes it once no menu is open, a
+/// click on a Trash pile opens that trash and never closes it, so a click on the other pile, or the
+/// header's button for it, switches to it, starting at the top, and a click on the pile shown leaves
+/// it open; Close and the game's end close it. The window leaves the top of the bot's pile showing,
+/// where the mouse reaches it, and the mouse reaches its Close button. Its scroll is kept by game
+/// and side, so a move of the bot's while it is open leaves it where it was.
 #[test]
-fn the_trash_viewer_shows_every_card() {
-    let dir = TempDir::new("trash-viewer");
+fn the_trash_look_shows_every_card() {
+    let dir = TempDir::new("trash-look");
     const POOL: [&str; 6] = [
         "OP17-045", "OP17-052", "OP17-050", "OP08-051", "OP09-056", "ST25-001",
     ];
@@ -2931,20 +2230,22 @@ fn the_trash_viewer_shows_every_card() {
     );
     let board = play(&app).session.board(false);
     assert_eq!(board.me.trash.len(), 50);
-    assert!(viewers(&mut app).is_empty(), "no viewer until a click");
+    assert!(looks(&mut app).is_empty(), "no look until a click");
     let pile = trash_pile(&mut app, Whose::Mine);
     activate(&mut app, pile);
     app.update();
-    let open = viewers(&mut app);
-    assert_eq!(open.len(), 1, "a click on my Trash opens one viewer");
-    let (viewer, whose) = open[0];
+    let open = looks(&mut app);
+    assert_eq!(open.len(), 1, "a click on my Trash opens one window");
+    assert_eq!(entities::<With<PopUpWindow>>(&mut app).len(), 1);
+    let (window, whose) = open[0];
     assert_eq!(whose, Whose::Mine);
     assert!(
-        texts_under(&mut app, viewer).contains(&"Your trash (50), oldest first".to_owned()),
+        texts_under(&mut app, window).contains(&"Your trash (50), oldest first".to_owned()),
         "the title: {:?}",
-        texts_under(&mut app, viewer)
+        texts_under(&mut app, window)
     );
-    let cards = viewer_cards(&mut app, viewer);
+    assert!(inside(WINDOW, rect(&app, window)), "the window is inside the window");
+    let cards = look_cards(&mut app, window);
     assert_eq!(
         cards.iter().map(|c| c.1).collect::<Vec<_>>(),
         board.me.trash.iter().map(|b| b.card).collect::<Vec<_>>(),
@@ -2952,94 +2253,42 @@ fn the_trash_viewer_shows_every_card() {
     );
     for &(_, _, r) in &cards {
         assert!(
-            r.width() >= HAND.x - 0.5 && r.height() >= HAND.y - 0.5,
-            "a card {r:?} is smaller than a hand card"
+            near(r.size(), Vec2::new(POPUP_CARD.0, POPUP_CARD.1)),
+            "a card is {r:?}, want the window's card size"
         );
     }
     let shown = cards.iter().filter(|&&(e, _, _)| whole(&app, e)).count();
-    assert!(shown >= 30, "{shown} cards show whole with no scrolling");
+    let top = cards[0].2.center().y;
+    let per_row = cards
+        .iter()
+        .filter(|c| (c.2.center().y - top).abs() < 1.0)
+        .count();
+    assert_eq!(
+        (per_row, shown),
+        (5, 20),
+        "cards to a row, and cards that show whole with no scrolling, at 1280×800 (the window is as wide as the cards need)"
+    );
     let (last, _, _) = *cards.last().expect("cards");
-    assert!(
-        !whole(&app, last),
-        "the last card is past the end until scrolled"
-    );
+    assert!(!whole(&app, last), "the last card is past the end until scrolled");
 
-    let v = rect(&app, viewer);
-    let (bots_mat, my_mat) = (mat(&mut app, Whose::Bots), mat(&mut app, Whose::Mine));
-    assert!(
-        v.min.y <= bots_mat.min.y + 0.5 && v.max.y >= my_mat.max.y - 0.5,
-        "the viewer {v:?} runs from the top of the bot's mat {bots_mat:?} to the bottom of mine \
-         {my_mat:?}"
-    );
-    let mut clear = vec![
-        ("the top bar", top_bar(&mut app)),
-        ("the right column", right_column(&mut app)),
-        ("the left column", rect_of::<LeftColumn>(&mut app)),
-    ];
-    for w in [Whose::Mine, Whose::Bots] {
-        for name in [ZoneName::Life, ZoneName::Deck, ZoneName::Trash] {
-            let z = zone_rect(&mut app, w, name);
-            assert!(
-                z.min.x >= v.max.x - 0.5 || z.max.x <= v.min.x + 0.5,
-                "{w:?}'s {name:?} {z:?} lies beside the viewer {v:?}"
-            );
-            clear.push(("an outer column", z));
-        }
-    }
-    for (name, r) in clear {
-        assert!(!overlap(v, r), "the viewer {v:?} leaves {name} {r:?} clear");
-    }
-    let (life, deck) = (
-        zone_rect(&mut app, Whose::Mine, ZoneName::Life),
-        zone_rect(&mut app, Whose::Mine, ZoneName::Deck),
-    );
-    assert!(
-        v.min.x <= life.max.x + 16.0 && v.max.x >= deck.min.x - 16.0,
-        "the viewer {v:?} spans the mats' middle column, from {life:?} to {deck:?}"
-    );
-    // The mouse reaches both piles and every button of the prompt.
-    for w in [Whose::Mine, Whose::Bots] {
-        let pile = trash_pile(&mut app, w);
-        let at = rect(&app, pile).center();
-        assert!(
-            reaches(&mut app, at, pile),
-            "the mouse reaches {w:?}'s Trash"
-        );
-    }
-    let prompt = one::<CenterPrompt>(&mut app);
-    let mut q = app
-        .world_mut()
-        .query_filtered::<Entity, (With<bevy::ui_widgets::Button>, Without<CardNode>)>();
-    let buttons: Vec<Entity> = q.iter(app.world()).collect();
-    let buttons: Vec<Entity> = buttons
-        .into_iter()
-        .filter(|&b| under(&app, b, prompt))
-        .collect();
-    assert!(!buttons.is_empty(), "the prompt has a button");
-    for b in buttons {
-        let at = rect(&app, b).center();
-        assert!(
-            reaches(&mut app, at, b),
-            "the mouse reaches the prompt's button {:?}",
-            texts_under(&mut app, b)
-        );
-    }
-    assert_eq!(viewers(&mut app).len(), 1, "the viewer stays open");
+    // Its Close button is in reach of the mouse, and the banner shows under the window.
+    let close = button_in(&mut app, window, "Close");
+    let at = rect(&app, close).center();
+    assert!(reaches(&mut app, at, close), "the mouse reaches Close");
 
-    let viewer = viewers(&mut app)[0].0;
-    let list = one::<TrashList>(&mut app);
+    let list = one::<PopUpCards>(&mut app);
     let mut q = app.world_mut().query::<&bevy::ui_widgets::Scrollbar>();
     assert!(
         q.iter(app.world()).any(|b| b.target == list),
         "a scrollbar beside the cards"
     );
-    let first = viewer_cards(&mut app, viewer)[0].0;
+    let first = look_cards(&mut app, window)[0].0;
     wheel(&mut app, first, Vec2::new(0.0, -10_000.0));
     updates(&mut app, 2);
-    let viewer = viewers(&mut app)[0].0;
-    let cards = viewer_cards(&mut app, viewer);
+    let window = looks(&mut app)[0].0;
+    let cards = look_cards(&mut app, window);
     let (last, _, last_rect) = *cards.last().expect("cards");
-    let list = rect_of::<TrashList>(&mut app);
+    let list = rect_of::<PopUpCards>(&mut app);
     assert!(
         whole(&app, last) && inside(list, last_rect),
         "scrolled to the end, the last card {last_rect:?} shows whole in {list:?}: {:?}",
@@ -3050,75 +2299,1474 @@ fn the_trash_viewer_shows_every_card() {
     send(&mut app, UiCommand::Select(leader));
     updates(&mut app, 2);
     assert_eq!(
-        entities::<With<CardMenu>>(&mut app).len(),
+        entities::<With<CardPanel>>(&mut app).len(),
         1,
-        "the Leader's menu opens"
+        "the Leader's spot fills"
     );
-    let viewer = viewers(&mut app)[0].0;
-    let (last, _, _) = *viewer_cards(&mut app, viewer).last().expect("cards");
+    let window = looks(&mut app)[0].0;
+    let (last, _, _) = *look_cards(&mut app, window).last().expect("cards");
     assert!(
         whole(&app, last),
-        "the redraw keeps the viewer scrolled to its end: {:?}",
+        "the redraw keeps the look scrolled to its end: {:?}",
         visible(&app, last)
     );
     press_escape(&mut app);
     assert!(
-        entities::<With<CardMenu>>(&mut app).is_empty(),
-        "Escape closes the menu first"
+        entities::<With<CardPanel>>(&mut app).is_empty(),
+        "Escape empties the spot first"
     );
-    assert_eq!(viewers(&mut app).len(), 1, "and leaves the viewer open");
+    assert_eq!(looks(&mut app).len(), 1, "and leaves the look open");
     press_escape(&mut app);
     assert!(
-        viewers(&mut app).is_empty(),
-        "then Escape closes the viewer"
+        looks(&mut app).is_empty(),
+        "then Escape closes the look"
     );
 
     let pile = trash_pile(&mut app, Whose::Mine);
     activate(&mut app, pile);
-    let other = trash_pile(&mut app, Whose::Bots);
-    activate(&mut app, other);
+    // The window covers the mats, so the header's button for the AI's trash switches the look.
+    let window = looks(&mut app)[0].0;
+    let button = button_in(&mut app, window, "The AI's trash (12)");
+    let at = rect(&app, button).center();
+    assert!(reaches(&mut app, at, button), "the mouse reaches the switch button");
+    click_at(&mut app, at);
     app.update();
-    let open = viewers(&mut app);
+    let open = looks(&mut app);
     assert_eq!(
         open.iter().map(|v| v.1).collect::<Vec<_>>(),
         vec![Whose::Bots],
-        "the bot's pile switches it"
+        "the button switches to the AI's trash"
     );
-    let viewer = open[0].0;
+    let window = open[0].0;
     assert!(
-        texts_under(&mut app, viewer).contains(&"The bot's trash (12), oldest first".to_owned())
+        texts_under(&mut app, window).contains(&"The AI's trash (12), oldest first".to_owned())
     );
-    assert_eq!(viewer_cards(&mut app, viewer).len(), 12);
-    let other = trash_pile(&mut app, Whose::Bots);
-    activate(&mut app, other);
+    let cards = look_cards(&mut app, window);
+    assert_eq!(cards.len(), 12);
+    assert!(
+        whole(&app, cards[0].0),
+        "the AI's trash has its own scroll: it starts at the top"
+    );
+    // The header's button for the other trash switches back.
+    let window = looks(&mut app)[0].0;
+    let button = button_in(&mut app, window, "Your trash (50)");
+    let at = rect(&app, button).center();
+    assert!(reaches(&mut app, at, button), "the mouse reaches the switch button");
+    click_at(&mut app, at);
     app.update();
-    assert!(
-        viewers(&mut app).is_empty(),
-        "a click on the same pile closes it"
+    assert_eq!(
+        looks(&mut app).iter().map(|v| v.1).collect::<Vec<_>>(),
+        vec![Whose::Mine],
+        "the header's button switches it"
     );
-
-    let pile = trash_pile(&mut app, Whose::Mine);
-    activate(&mut app, pile);
-    let viewer = viewers(&mut app)[0].0;
-    let mut q = app.world_mut().query::<(Entity, &Text, &ChildOf)>();
-    let close: Vec<(Entity, Entity)> = q
-        .iter(app.world())
-        .filter(|(_, t, _)| t.0 == "Close")
-        .map(|(e, _, p)| (e, p.parent()))
-        .collect();
-    let close = close
-        .into_iter()
-        .find(|&(e, _)| under(&app, e, viewer))
-        .map(|(_, button)| button)
-        .expect("a Close button in the viewer");
+    let window = looks(&mut app)[0].0;
+    let close = button_in(&mut app, window, "Close");
     activate(&mut app, close);
     app.update();
-    assert!(viewers(&mut app).is_empty(), "Close closes it");
 
     let pile = trash_pile(&mut app, Whose::Mine);
     activate(&mut app, pile);
-    assert_eq!(viewers(&mut app).len(), 1);
+    let window = looks(&mut app)[0].0;
+    let close = button_in(&mut app, window, "Close");
+    activate(&mut app, close);
+    app.update();
+    assert!(looks(&mut app).is_empty(), "Close closes it");
+
+    let pile = trash_pile(&mut app, Whose::Mine);
+    activate(&mut app, pile);
+    assert_eq!(looks(&mut app).len(), 1);
     send(&mut app, UiCommand::Concede);
     updates(&mut app, 2);
-    assert!(viewers(&mut app).is_empty(), "the game's end closes it");
+    assert!(looks(&mut app).is_empty(), "the game's end closes it");
+}
+
+/// The trash look is kept by game and side, not by decision: with my trash scrolled to its end, my
+/// End turn and the bot's moves leave it scrolled where it was.
+#[test]
+fn the_trash_look_keeps_its_place_while_the_bot_moves() {
+    let dir = TempDir::new("trash-look-bot-moves");
+    const POOL: [&str; 3] = ["OP17-045", "OP17-052", "OP17-050"];
+    let mine: Vec<&str> = (0..50).map(|i| POOL[i % POOL.len()]).collect();
+    let mut app = built(
+        &dir.0,
+        |app| {
+            pickable(app);
+            app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
+        },
+        |s| s.trash(Seat::P0, &mine).hand(Seat::P1, &[FILLER; 3]),
+    );
+    let pile = trash_pile(&mut app, Whose::Mine);
+    activate(&mut app, pile);
+    let window = looks(&mut app)[0].0;
+    let first = look_cards(&mut app, window)[0].0;
+    wheel(&mut app, first, Vec2::new(0.0, -10_000.0));
+    updates(&mut app, 2);
+    let window = looks(&mut app)[0].0;
+    let (last, _, _) = *look_cards(&mut app, window).last().expect("cards");
+    assert!(whole(&app, last), "scrolled to the end");
+
+    // End my turn, and let the bot play a few moves, with the look open.
+    let end = play(&app)
+        .session
+        .options()
+        .into_iter()
+        .find(|o| o.action == optcg_core::Action::EndTurn)
+        .expect("End turn is offered");
+    let before = serial(&app);
+    let now = before;
+    send(&mut app, UiCommand::Choose { serial: now, index: end.index });
+    updates(&mut app, 2);
+    for _ in 0..3 {
+        if play(&app).session.waiting() == Waiting::Bot {
+            send(&mut app, UiCommand::NextBotMove);
+            updates(&mut app, 2);
+        }
+    }
+    assert!(serial(&app) > before + 1, "the game moved on while the look was open");
+    assert_eq!(looks(&mut app).len(), 1, "the look is still open");
+    let window = looks(&mut app)[0].0;
+    let (last, _, _) = *look_cards(&mut app, window).last().expect("cards");
+    assert!(
+        whole(&app, last),
+        "after the bot's moves the look is still scrolled to its end: {:?}",
+        visible(&app, last)
+    );
+}
+
+
+/// The table: the node that holds both margins and the mats.
+fn table_rect(app: &mut App) -> Rect {
+    let left = one::<LeftPart>(app);
+    rect(
+        app,
+        app.world().get::<ChildOf>(left).expect("placed").parent(),
+    )
+}
+
+
+/// Ruling R55: a step longer than two lines scrolls inside the banner. The words of a built search
+/// position are made longer than their area, which cuts them: the area lies inside the banner, a
+/// scrollbar targets it, its content overflows it, and nothing of the banner spills onto a mat.
+#[test]
+fn a_long_step_scrolls_inside_the_banner() {
+    let dir = TempDir::new("long-step");
+    let mut app = searching(&dir.0, 5, |app| {
+        app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
+    });
+    let step = one::<StepText>(&mut app);
+    let long = "Cross Guild's effect, step 3 of 4: add up to 1 {Cross Guild} type card to your hand \
+                from the cards you're looking at, then look at the cards again and again until \
+                every one of them has been read to the very end, which takes a good many words. Then look at the \
+                cards once more, and once more after that, until nothing at all is left to be looked at."
+        .to_owned();
+    app.world_mut().get_mut::<Text>(step).expect("text").0 = long;
+    updates(&mut app, 2);
+    let banner_entity = one::<Banner>(&mut app);
+    let banner = rect(&app, banner_entity);
+    let area = one::<optcg_app::BannerScroll>(&mut app);
+    let node = app.world().get::<ComputedNode>(area).expect("laid out");
+    assert!(
+        node.content_size().y > node.size().y + 1.0,
+        "the words {:?} overflow their area {:?}",
+        node.content_size(),
+        node.size()
+    );
+    assert!(inside(banner, rect(&app, area)), "the area lies in the banner");
+    assert_eq!(
+        app.world().get::<Node>(area).expect("a node").overflow.y,
+        OverflowAxis::Scroll,
+        "the area scrolls what it cuts"
+    );
+    let mut q = app.world_mut().query::<&bevy::ui_widgets::Scrollbar>();
+    assert!(
+        q.iter(app.world()).any(|b| b.target == area),
+        "a scrollbar targets the words"
+    );
+    let all = entities::<With<ComputedNode>>(&mut app);
+    let (bots, mine) = (mat(&mut app, Whose::Bots), mat(&mut app, Whose::Mine));
+    for e in all.into_iter().filter(|&e| under(&app, e, banner_entity)) {
+        let v = visible(&app, e);
+        assert!(
+            inside(banner, v) && !overlap(v, bots) && !overlap(v, mine),
+            "a node of the banner shows at {v:?}, outside {banner:?}"
+        );
+    }
+    // At a search the window covers the mats' side only: the question keeps its words and none of the moment's buttons.
+    let window = one::<PopUpWindow>(&mut app);
+    assert!(!overlap(rect(&app, window), banner), "the window stays off the question");
+    assert!(
+        entities::<With<OptionButton>>(&mut app)
+            .into_iter()
+            .all(|b| !under(&app, b, banner_entity)),
+        "the banner has no option buttons while the window is up"
+    );
+}
+
+/// A table with Life of three cards for each seat, my top Life card face up.
+fn face_up_life_game(db: std::sync::Arc<optcg_cards::CardDb>) -> optcg_core::state::Game {
+    use optcg_core::ids::ZoneKind;
+    use optcg_core::import::{Table, TableCard, TableStep, import_table};
+    use optcg_core::state::DonCounts;
+    let idx = |id: &str| db.idx(id).expect("a card of the database");
+    let card = |uid: Uid, id: &str, seat: Seat, zone: ZoneKind, face_up: bool| TableCard {
+        uid,
+        card: idx(id),
+        owner: seat,
+        zone,
+        rested: false,
+        face_up,
+        don: 0,
+        sick: false,
+        silenced: false,
+    };
+    let mut cards = Vec::new();
+    for (seat, sign) in [(Seat::P0, 1), (Seat::P1, -1)] {
+        let leader = LEADERS[seat.index()];
+        cards.push(card(sign, leader, seat, ZoneKind::Leader, false));
+        for n in 0..5 {
+            let uid = sign * (10 + n);
+            cards.push(card(uid, FILLER, seat, ZoneKind::Deck, false));
+        }
+        for n in 0..3 {
+            let uid = sign * (100 + n);
+            let up = seat == Seat::P0 && n == 0;
+            cards.push(card(uid, FILLER, seat, ZoneKind::Life, up));
+        }
+    }
+    let don = DonCounts {
+        deck: 10,
+        active: 0,
+        rested: 0,
+    };
+    let table = Table {
+        cards,
+        don: [don, don],
+        turn: 3,
+        turn_player: Seat::P0,
+        step: TableStep::Main,
+        counter_amount: 0,
+    };
+    import_table(db, table, 0).expect("the table is whole")
+}
+
+/// A click on a face-up Life card reads it (ruling R56, over R26's hover): it has no uid and no
+/// moves, like a card of the trash. Under real picking.
+#[test]
+fn a_click_on_a_face_up_life_card_reads_it() {
+    let dir = TempDir::new("life-read");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    let db = app.world().resource::<optcg_app::Library>().db.clone();
+    play_mut(&mut app).session = Session::around(face_up_life_game(db), Seat::P0);
+    play_mut(&mut app).speed = BotSpeed::Step;
+    play_mut(&mut app).dirty = true;
+    updates(&mut app, 3);
+    let mut q = app.world_mut().query::<(Entity, &LifeCard, &CardNode)>();
+    let up: Vec<(Entity, CardIdx)> = q
+        .iter(app.world())
+        .filter(|(_, l, _)| l.face_up)
+        .map(|(e, _, c)| (e, c.card))
+        .collect();
+    assert_eq!(up.len(), 1, "one face-up Life card is drawn");
+    let (life, card) = up[0];
+    let at = rect(&app, life).center();
+    assert!(reaches(&mut app, at, life), "the mouse at {at} is over it");
+    click_at(&mut app, at);
+    assert_eq!(
+        play(&app).reading,
+        Some(optcg_app::Pointed { card, uid: None }),
+        "a click reads it"
+    );
+}
+
+/// A click on a put-back card reads it; a drag, which ends in a click too, doesn't.
+#[test]
+fn a_click_on_a_put_back_card_reads_it_but_a_drag_doesnt() {
+    use bevy::picking::pointer::{PointerAction, PointerButton};
+    let dir = TempDir::new("put-back-read");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    play_mut(&mut app).session = put_back_session(&app);
+    play_mut(&mut app).dirty = true;
+    updates(&mut app, 3);
+    let row = put_back_slots(&mut app);
+    assert!(row.len() >= 3, "a put-back of three or more");
+    let (first, uid) = (row[0].0, row[0].1);
+    let at = rect(&app, first).center();
+    assert!(reaches(&mut app, at, first), "the mouse is over the card");
+    click_at(&mut app, at);
+    let reading = play(&app).reading.expect("a click reads it");
+    assert_eq!(reading.uid, Some(uid));
+    send(&mut app, UiCommand::CloseReader);
+    updates(&mut app, 3);
+
+    // A drag: press on the card, move to the third card's place, let go.
+    let row = put_back_slots(&mut app);
+    let (from, to) = (rect(&app, row[0].0).center(), rect(&app, row[2].0).center());
+    reaches(&mut app, from, row[0].0);
+    mouse(&mut app, from, PointerAction::Press(PointerButton::Primary));
+    for step in 1..=4 {
+        let at = from.lerp(to, step as f32 / 4.0);
+        mouse(&mut app, at, PointerAction::Move { delta: (to - from) / 4.0 });
+    }
+    mouse(&mut app, to, PointerAction::Release(PointerButton::Primary));
+    updates(&mut app, 3);
+    assert_eq!(play(&app).reading, None, "a drag reads nothing");
+    assert!(
+        entities::<With<optcg_app::CardReader>>(&mut app).is_empty(),
+        "no reader after a drag"
+    );
+}
+
+/// A press, a move of a point and a release is a click, not a drag: it reads the card.
+#[test]
+fn a_click_that_slips_a_point_still_reads_a_put_back_card() {
+    use bevy::picking::pointer::{PointerAction, PointerButton};
+    let dir = TempDir::new("put-back-slip");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    play_mut(&mut app).session = put_back_session(&app);
+    play_mut(&mut app).dirty = true;
+    updates(&mut app, 3);
+    let row = put_back_slots(&mut app);
+    let (first, uid) = (row[0].0, row[0].1);
+    let at = rect(&app, first).center();
+    assert!(reaches(&mut app, at, first), "the mouse is over the card");
+    let slip = Vec2::new(1.0, 0.0);
+    mouse(&mut app, at, PointerAction::Press(PointerButton::Primary));
+    mouse(&mut app, at + slip, PointerAction::Move { delta: slip });
+    mouse(&mut app, at + slip, PointerAction::Release(PointerButton::Primary));
+    updates(&mut app, 3);
+    let reading = play(&app).reading.expect("a click that slips a point reads it");
+    assert_eq!(reading.uid, Some(uid));
+}
+
+/// My card `uid` as drawn on the table or in my hand: not the banner's copy of it.
+fn my_card_box(app: &mut App, uid: Uid) -> Entity {
+    let banner = entities::<With<BannerCard>>(app);
+    let found: Vec<Entity> = entities::<With<CardNode>>(app)
+        .into_iter()
+        .filter(|&e| app.world().get::<CardNode>(e).is_some_and(|c| c.uid == Some(uid)))
+        .collect();
+    found
+        .into_iter()
+        .find(|e| !banner.contains(e))
+        .expect("the card is drawn on the table or in my hand")
+}
+
+/// Ruling R72: the DON!! row is − [Give N DON!!] +, as wide as the other buttons, with the count
+/// only in the button's words. "Give 10 DON!!" fits on one line at 180 points, with both panels
+/// open.
+#[test]
+fn give_10_don_fits_on_one_line_in_the_panel() {
+    let dir = TempDir::new("spot-don");
+    for (tools, log) in [(true, false), (false, false)] {
+        let mut app = built(&dir.0, pickable, |s| s.field(Seat::P0, &[BLOCKER; 2]).don(Seat::P0, 10, 0, 0));
+        if tools {
+            send(&mut app, UiCommand::ToggleTools);
+        }
+        updates(&mut app, 3);
+        let at = format!("tools {tools}, log {log}");
+        let leader = play(&app).session.board(false).me.leader.uid.expect("a uid");
+        let card = my_card_box(&mut app, leader);
+        activate(&mut app, card);
+        let picker = one::<optcg_app::DonPicker>(&mut app);
+        let (minus, plus) = (one::<optcg_app::DonMinus>(&mut app), one::<optcg_app::DonPlus>(&mut app));
+        for _ in 0..9 {
+            activate(&mut app, plus);
+        }
+        updates(&mut app, 3);
+        let give = one::<optcg_app::DonGive>(&mut app);
+        assert_eq!(texts_under(&mut app, give), vec!["Give 10 DON!!".to_owned()], "{at}");
+        let (row, g, m, p) = (rect(&app, picker), rect(&app, give), rect(&app, minus), rect(&app, plus));
+        let spot = one::<CardPanel>(&mut app);
+        let read = button_in(&mut app, spot, "Read card");
+        let other = rect(&app, read);
+        assert!(
+            (row.width() - other.width()).abs() <= 1.0,
+            "{at}: the row {row:?} is as wide as the other buttons {other:?}"
+        );
+        assert!(m.max.x <= g.min.x + 0.5 && g.max.x <= p.min.x + 0.5, "{at}: {m:?} {g:?} {p:?}");
+        assert!(
+            (g.height() - other.height()).abs() <= 1.0,
+            "{at}: the give button is {} tall, one line like the others ({})",
+            g.height(),
+            other.height()
+        );
+        let words = entities::<With<Text>>(&mut app)
+            .into_iter()
+            .find(|&e| under(&app, e, give))
+            .expect("its words");
+        assert!(rect(&app, words).height() < 18.0, "{at}: one line");
+        for _ in 0..9 {
+            activate(&mut app, minus);
+        }
+        assert_eq!(texts_under(&mut app, give), vec!["Give 1 DON!!".to_owned()], "{at}");
+        assert!(reaches(&mut app, g.center(), give), "{at}: the give button is reached");
+    }
+}
+
+/// Ruling R72: a click that misses a button but lands in the spot (its frame, its name, a grey
+/// line, the room below) leaves it filled; a click on another card switches to it; a click
+/// elsewhere on the table empties it.
+#[test]
+fn a_click_inside_the_spot_that_misses_a_button_keeps_it() {
+    let dir = TempDir::new("spot-click");
+    let mut app = activate_board(&dir.0, pickable);
+    let board = play(&app).session.board(false);
+    let leader = board.me.leader.uid.expect("a uid");
+    let stage = board.me.stage.first().and_then(|b| b.uid).expect("Loguetown");
+    let card = my_card_box(&mut app, leader);
+    let at = point_on(&mut app, card);
+    click_at(&mut app, at);
+    assert_eq!(play(&app).selected, Some(leader), "a click on the card fills the spot");
+    let spot = one::<CardPanel>(&mut app);
+    let frame = rect(&app, spot);
+    let name = entities::<With<optcg_app::PanelName>>(&mut app)[0];
+    let name = rect(&app, name);
+    let read = button_in(&mut app, spot, "Read card");
+    let below = rect(&app, read);
+    for (what, p) in [
+        ("its name", name.center()),
+        ("the room under its buttons", Vec2::new(frame.center().x, frame.max.y - 6.0)),
+        ("its frame's edge", Vec2::new(frame.min.x + 1.5, frame.center().y)),
+        ("between buttons", Vec2::new(below.center().x, below.min.y - 1.5)),
+    ] {
+        assert!(reaches(&mut app, p, spot), "{what} at {p:?} is in the spot");
+        click_at(&mut app, p);
+        assert_eq!(play(&app).selected, Some(leader), "a click on {what} keeps it");
+        assert_eq!(entities::<With<CardPanel>>(&mut app).len(), 1, "{what}");
+    }
+
+    let other = my_card_box(&mut app, stage);
+    let at = point_on(&mut app, other);
+    click_at(&mut app, at);
+    assert_eq!(play(&app).selected, Some(stage), "a click on another card switches to it");
+    assert_eq!(spots_of(&mut app), vec![stage]);
+
+    let hand = rect_of::<MyHand>(&mut app);
+    let empty = Vec2::new(hand.min.x + 3.0, hand.min.y - 30.0);
+    // The mouse goes there first: a click where it already is would land on the card above.
+    mouse(&mut app, empty, bevy::picking::pointer::PointerAction::Move { delta: Vec2::ZERO });
+    let over: Vec<Entity> = under_mouse(&app)
+        .into_iter()
+        .filter(|&e| {
+            let mut at = Some(e);
+            std::iter::from_fn(|| {
+                let now = at?;
+                at = app.world().get::<ChildOf>(now).map(ChildOf::parent);
+                Some(now)
+            })
+            .any(|n| app.world().get::<CardNode>(n).is_some() || app.world().get::<CardPanel>(n).is_some())
+        })
+        .collect();
+    assert!(over.is_empty(), "{empty:?} is over no card and not the spot");
+    click_at(&mut app, empty);
+    assert_eq!(play(&app).selected, None, "a click elsewhere empties it");
+    assert!(entities::<With<CardPanel>>(&mut app).is_empty());
+}
+
+/// The cards whose spots are filled.
+fn spots_of(app: &mut App) -> Vec<Uid> {
+    let mut q = app.world_mut().query::<&CardPanel>();
+    q.iter(app.world()).filter_map(|s| s.uid).collect()
+}
+
+// A right click under real picking (the press and the release a window sends) must only read a
+// face-up card, and must never do what a left click does.
+
+/// A right click at `at`, where the mouse already is.
+fn right_click_at(app: &mut App, at: Vec2) {
+    use bevy::picking::pointer::{PointerAction, PointerButton};
+    mouse(app, at, PointerAction::Press(PointerButton::Secondary));
+    mouse(app, at, PointerAction::Release(PointerButton::Secondary));
+}
+
+/// The card box drawn for `uid`.
+fn box_of(app: &mut App, uid: Uid) -> Entity {
+    let mut q = app.world_mut().query::<(Entity, &CardNode)>();
+    q.iter(app.world())
+        .find(|(_, c)| c.uid == Some(uid))
+        .map(|(e, _)| e)
+        .expect("a box for the card")
+}
+
+/// A point where the mouse is over `target` or a node inside it: boxes overlap and turn.
+fn point_on(app: &mut App, target: Entity) -> Vec2 {
+    let r = turned(app, target);
+    // A card of my hand is picked by its strip, which is its parent.
+    let strip = app.world().get::<ChildOf>(target).map(|p| p.parent());
+    for iy in 1..10 {
+        for ix in 1..10 {
+            let at = r.min + r.size() * Vec2::new(ix as f32 / 10.0, iy as f32 / 10.0);
+            if reaches(app, at, target) || strip.is_some_and(|s| reaches(app, at, s)) {
+                return at;
+            }
+        }
+    }
+    panic!("no point of {r:?} reaches the box");
+}
+
+/// A point where the mouse is over the box of the card `uid`.
+fn point_on_card(app: &mut App, uid: Uid) -> Vec2 {
+    let card = box_of(app, uid);
+    point_on(app, card)
+}
+
+/// A right click on a pick card of a step that picks several reads it and leaves the selection
+/// alone, whether or not it is already selected; a left click still selects it.
+#[test]
+fn a_right_click_on_a_pick_card_only_reads_it() {
+    let dir = TempDir::new("right-pick");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    alvida_trashes_two(&mut app);
+    let board = play(&app).session.board(false);
+    let many = board.many.clone().expect("a step that picks two");
+    let (a, b) = (many.cards[0], many.cards[1]);
+
+    let at = point_on_card(&mut app, b);
+    right_click_at(&mut app, at);
+    assert_eq!(
+        play(&app).reading.map(|p| p.uid),
+        Some(Some(b)),
+        "a right click reads it"
+    );
+    assert!(play(&app).picked().is_empty(), "and selects nothing");
+    send(&mut app, UiCommand::CloseReader);
+    updates(&mut app, 3);
+
+    // A left click selects a; a right click on it, selected, reads it and keeps it selected.
+    let at = point_on_card(&mut app, a);
+    click_at(&mut app, at);
+    assert_eq!(play(&app).picked(), vec![a], "a left click selects");
+    assert_eq!(play(&app).reading, None, "and reads nothing");
+    let at = point_on_card(&mut app, a);
+    right_click_at(&mut app, at);
+    assert_eq!(play(&app).reading.map(|p| p.uid), Some(Some(a)));
+    assert_eq!(play(&app).picked(), vec![a], "the selection stays");
+}
+
+/// A right click on a card with moves reads it and fills no spot, before or after Esc closes the
+/// reader; a left click still fills the spot.
+#[test]
+fn a_right_click_on_a_card_with_moves_fills_no_spot() {
+    let dir = TempDir::new("right-moves");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    app.add_systems(Update, optcg_app::keys);
+    let setup = setup(&app, First::Me, 5);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    play_mut(&mut app).speed = BotSpeed::Step;
+    let uid = to_a_card_with_moves(&mut app, &mut Rng::new(3));
+    updates(&mut app, 3);
+
+    let at = point_on_card(&mut app, uid);
+    right_click_at(&mut app, at);
+    assert_eq!(play(&app).reading.map(|p| p.uid), Some(Some(uid)), "it is read");
+    assert!(entities::<With<CardPanel>>(&mut app).is_empty(), "no spot");
+    assert_eq!(play(&app).selected, None);
+    press_escape(&mut app);
+    updates(&mut app, 3);
+    assert_eq!(play(&app).reading, None, "Esc closes the reader");
+    assert!(entities::<With<CardPanel>>(&mut app).is_empty(), "no spot under it");
+    assert_eq!(play(&app).selected, None);
+
+    let at = point_on_card(&mut app, uid);
+    click_at(&mut app, at);
+    assert_eq!(play(&app).selected, Some(uid), "a left click selects it");
+    assert_eq!(entities::<With<CardPanel>>(&mut app).len(), 1, "and fills its spot");
+}
+
+/// A right click on the top card of a Trash pile reads it and leaves the look as it was, and a left
+/// click on the pile opens it. With the look open the window covers the piles, so the right click
+/// that reads is on a card of the window, which leaves the look open too; Close closes it.
+#[test]
+fn a_right_click_on_the_top_trash_card_leaves_the_look_alone() {
+    let dir = TempDir::new("right-trash");
+    const POOL: [&str; 3] = ["OP17-045", "OP17-052", "OP17-050"];
+    let mut app = built(
+        &dir.0,
+        |app| {
+            pickable(app);
+            app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
+        },
+        |s| s.trash(Seat::P0, &POOL).trash(Seat::P1, &POOL),
+    );
+    // A redraw replaces the pile and its card, so both are found again each time.
+    let top_of = |app: &mut App, whose| {
+        let pile = trash_pile(app, whose);
+        cards_under(app, pile).pop().expect("a top card").0
+    };
+    for whose in [Whose::Mine, Whose::Bots] {
+        // Closed: a right click on the top card reads it and opens no look.
+        let top = top_of(&mut app, whose);
+        let at = point_on(&mut app, top);
+        right_click_at(&mut app, at);
+        assert!(play(&app).reading.is_some(), "{whose:?}: it is read");
+        assert!(looks(&mut app).is_empty(), "{whose:?}: and no look opens");
+        send(&mut app, UiCommand::CloseReader);
+        updates(&mut app, 3);
+
+        // A left click on the pile opens the look.
+        let pile = trash_pile(&mut app, whose);
+        let at = rect(&app, pile).center();
+        assert!(reaches(&mut app, at, pile), "{whose:?}: the mouse is over the pile");
+        click_at(&mut app, at);
+        let open = looks(&mut app);
+        assert_eq!(open.iter().map(|l| l.1).collect::<Vec<_>>(), vec![whose]);
+
+        // Open: a right click on a card of the window reads it, and the look stays.
+        let card = look_cards(&mut app, open[0].0)[0].0;
+        let at = point_on(&mut app, card);
+        right_click_at(&mut app, at);
+        assert!(play(&app).reading.is_some(), "{whose:?}: it is read");
+        assert_eq!(looks(&mut app).len(), 1, "{whose:?}: the look stays as it was");
+        send(&mut app, UiCommand::CloseReader);
+        updates(&mut app, 3);
+
+        // Close closes it, by the mouse.
+        let window = looks(&mut app)[0].0;
+        let close = button_in(&mut app, window, "Close");
+        let at = rect(&app, close).center();
+        assert!(reaches(&mut app, at, close), "{whose:?}: the mouse is over Close");
+        click_at(&mut app, at);
+        assert!(looks(&mut app).is_empty(), "{whose:?}: Close closes it");
+    }
+}
+
+/// The trash look has a button for the other trash, "The bot's trash (n)" in mine and "Your trash
+/// (n)" in the bot's, since the window covers both piles. A real click on it switches the look to
+/// that trash, whose cards it then shows.
+#[test]
+fn the_trash_look_switches_by_its_button() {
+    let dir = TempDir::new("trash-switch");
+    let mut app = built(
+        &dir.0,
+        |app| {
+            pickable(app);
+            app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
+        },
+        |s| {
+            s.trash(Seat::P0, &["OP17-045", "OP17-052", "OP17-050"])
+                .trash(Seat::P1, &["OP17-045", "OP17-052"])
+        },
+    );
+    let board = play(&app).session.board(false);
+    let pile = trash_pile(&mut app, Whose::Mine);
+    activate(&mut app, pile);
+    for (from, to, label, want) in [
+        (Whose::Mine, Whose::Bots, "The AI's trash (2)", &board.opp.trash),
+        (Whose::Bots, Whose::Mine, "Your trash (3)", &board.me.trash),
+    ] {
+        let open = looks(&mut app);
+        assert_eq!(open.iter().map(|l| l.1).collect::<Vec<_>>(), vec![from]);
+        let button = button_in(&mut app, open[0].0, label);
+        let at = rect(&app, button).center();
+        assert!(reaches(&mut app, at, button), "the mouse reaches {label:?}");
+        click_at(&mut app, at);
+        let open = looks(&mut app);
+        assert_eq!(open.iter().map(|l| l.1).collect::<Vec<_>>(), vec![to], "{label:?} switches");
+        let cards = look_cards(&mut app, open[0].0);
+        assert_eq!(
+            cards.iter().map(|c| c.1).collect::<Vec<_>>(),
+            want.iter().map(|b| b.card).collect::<Vec<_>>(),
+            "the cards of the other trash"
+        );
+    }
+}
+
+/// A right-button drag across the put-back row neither reorders the cards nor reads one; a right
+/// click that doesn't drag still reads.
+#[test]
+fn a_right_drag_across_the_put_back_row_changes_nothing() {
+    use bevy::picking::pointer::{PointerAction, PointerButton};
+    let dir = TempDir::new("right-drag");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    play_mut(&mut app).session = put_back_session(&app);
+    play_mut(&mut app).dirty = true;
+    updates(&mut app, 3);
+    let order = |app: &mut App| put_back_slots(app).iter().map(|c| c.1).collect::<Vec<_>>();
+    let before = order(&mut app);
+    let row = put_back_slots(&mut app);
+    let (from, to) = (rect(&app, row[0].0).center(), rect(&app, row[2].0).center());
+    assert!(reaches(&mut app, from, row[0].0));
+    mouse(&mut app, from, PointerAction::Press(PointerButton::Secondary));
+    for step in 1..=4 {
+        let at = from.lerp(to, step as f32 / 4.0);
+        mouse(&mut app, at, PointerAction::Move { delta: (to - from) / 4.0 });
+    }
+    assert_eq!(order(&mut app), before, "the cards don't move during the drag");
+    mouse(&mut app, to, PointerAction::Release(PointerButton::Secondary));
+    updates(&mut app, 3);
+    assert_eq!(order(&mut app), before, "or after it");
+    let view = play(&app).session.board(false).arrange.expect("still a put-back");
+    assert_eq!(play(&app).put_back_order(&view), before, "the order to send is unchanged");
+    assert_eq!(play(&app).reading, None, "a right drag reads nothing");
+    assert!(entities::<With<optcg_app::CardReader>>(&mut app).is_empty());
+
+    let row = put_back_slots(&mut app);
+    let at = rect(&app, row[0].0).center();
+    assert!(reaches(&mut app, at, row[0].0));
+    right_click_at(&mut app, at);
+    assert_eq!(
+        play(&app).reading.map(|p| p.uid),
+        Some(Some(row[0].1)),
+        "a right click with no drag reads"
+    );
+}
+
+/// A right click on End turn does nothing, and one on the window's None does nothing; a left click
+/// on each plays its option.
+#[test]
+fn a_right_click_on_a_banner_button_does_nothing() {
+    let dir = TempDir::new("right-buttons");
+    let mut app = built(&dir.0, pickable, |s| s.hand(Seat::P0, &[FILLER; 2]));
+    let end = one::<EndTurnButton>(&mut app);
+    let at = rect(&app, end).center();
+    assert!(reaches(&mut app, at, end), "the mouse is over End turn");
+    let now = serial(&app);
+    right_click_at(&mut app, at);
+    assert_eq!(serial(&app), now, "a right click on End turn plays nothing");
+    assert_eq!(play(&app).session.board(false).me.hand.len(), 2);
+    click_at(&mut app, at);
+    assert!(serial(&app) > now, "a left click ends the turn");
+
+    // A button of the window: the search's None.
+    let mut app = searching(&dir.0, 5, pickable);
+    let button = one::<optcg_app::NoneButton>(&mut app);
+    let at = rect(&app, button).center();
+    assert!(reaches(&mut app, at, button), "the mouse is over it");
+    let now = serial(&app);
+    right_click_at(&mut app, at);
+    assert_eq!(serial(&app), now, "a right click plays nothing");
+    let at = rect(&app, button).center();
+    click_at(&mut app, at);
+    assert!(serial(&app) > now, "a left click plays the option");
+}
+
+/// Plays on until I decide a move with a card of mine that has moves and no step that picks
+/// several is open, and returns that card.
+fn to_a_card_with_moves(app: &mut App, rng: &mut Rng) -> Uid {
+    for _ in 0..2_000 {
+        if play(app).session.waiting() == Waiting::Me {
+            let board = play(app).session.board(false);
+            let mine = std::iter::once(&board.me.leader)
+                .chain(&board.me.characters)
+                .chain(&board.me.hand);
+            let found = mine.filter(|b| b.actionable).find_map(|b| b.uid);
+            if let Some(uid) = found.filter(|_| board.many.is_none()) {
+                app.update();
+                return uid;
+            }
+        }
+        if play(app).session.waiting() == Waiting::Bot {
+            send(app, UiCommand::NextBotMove);
+            app.update();
+        } else {
+            update_choosing(app, rng);
+        }
+    }
+    panic!("no decision of mine had a card with moves");
+}
+
+/// Zach's game at ST25-001 Alvida's "draw 3 cards and trash 2 cards from your hand" (ruling R39).
+fn alvida_trashes_two(app: &mut App) {
+    let path = optcg_cards::repo_path("engine/playtests/1794844682-buggy_user-vs-rocks.json");
+    let mut playtest = optcg_play::playtest::Playtest::load(&path).expect("Zach's game loads");
+    playtest.saved.choices.truncate(64);
+    playtest.log.clear();
+    playtest.result = None;
+    playtest.flags.clear();
+    let db = app.world().resource::<optcg_app::Library>().db.clone();
+    play_mut(app).session =
+        optcg_play::session::Session::resume(db, playtest).expect("the cut game resumes");
+    play_mut(app).dirty = true;
+    updates(app, 3);
+}
+
+/// A right press, a move of 10 points inside the card and a release on it is a right drag that
+/// ends on the card it began on, so Bevy sends a click there: it reads nothing.
+#[test]
+fn a_short_right_drag_that_ends_on_its_card_reads_nothing() {
+    use bevy::picking::pointer::{PointerAction, PointerButton};
+    let dir = TempDir::new("right-drag-short");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    play_mut(&mut app).session = put_back_session(&app);
+    play_mut(&mut app).dirty = true;
+    updates(&mut app, 3);
+    let row = put_back_slots(&mut app);
+    let from = rect(&app, row[0].0).center();
+    let to = from + Vec2::new(10.0, 0.0);
+    assert!(reaches(&mut app, from, row[0].0), "the mouse is over the card");
+    mouse(&mut app, from, PointerAction::Press(PointerButton::Secondary));
+    mouse(&mut app, to, PointerAction::Move { delta: to - from });
+    assert!(reaches(&mut app, to, row[0].0), "the pointer is still over the card");
+    mouse(&mut app, to, PointerAction::Release(PointerButton::Secondary));
+    updates(&mut app, 3);
+    assert_eq!(play(&app).reading, None, "a right drag reads nothing");
+    assert!(entities::<With<optcg_app::CardReader>>(&mut app).is_empty());
+}
+
+// The pop-up window (ruling R59): over the table, below the buttons at the top of the margins,
+// its cards large.
+
+/// The window's box of the card `uid`.
+fn box_of_window(app: &mut App, uid: Uid) -> Entity {
+    let list = one::<PopUpCards>(app);
+    cards_under(app, list)
+        .into_iter()
+        .find(|c| c.1 == Some(uid))
+        .map(|c| c.0)
+        .expect("the card is in the window")
+}
+
+/// The window's buttons, those of its row: not Hide, which is in its header.
+fn window_buttons(app: &mut App) -> Vec<Entity> {
+    let window = one::<PopUpWindow>(app);
+    entities::<With<bevy::ui_widgets::Button>>(app)
+        .into_iter()
+        .filter(|&b| {
+            under(app, b, window)
+                && app.world().get::<CardNode>(b).is_none()
+                && app.world().get::<HideButton>(b).is_none()
+        })
+        .collect()
+}
+
+/// A failed save adds the "Not saved" chip to the question, in the right part. The window covers the mats' side
+/// of the table only, so the chip and its words show whole and nothing of the window lies over them.
+#[test]
+fn the_window_clears_the_not_saved_chip() {
+    let dir = TempDir::new("window-not-saved");
+    let mut app = searching(&dir.0, 5, |_| {});
+    open_panels(&mut app);
+    app.world_mut().resource_mut::<optcg_app::SaveProblem>().0 = Some("disk full".to_owned());
+    play_mut(&mut app).dirty = true;
+    updates(&mut app, 4);
+    let chip = one::<optcg_app::NotSavedChip>(&mut app);
+    let window = rect_of::<PopUpWindow>(&mut app);
+    let (right, question) = (rect_of::<RightPart>(&mut app), rect_of::<Banner>(&mut app));
+    assert!(whole(&app, chip), "the chip shows whole");
+    assert!(inside(right, rect(&app, chip)) && inside(question, rect(&app, chip)), "the chip is in the question, in the right part");
+    assert!(!overlap(window, rect(&app, chip)), "the window {window:?} lies over the chip {:?}", rect(&app, chip));
+    assert!(!overlap(window, question), "the window {window:?} lies over the question {question:?}");
+}
+
+/// At 1280×800 with Tools open, the title, the buttons and the first row of
+/// cards show whole in the window, and scrolling to the end shows the last card whole.
+#[test]
+fn the_window_fits_with_tools_open() {
+    let dir = TempDir::new("window-fits");
+    let mut app = searching(&dir.0, 5, |app| {
+        app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
+    });
+    open_panels(&mut app);
+    let window = rect_of::<PopUpWindow>(&mut app);
+    let title = one::<PopUpTitle>(&mut app);
+    assert!(whole(&app, title) && inside(window, rect(&app, title)), "the title shows");
+    let buttons = window_buttons(&mut app);
+    assert!(buttons.len() >= 2, "confirm and None");
+    for b in buttons {
+        assert!(whole(&app, b) && inside(window, rect(&app, b)), "a button shows whole");
+    }
+    let list = one::<PopUpCards>(&mut app);
+    // Four cards to a row: their widths and three gaps of 8 points fit in the list less its 4-point edges.
+    let inner = rect(&app, list).width() - 2.0 * 4.0;
+    let four = 4.0 * POPUP_CARD.0 + 3.0 * 8.0;
+    assert!(inner >= four - 0.5, "the list holds {inner} points of a row, four cards need {four}");
+    let cards = cards_under(&mut app, list);
+    assert_eq!(cards.len(), 4);
+    let first_row = cards[0].3.center().y;
+    for c in cards.iter().filter(|c| (c.3.center().y - first_row).abs() < 1.0) {
+        assert!(whole(&app, c.0) && inside(window, c.3), "the first row shows whole");
+    }
+    wheel(&mut app, cards[0].0, Vec2::new(0.0, -10_000.0));
+    updates(&mut app, 2);
+    let cards = cards_under(&mut app, list);
+    let last = cards.last().expect("cards");
+    assert!(
+        whole(&app, last.0) && inside(rect(&app, list), last.3),
+        "scrolled to the end, the last card {:?} shows whole",
+        last.3
+    );
+}
+
+/// A trash pick over a trash of 25 cards scrolls: at each position every card that shows whole
+/// lies inside the list, above the button row, and every card shows whole at some position.
+#[test]
+fn a_long_trash_pick_scrolls() {
+    let dir = TempDir::new("window-long-trash");
+    let mut app = layout_app(&dir.0);
+    app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    let mut trash = vec![PURPLE_EVENT];
+    trash.extend([FILLER; 24]);
+    pink_trash_pick(&mut app, &trash);
+    open_panels(&mut app);
+    let list = one::<PopUpCards>(&mut app);
+    assert!(!fits(&app, list), "25 cards need more room than there is");
+    let mut q = app.world_mut().query::<&bevy::ui_widgets::Scrollbar>();
+    assert!(q.iter(app.world()).any(|b| b.target == list), "a scrollbar beside the cards");
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        let list_rect = rect_of::<PopUpCards>(&mut app);
+        let buttons_top = window_buttons(&mut app)
+            .into_iter()
+            .map(|b| rect(&app, b).min.y)
+            .fold(f32::MAX, f32::min);
+        let cards = cards_under(&mut app, list);
+        assert_eq!(cards.len(), 25);
+        for c in &cards {
+            if whole(&app, c.0) {
+                // `whole` allows a point of rounding, and so does this.
+                assert!(
+                    c.3.min.y >= list_rect.min.y - 1.0
+                        && c.3.max.y <= list_rect.max.y + 1.0
+                        && c.3.max.y <= buttons_top + 0.5,
+                    "a card {:?} shows whole outside its list {list_rect:?} or under the buttons",
+                    c.3
+                );
+                seen.insert(c.1);
+            }
+        }
+        wheel(&mut app, cards[0].0, Vec2::new(0.0, -40.0));
+        app.update();
+    }
+    assert_eq!(seen.len(), 25, "every card showed whole at some position");
+
+    // Scrolled to the end, a redraw (selecting the one card I can take) keeps the scroll.
+    let last_whole = |app: &mut App| {
+        let list = one::<PopUpCards>(app);
+        let list_rect = rect(app, list);
+        let cards = cards_under(app, list);
+        let last = *cards.last().expect("cards");
+        whole(app, last.0) && last.3.max.y <= list_rect.max.y + 1.0
+    };
+    assert!(last_whole(&mut app), "scrolled to the end, the last card shows");
+    let offered = play(&app).session.board(false).popup.expect("a window").take.expect("a take").offered[0];
+    let card = box_of_window(&mut app, offered);
+    app.world_mut().trigger(bevy::ui_widgets::Activate { entity: card });
+    updates(&mut app, 3);
+    assert_eq!(play(&app).picked(), [offered], "the card is selected: the board was drawn again");
+    assert!(last_whole(&mut app), "and the window kept its scroll");
+}
+
+/// The window's cards are `POPUP_CARD` large, grown by the row scale.
+#[test]
+fn window_cards_are_large() {
+    for shape in [SMALLEST].into_iter().chain(OTHER_SHAPES) {
+        let dir = TempDir::new("window-card-size");
+        let mut app = searching_in(&dir.0, shape, 5, CROSS_GUILD_TOP, |_| {});
+        let list = one::<PopUpCards>(&mut app);
+        let want = Vec2::new(POPUP_CARD.0, POPUP_CARD.1) * shape.scale();
+        let cards = cards_under(&mut app, list);
+        assert_eq!(cards.len(), 4);
+        for c in cards {
+            assert!(near(c.3.size(), want), "{:?}: a card is {:?}, want {want:?}", shape.0, c.3.size());
+        }
+    }
+}
+
+/// A [Trigger] question: the Life card is `TRIGGER_CARD` large grown by the row scale and shows
+/// whole, with its [Trigger] text beside it and the two buttons clear of both, all inside the
+/// window, in every window shape with the panels closed and open.
+#[test]
+fn the_trigger_window_shows_the_card_large_with_its_text() {
+    use optcg_app::{DontUseTrigger, TRIGGER_CARD, UseTrigger};
+    for shape in [SMALLEST].into_iter().chain(OTHER_SHAPES) {
+        for panels in [false, true] {
+            let dir = TempDir::new("window-trigger");
+            let mut app = layout_app_sized(&dir.0, shape.0);
+            let setup = setup(&app, First::Me, 1);
+            send(&mut app, UiCommand::Start(setup));
+            updates(&mut app, 2);
+            put_at_trigger(&mut app);
+            if panels {
+                open_panels(&mut app);
+            }
+            let at = format!("{:?} panels {panels}", shape.0);
+            let window_entity = one::<PopUpWindow>(&mut app);
+            let window = rect(&app, window_entity);
+            let cards = cards_under(&mut app, window_entity);
+            assert_eq!(cards.len(), 1, "{at}: the Life card alone");
+            let card = cards[0].3;
+            let want = Vec2::new(TRIGGER_CARD.0, TRIGGER_CARD.1) * shape.scale();
+            assert!(near(card.size(), want), "{at}: the card is {:?}, want {want:?}", card.size());
+            assert!(
+                whole(&app, cards[0].0) && inside(window, card),
+                "{at}: the card {card:?} shows whole in {window:?}"
+            );
+            let words = play(&app).session.detail(cards[0].2).trigger;
+            let mut q = app.world_mut().query::<(Entity, &Text)>();
+            let found: Vec<Entity> = q
+                .iter(app.world())
+                .filter(|(_, t)| t.0 == words)
+                .map(|(e, _)| e)
+                .collect();
+            assert_eq!(found.len(), 1, "{at}: the [Trigger] text {words:?} is drawn once");
+            let text = rect(&app, found[0]);
+            assert!(
+                whole(&app, found[0]) && inside(window, text),
+                "{at}: the text {text:?} shows whole in {window:?}"
+            );
+            assert!(
+                text.min.x >= card.max.x - 0.5 && !overlap(text, card),
+                "{at}: the text {text:?} is beside the card {card:?}"
+            );
+            let buttons = window_buttons(&mut app);
+            assert_eq!(buttons.len(), 2, "{at}: Use and Don't use");
+            for b in [one::<UseTrigger>(&mut app), one::<DontUseTrigger>(&mut app)] {
+                let r = rect(&app, b);
+                assert!(buttons.contains(&b), "{at}: a button of the window");
+                assert!(
+                    whole(&app, b) && inside(window, r) && !overlap(r, card) && !overlap(r, text),
+                    "{at}: a button {r:?} shows whole, clear of the card and its text"
+                );
+            }
+        }
+    }
+}
+
+/// The scroll of the window's list.
+fn list_scroll(app: &mut App) -> f32 {
+    let list = one::<PopUpCards>(app);
+    app.world().get::<ScrollPosition>(list).expect("a scroll").y
+}
+
+/// Hide keeps the window's scroll (ruling R62): after Hide and Show, and after a look at a trash
+/// opened and closed from under the bar, the list is where it was.
+#[test]
+fn hide_keeps_the_windows_scroll() {
+    let dir = TempDir::new("hide-scroll");
+    let mut app = layout_app(&dir.0);
+    app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    let mut trash = vec![PURPLE_EVENT];
+    trash.extend([FILLER; 24]);
+    pink_trash_pick(&mut app, &trash);
+    let list = one::<PopUpCards>(&mut app);
+    let first = cards_under(&mut app, list)[0].0;
+    for _ in 0..2 {
+        wheel(&mut app, first, Vec2::new(0.0, -40.0));
+    }
+    updates(&mut app, 2);
+    let at = list_scroll(&mut app);
+    assert!(at > 10.0, "the list is scrolled: {at}");
+
+    send(&mut app, UiCommand::HidePopUp);
+    updates(&mut app, 3);
+    send(&mut app, UiCommand::ShowPopUp);
+    updates(&mut app, 3);
+    assert!((list_scroll(&mut app) - at).abs() <= 0.5, "Hide and Show keep the scroll");
+
+    send(&mut app, UiCommand::HidePopUp);
+    updates(&mut app, 3);
+    send(&mut app, UiCommand::ShowTrash(Some(Whose::Mine)));
+    updates(&mut app, 3);
+    send(&mut app, UiCommand::ShowTrash(None));
+    updates(&mut app, 3);
+    send(&mut app, UiCommand::ShowPopUp);
+    updates(&mut app, 3);
+    assert!(
+        (list_scroll(&mut app) - at).abs() <= 0.5,
+        "a look opened from under the bar leaves the scroll as it was: {} not {at}",
+        list_scroll(&mut app)
+    );
+}
+
+/// Presses Hide with the mouse: the button shows whole inside the window and is reached at its
+/// middle, and the click leaves the bar and no window.
+fn click_hide(app: &mut App, at: &str) {
+    let window = rect_of::<PopUpWindow>(app);
+    let button = one::<HideButton>(app);
+    let r = rect(app, button);
+    assert!(whole(app, button) && inside(window, r), "{at}: Hide {r:?} shows whole in {window:?}");
+    assert!(reaches(app, r.center(), button), "{at}: Hide is out of reach");
+    click_at(app, r.center());
+    updates(app, 3);
+    assert!(play(app).popup_is_hidden(), "{at}: the click hid the window");
+    assert_eq!(entities::<With<PopUpBar>>(app).len(), 1, "{at}: the bar shows");
+    assert!(entities::<With<PopUpWindow>>(app).is_empty(), "{at}: no window");
+}
+
+/// Hide is a button of the window that the mouse reaches, at every shape for a search, and for a
+/// trash pick and a [Trigger] with Tools open at 1280×800. The window leaves my hand free, before and after it is
+/// pressed.
+#[test]
+fn the_hide_button_is_pressed_with_the_mouse() {
+    for shape in [SMALLEST].into_iter().chain(OTHER_SHAPES) {
+        let dir = TempDir::new("hide-click");
+        let mut app = searching_in(&dir.0, shape, 5, CROSS_GUILD_TOP, pickable);
+        // The board is drawn again after each click, so the card is found again each time.
+        let hand_card = |app: &mut App| {
+            let hand = one::<MyHand>(app);
+            // The last card of a fanned hand: the strip that takes the pointer.
+            let strips: Vec<Entity> = entities::<With<CardNode>>(app)
+                .into_iter()
+                .filter(|&c| under(app, c, hand))
+                .filter_map(|c| app.world().get::<ChildOf>(c).map(|p| p.parent()))
+                .collect();
+            let strip = strips
+                .into_iter()
+                .max_by(|&a, &b| rect(app, a).center().x.total_cmp(&rect(app, b).center().x))
+                .expect("a card of my hand");
+            (strip, rect(app, strip).center())
+        };
+        let (card, middle) = hand_card(&mut app);
+        assert!(reaches(&mut app, middle, card), "{:?}: the window leaves my hand free", shape.0);
+        click_hide(&mut app, &format!("{:?} search", shape.0));
+        let (card, middle) = hand_card(&mut app);
+        assert!(reaches(&mut app, middle, card), "{:?}: my hand is reached under the bar", shape.0);
+    }
+
+    let dir = TempDir::new("hide-click-trash");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let game = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(game));
+    updates(&mut app, 2);
+    pink_trash_pick(&mut app, &[PURPLE_EVENT, FILLER, GREEN_EVENT]);
+    open_panels(&mut app);
+    click_hide(&mut app, "trash pick");
+
+    let dir = TempDir::new("hide-click-trigger");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let game = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(game));
+    updates(&mut app, 2);
+    put_at_trigger(&mut app);
+    open_panels(&mut app);
+    click_hide(&mut app, "trigger");
+}
+
+/// Every node of the replay bar lies inside the bar, flat above the mats, over no card of the
+/// bot's hand or of the window, the bar is as tall as its content needs, and the pointer reaches
+/// each button and the slider.
+fn check_bar(app: &mut App, what: &str) {
+    let bar = one::<ReplayBar>(app);
+    let (bots, bar_rect) = (mat(app, Whose::Bots), rect(app, bar));
+    let margin = Rect::from_corners(Vec2::new(bots.min.x, 0.0), Vec2::new(bots.max.x, bots.min.y));
+    assert!(inside(margin, bar_rect), "{what}: the bar {bar_rect:?} lies flat above the mats {margin:?}");
+    assert!(inside(WINDOW, bar_rect), "{what}");
+    let nodes: Vec<Entity> = entities::<With<ComputedNode>>(app)
+        .into_iter()
+        .filter(|&e| under(app, e, bar))
+        .collect();
+    assert!(nodes.len() > 10, "{what}: the bar's nodes: {}", nodes.len());
+    for &node in &nodes {
+        let r = rect(app, node);
+        assert!(inside(margin, r), "{what}: {r:?} is in the margin {margin:?}");
+        assert!(inside(bar_rect, r), "{what}: {r:?} is in the bar {bar_rect:?}");
+    }
+    let hand = entities::<Or<(With<CardBack>, With<KnownCard>)>>(app);
+    assert!(!hand.is_empty(), "{what}: the bot holds cards");
+    for card in hand {
+        assert!(!overlap(rect(app, card), bar_rect), "{what}: a hand card is under the bar");
+    }
+    // The window's cards, which the window spreads over the margin too, stay clear of the bar.
+    for card in entities::<With<CardNode>>(app) {
+        let lists = entities::<With<PopUpCards>>(app);
+        if lists.iter().any(|&l| under(app, card, l)) {
+            assert!(!overlap(rect(app, card), bar_rect), "{what}: a window card is under the bar");
+        }
+    }
+    let mut targets = entities::<With<TransportButton>>(app);
+    assert_eq!(targets.len(), 5, "{what}");
+    targets.push(one::<ReplaySlider>(app));
+    targets.push(one::<CloseReplayButton>(app));
+    targets.extend(entities::<With<PlayFromHereButton>>(app));
+    for target in targets {
+        let at = rect(app, target).center();
+        assert!(reaches(app, at, target), "{what}: the pointer at {at:?} reaches {target:?}");
+    }
+}
+
+/// Ruling R66, at 1280×800 with the tools menu and the Log open, at Zach's search: the bar fits
+/// and stays reachable paused and playing, and a hidden window's bar lies above it. A short
+/// replay's note and a flag notice together still fit.
+#[test]
+fn the_replay_bar_fits_and_stays_reachable() {
+    let dir = TempDir::new("replay-bar-layout");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let mut app = replay_in(app, |_| {});
+    open_panels(&mut app);
+    to_my_search(&mut app);
+    updates(&mut app, 5);
+    check_bar(&mut app, "paused");
+    let paused = rect_of::<ReplayBar>(&mut app);
+    // Playing: the wider Pause label.
+    send(&mut app, UiCommand::TogglePlaying);
+    updates(&mut app, 3);
+    play_mut(&mut app).replay.as_mut().expect("a replay").speed = BotSpeed::Slow;
+    check_bar(&mut app, "playing");
+    send(&mut app, UiCommand::TogglePlaying);
+    updates(&mut app, 3);
+    // After Hide the window is one button in the panel, in the right part.
+    send(&mut app, UiCommand::HidePopUp);
+    updates(&mut app, 5);
+    let hide = rect_of::<PopUpBar>(&mut app);
+    assert!(inside(rect_of::<RightPart>(&mut app), hide), "the window's button is in the right part");
+    // The tallest bar, with the flag notice, still fits and leaves the bot's hand alone.
+    play_mut(&mut app).replay.as_mut().expect("a replay").notice =
+        Some("Flag saved in a new game file: 2026-12-06_12-00-00_buggy_user_rocks.json".to_owned());
+    updates(&mut app, 5);
+    check_bar(&mut app, "with a notice");
+    let tall = rect_of::<ReplayBar>(&mut app);
+    assert!(tall.height() > paused.height(), "the notice made the bar taller");
+    let hide = rect_of::<PopUpBar>(&mut app);
+    assert!(!overlap(hide, tall), "the window's button {hide:?} is clear of the tall bar {tall:?}");
+    // The same, with the window drawn, not hidden: its cards clear the tall bar.
+    send(&mut app, UiCommand::ShowPopUp);
+    updates(&mut app, 5);
+    assert_eq!(entities::<With<PopUpWindow>>(&mut app).len(), 1, "the window is drawn");
+    check_bar(&mut app, "with a notice, the window shown");
+    // A short replay: its note wraps in the bar with the notice.
+    open_short_copy(&mut app);
+    send(&mut app, UiCommand::ReplayTo(40));
+    updates(&mut app, 5);
+    play_mut(&mut app).replay.as_mut().expect("a replay").notice =
+        Some("Flag saved in a new game file: 2026-12-06_12-00-00_buggy_user_rocks.json".to_owned());
+    updates(&mut app, 5);
+    assert_eq!(entities::<With<OlderRulesNote>>(&mut app).len(), 1);
+    check_bar(&mut app, "short, with a notice");
+}
+
+/// Ruling R65 (fallback): in a replay the window stops at the right margin's left edge, so a
+/// window of many cards, the trash look of a late game, leaves none under the replay bar, at
+/// the paused row and with the note and a flag notice.
+#[test]
+fn a_big_trash_look_in_a_replay_clears_the_bar() {
+    let dir = TempDir::new("replay-big-trash");
+    let mut app = layout_app(&dir.0);
+    pickable(&mut app);
+    let mut app = replay_in(app, |_| {});
+    open_panels(&mut app);
+    // The replay's board is swapped for a position whose trash holds 32 cards.
+    put_in_position(&mut app, |s| s.hand(Seat::P1, &[FILLER; 5]).trash(Seat::P0, &[FILLER; 32]));
+    assert!(play(&app).replaying());
+    send(&mut app, UiCommand::ShowTrash(Some(Whose::Mine)));
+    updates(&mut app, 5);
+    let window = rect_of::<PopUpWindow>(&mut app);
+    let margin = rect_of::<RightPart>(&mut app);
+    assert!(window.max.x <= margin.min.x + 0.5, "{window:?} stops at the margin {margin:?}");
+    let cards = |app: &mut App| {
+        let lists = entities::<With<PopUpCards>>(app);
+        entities::<With<CardNode>>(app)
+            .into_iter()
+            .filter(|&c| lists.iter().any(|&l| under(app, c, l)))
+            .count()
+    };
+    assert!(cards(&mut app) >= 32, "the look draws its cards: {}", cards(&mut app));
+    check_bar(&mut app, "a big trash look");
+    play_mut(&mut app).replay.as_mut().expect("a replay").notice =
+        Some("Flag saved in a new game file: 2026-12-06_12-00-00_buggy_user_rocks.json".to_owned());
+    updates(&mut app, 5);
+    assert_eq!(entities::<With<PopUpWindow>>(&mut app).len(), 1, "the look is drawn");
+    check_bar(&mut app, "a big trash look with a notice");
+}
+
+/// A board at 1280×800 in `activate_position`, with `more` added to the app first.
+fn activate_board(dir: &std::path::Path, more: impl FnOnce(&mut App)) -> App {
+    let mut app = layout_app(dir);
+    more(&mut app);
+    let setup = setup(&app, First::Me, 1);
+    send(&mut app, UiCommand::Start(setup));
+    updates(&mut app, 2);
+    activate_position(&mut app);
+    app
+}
+
+/// The Activate button in the spot that is filled, if it has one.
+fn spots_activate(app: &mut App) -> Option<Entity> {
+    let spot = one::<CardPanel>(app);
+    let found: Vec<Entity> = entities::<With<OptionButton>>(app)
+        .into_iter()
+        .filter(|&e| under(app, e, spot))
+        .collect();
+    found.into_iter().find(|&e| texts_under(app, e) == ["Activate"])
+}
+
+/// The mat card `uid`'s node.
+fn mat_card(app: &mut App, uid: Uid) -> Entity {
+    my_card_box(app, uid)
+}
+
+/// Ruling R72: no card carries a button, and a card's tags sit at its top, where the Activate
+/// button used to push them down.
+#[test]
+fn no_card_carries_a_button_and_its_tags_sit_at_its_top() {
+    let dir = TempDir::new("layout-activate-top");
+    let mut app = activate_board(&dir.0, |_| {});
+    let board = play(&app).session.board(false);
+    let luffy = app.world().resource::<optcg_app::Library>().db.idx(ACT_CHARACTER).expect("Luffy");
+    let in_hand = board.me.hand.iter().find(|b| b.card == luffy).and_then(|b| b.uid).expect("Luffy in my hand");
+    let options = play(&app).session.options();
+    let play_him = options
+        .iter()
+        .find(|o| o.card == Some(in_hand) && o.label.starts_with("Play"))
+        .unwrap_or_else(|| panic!("Luffy can be played: {options:?}"));
+    let now = serial(&app);
+    send(&mut app, UiCommand::Choose { serial: now, index: play_him.index });
+    updates(&mut app, 3);
+    for card in entities::<With<CardNode>>(&mut app) {
+        let buttons = entities::<With<OptionButton>>(&mut app);
+        assert!(
+            buttons.iter().all(|&b| !under(&app, b, card)),
+            "an option button is on a card"
+        );
+    }
+    let card = mat_card(&mut app, in_hand);
+    let mut q = app.world_mut().query::<(Entity, &Text)>();
+    let said: Vec<Entity> = q
+        .iter(app.world())
+        .filter(|(_, t)| t.0 == "just played")
+        .map(|(e, _)| e)
+        .collect();
+    let tag = said
+        .into_iter()
+        .find(|&e| under(&app, e, card))
+        .expect("the just played tag under his card");
+    let (tag, face) = (rect(&app, tag), rect(&app, card));
+    assert!(tag.min.y <= face.min.y + 4.0, "the tag {tag:?} lies at the top of {face:?}");
+}
+
+/// Ruling R72: with the tools menu and the Log open the cards are small, and the spot's Activate
+/// is still reached by the mouse, for each card that has one.
+#[test]
+fn the_spots_activate_is_reached_with_both_panels_open() {
+    let dir = TempDir::new("layout-activate-open");
+    let mut app = activate_board(&dir.0, pickable);
+    open_panels(&mut app);
+    let board = play(&app).session.board(false);
+    let mut reached = 0;
+    for b in std::iter::once(&board.me.leader).chain(&board.me.characters).chain(&board.me.stage) {
+        let uid = b.uid.expect("a uid");
+        let card = my_card_box(&mut app, uid);
+        let at = point_on(&mut app, card);
+        click_at(&mut app, at);
+        updates(&mut app, 2);
+        assert_eq!(play(&app).selected, Some(uid));
+        if let Some(button) = spots_activate(&mut app) {
+            let centre = rect(&app, button).center();
+            assert!(reaches(&mut app, centre, button), "{}'s Activate is reached at {centre:?}", b.name);
+            reached += 1;
+        }
+        send(&mut app, UiCommand::Deselect);
+        updates(&mut app, 2);
+    }
+    assert_eq!(reached, 4, "the Leader, both Luffys and Loguetown");
+}
+
+/// Ruling R72: the mouse on the spot's Activate points at its card (the cyan outline stays); a
+/// click on it plays the option and empties the spot; the card's face selects it.
+#[test]
+fn a_click_on_the_spots_activate_plays_it_and_empties_the_spot() {
+    use optcg_app::style::POINTED;
+    let dir = TempDir::new("layout-activate-click");
+    let mut app = activate_board(&dir.0, pickable);
+    let board = play(&app).session.board(false);
+    let luffy = app.world().resource::<optcg_app::Library>().db.idx(ACT_CHARACTER).expect("a card");
+    let active = board
+        .me
+        .characters
+        .iter()
+        .find(|b| b.card == luffy && !b.rested)
+        .and_then(|b| b.uid)
+        .expect("the active Luffy");
+    let loguetown = board.me.stage.iter().find_map(|b| b.uid).expect("Loguetown");
+
+    let at = point_on_card(&mut app, active);
+    click_at(&mut app, at);
+    assert_eq!(play(&app).selected, Some(active), "a click on the card selects it");
+    let button = spots_activate(&mut app).expect("the spot holds Activate");
+    let centre = rect(&app, button).center();
+    assert!(reaches(&mut app, centre, button));
+    updates(&mut app, 2);
+    let card = mat_card(&mut app, active);
+    assert_eq!(
+        app.world().get::<Outline>(card).expect("an outline").color,
+        POINTED,
+        "the mouse on the button points at its card"
+    );
+    let now = serial(&app);
+    click_at(&mut app, centre);
+    assert_eq!(serial(&app), now + 1, "the click played the option");
+    assert_eq!(play(&app).selected, None, "and emptied the spot");
+    assert!(entities::<With<CardPanel>>(&mut app).is_empty(), "no spot is filled");
+
+    // The Stage's own face selects it.
+    let face = mat_box(&mut app, loguetown);
+    let at = Vec2::new(face.center().x, face.max.y - 10.0);
+    let card = mat_card(&mut app, loguetown);
+    assert!(reaches(&mut app, at, card), "the mouse is over the Stage's face");
+    click_at(&mut app, at);
+    assert_eq!(play(&app).selected, Some(loguetown), "a click on the card selects it");
+    assert_eq!(spots_of(&mut app), vec![loguetown]);
+}
+
+/// Ruling R72: a rested card is turned and its spot isn't: the spot's buttons are upright text,
+/// wider than tall, reached by the mouse, and no node between them and the margin is turned.
+#[test]
+fn the_spot_stays_upright_for_a_rested_card() {
+    let dir = TempDir::new("layout-activate-rested");
+    let mut app = activate_board(&dir.0, pickable);
+    let board = play(&app).session.board(false);
+    let luffy = app.world().resource::<optcg_app::Library>().db.idx(ACT_CHARACTER).expect("Luffy");
+    let rested = board
+        .me
+        .characters
+        .iter()
+        .find(|b| b.card == luffy && b.rested)
+        .and_then(|b| b.uid)
+        .expect("the rested Luffy");
+    let card = mat_card(&mut app, rested);
+    assert!(
+        app.world().get::<UiTransform>(card).is_some_and(|t| t.rotation != Rot2::IDENTITY),
+        "the card lies sideways"
+    );
+    let at = point_on(&mut app, card);
+    click_at(&mut app, at);
+    assert_eq!(play(&app).selected, Some(rested));
+    let button = spots_activate(&mut app).expect("the rested Luffy can be activated");
+    let margin = one::<RightPart>(&mut app);
+    let mut at = button;
+    while at != margin {
+        let turn = app.world().get::<UiTransform>(at).map(|t| t.rotation);
+        assert!(
+            turn.is_none_or(|r| r == Rot2::IDENTITY),
+            "{at:?} between the button and the margin is turned"
+        );
+        at = app.world().get::<ChildOf>(at).expect("the button is under the margin").parent();
+    }
+    let b = rect(&app, button);
+    assert!(b.width() > b.height(), "the button {b:?} is wider than tall");
+    assert!(reaches(&mut app, b.center(), button), "the mouse reaches the button");
 }

@@ -543,6 +543,69 @@ fn reveals_that_are_not_of_a_card_going_to_hand_write_no_line() {
     assert_eq!(after[1], [known(&[]), known(&[])]);
 }
 
+/// The sim logs "Reveal and Draw X" after the record of X going to the hand, and the tracker links
+/// the text to the last hand entry of X within 3 records, whatever the seat. Written before the
+/// draw, in a mirror match it would link to the other seat's earlier copy of X.
+#[test]
+fn reveal_and_draw_text_follows_the_draw_record() {
+    let saved = saved_games().iter().find(|g| g.id == 1000006).expect("game");
+    let mut g = game_at(1000006, 2);
+    let mut seq = 126;
+    let mut engine_lines = Vec::new();
+    for mi in [2usize, 3] {
+        let m = &saved.moves[mi];
+        let v = &m["actions"][m["chosen"].as_u64().unwrap() as usize];
+        let a = from_sim_action(&g, v).expect("translates");
+        let events = g.apply(&a).expect("the recorded move");
+        engine_lines.extend(log_lines(&g, &events, &mut seq));
+    }
+    let sim_lines: Vec<String> = [3usize, 4].iter().flat_map(|&i| recorded_lines(&saved.moves[i])).collect();
+    let after_draw = |lines: &[String]| {
+        let text = lines.iter().position(|l| l.contains("Reveal and Draw")).expect("the reveal text");
+        let card = lines[text].split("link=\"").nth(2).and_then(|s| s.split('"').next()).expect("the drawn card");
+        let draw = lines
+            .iter()
+            .position(|l| {
+                let f = fields(l);
+                f.len() >= 13 && f[3] == card && f[6] == "1" && f[4] != "1"
+            })
+            .expect("the record of the card going to hand");
+        draw < text
+    };
+    assert!(after_draw(&sim_lines), "the sim's own order: {sim_lines:?}");
+    assert!(after_draw(&engine_lines), "the engine's order: {engine_lines:?}");
+}
+
+/// Characters whose power changes in the same move (the cards an effect trashes make them grow) get
+/// their records after the reveal's text, as in the sim: three of them in between, and the tracker
+/// no longer links the text to its draw (recording 1.46b/176, decision 206).
+#[test]
+fn nothing_comes_between_a_revealed_draw_and_its_text() {
+    let saved = saved_games().iter().find(|g| g.id == 1000006).expect("game");
+    let mut g = game_at(1000006, 2);
+    // Both Leaders stood the other way when the lines were last written: their records are due now.
+    let mut was = saved.state(2).clone();
+    for p in was["players"].as_array_mut().expect("two players") {
+        let rested = p["leader"]["rested"].as_bool().expect("rested");
+        p["leader"]["rested"] = (!rested).into();
+    }
+    let mut memory = LogMemory::new(&import_table(db(), &was, saved.first, 1).expect("the table imports"));
+    let mut events = Vec::new();
+    // Only the second move, the one that takes the card, is written.
+    for mi in [2usize, 3] {
+        let m = &saved.moves[mi];
+        let v = &m["actions"][m["chosen"].as_u64().unwrap() as usize];
+        let a = from_sim_action(&g, v).expect("translates");
+        events = g.apply(&a).expect("the recorded move");
+    }
+    let lines = log_lines_tracked(&g, &events, &mut 126, &mut memory);
+    let due = lines.iter().filter(|l| fields(l).get(4) == Some(&"8")).count();
+    assert_eq!(due, 2, "a record for each Leader: {lines:?}");
+    let text = lines.iter().position(|l| l.contains("Reveal and Draw")).expect("the reveal text");
+    let draw = fields(&lines[text - 1]);
+    assert!(draw.len() >= 13 && draw[6] == "1" && draw[4] != "1", "the draw comes right before: {lines:?}");
+}
+
 /// A card an effect shows from the look list while it is still on the deck (a deploy-swap look) is
 /// not going to hand, so no "Reveal and Draw" line may say it is.
 #[test]
@@ -689,4 +752,15 @@ fn top_deck_reveal_line_follows_the_reveal_setting() {
     );
     assert!(revealing.iter().any(|l| l.starts_with("RZ1|")), "the deck record: {revealing:?}");
     assert_eq!(lines("OP09-056"), Vec::<String>::new());
+}
+
+/// The hold on a cost change until the draws are written (the sim writes OP12-043 Kuzan's +1 right after the draw that
+/// brings the hand to 5) is for cards whose own passive counts the hand, and for no other card.
+#[test]
+fn only_a_card_whose_passive_counts_the_hand_has_its_cost_change_held_for_the_draw() {
+    let db = optcg_cards::testing::set_db("1.46b");
+    let def = |id: &str| db.def(db.idx(id).expect("the card"));
+    assert!(optcg_simfmt::log::cost_follows_the_hand(def("OP12-043")), "Kuzan: 5 or more cards in the hand");
+    assert!(!optcg_simfmt::log::cost_follows_the_hand(def("OP02-060")), "a card with no such passive");
+    assert!(!optcg_simfmt::log::cost_follows_the_hand(def("OP09-068")), "Chopper's effects don't count the hand");
 }

@@ -3,7 +3,6 @@ use optcg_cards::CardKind;
 use crate::actions::{Action, Decision};
 use crate::events::Event;
 use crate::ids::{Uid, ZoneKind};
-use crate::knowledge::Knowledge;
 use crate::phase::{Phase, Step};
 use crate::state::{Game, Place};
 
@@ -75,34 +74,31 @@ impl Game {
         let seat = self.card(uid).owner;
         let cost = self.cost_of(uid);
         if cost > 0 {
-            let don = &mut self.don[seat.index()];
-            don.active -= cost;
-            don.rested += cost;
+            self.rest_active_don(seat, cost);
             ev.push(Event::DonRested { seat, n: cost });
         }
         if self.db.def(self.card(uid).card).kind != CardKind::Stage
             && self.zone_uids(seat, ZoneKind::Characters).len() >= FIELD_CHARACTERS
         {
             // CR 3-7-6-1: reveal the card to play and trash a Character first.
-            self.card_mut(uid).known = [Knowledge::FULL; 2];
-            ev.push(Event::Revealed { uid });
+            self.show_hand_cards(&[uid], ev);
             self.step = Step::DeploySwap { card: uid };
         } else {
-            self.play_card(uid, ev);
+            self.play_card(uid, false, ev);
         }
     }
 
     /// Plays a paid-for card with room for it, from any area. CR 3-8-5-1: a Stage already there
-    /// is trashed first; there is nothing to choose.
-    pub(crate) fn play_card(&mut self, uid: Uid, ev: &mut Vec<Event>) {
+    /// is trashed first; there is nothing to choose. A Character comes in rested when `rested`.
+    pub(crate) fn play_card(&mut self, uid: Uid, rested: bool, ev: &mut Vec<Event>) {
         let seat = self.card(uid).owner;
         if self.db.def(self.card(uid).card).kind == CardKind::Stage {
             if let Some(&old) = self.zone_uids(seat, ZoneKind::Stage).first() {
                 self.trash_from_field(old, ev);
             }
-            self.enter_play(uid, ZoneKind::Stage, ev);
+            self.enter_play(uid, ZoneKind::Stage, false, ev);
         } else {
-            self.enter_play(uid, ZoneKind::Characters, ev);
+            self.enter_play(uid, ZoneKind::Characters, rested, ev);
         }
     }
 
@@ -110,23 +106,33 @@ impl Game {
     /// applies to it.
     pub(super) fn finish_deploy_swap(&mut self, card: Uid, pick: Uid, ev: &mut Vec<Event>) {
         self.trash_from_field(pick, ev);
-        self.enter_play(card, ZoneKind::Characters, ev);
+        self.enter_play(card, ZoneKind::Characters, false, ev);
         self.step = Step::Main;
     }
 
     /// CR 6-5-5-1: 1 active DON!! goes under a Leader or Character.
     pub(super) fn attach_don(&mut self, uid: Uid, ev: &mut Vec<Event>) {
         let seat = self.card(uid).owner;
-        self.don[seat.index()].active -= 1;
+        self.give_active_don(seat);
         self.card_mut(uid).don += 1;
         ev.push(Event::DonAttached { target: uid, n: 1 });
     }
 
-    /// CR 3-7-4, 3-7-5: played cards enter active, and a Character can't attack that turn. Its
-    /// [On Play] effects wait to resolve.
-    fn enter_play(&mut self, uid: Uid, to: ZoneKind, ev: &mut Vec<Event>) {
-        let from = self.move_card(uid, to, Place::Last);
-        self.card_mut(uid).sick = to == ZoneKind::Characters;
+    /// CR 3-7-4, 3-7-5: played cards enter active, unless an effect plays a Character rested (it is
+    /// rested when its [On Play] conditions are read, as in the sim), and a Character can't attack
+    /// that turn. Its [On Play] effects wait to resolve.
+    fn enter_play(&mut self, uid: Uid, to: ZoneKind, rested: bool, ev: &mut Vec<Event>) {
+        // A [Trigger] card is in no area while it resolves (CR 10-1-5-3) and comes from Life.
+        let from = if self.zone_of_opt(uid).is_none() {
+            self.land(uid, to, Place::Last);
+            ZoneKind::Life
+        } else {
+            self.move_card(uid, to, Place::Last)
+        };
+        let played = self.card_mut(uid);
+        played.sick = to == ZoneKind::Characters;
+        played.first_turn = played.sick;
+        played.rested = rested && to == ZoneKind::Characters;
         ev.push(Event::Played { uid, from });
         self.queue_on_play(uid);
     }

@@ -55,7 +55,7 @@
   - Rocks's moves from them never reach PPO; Zach's moves still feed Buggy and the you bot.
 - **Scope:** Rocks only. Buggy, Luffy and Robin get no look-ahead.
 - **Bugs:** fix them test-first. Ignore OP18 games.
-- **Commands** run from `/Users/zachstallbohm/Work/optcg-ai/python`.
+- **Commands** run from `~/Work/optcg-ai/python`.
   - Full suite: `uv run pytest -q`. It excludes sim tests.
   - Sim suite: `uv run pytest -m sim -q`.
 
@@ -704,7 +704,7 @@ def test_no_checkpoint_option_keeps_todays_behavior(tmp_path): ...
 - [ ] **Step 2: Run them to see them fail**
   - Run: `uv run pytest tests/test_play.py -q`
   - Expected: the new tests FAIL
-- [ ] **Step 3: Implement**, and add this line to the `scripts/play.sh` usage comment: `scripts/play.sh --run rocks_v3 --checkpoint /Users/zachstallbohm/Work/optcg-ai/runs/rocks_v3/checkpoints/rocks@600.pt`
+- [ ] **Step 3: Implement**, and add this line to the `scripts/play.sh` usage comment: `scripts/play.sh --run rocks_v3 --checkpoint ~/Work/optcg-ai/runs/rocks_v3/checkpoints/rocks@600.pt`
 - [ ] **Step 4: Run the full suite**
   - Run: `uv run pytest -q`
   - Expected: all pass
@@ -774,7 +774,7 @@ def test_the_reference_refuses_while_a_sim_runs(monkeypatch): ...
   - Expected: all pass
 
 **End of Phase A.**
-- Look for the E3 wheel: `ls /Users/zachstallbohm/Work/optcg-ai/engine/target/wheels/optcg_engine-*.whl`. If it's missing, E3 isn't built yet.
+- Look for the E3 wheel: `ls ~/Work/optcg-ai/engine/target/wheels/optcg_engine-*.whl`. If it's missing, E3 isn't built yet.
 - In that case, write "Phase A complete, waiting on E3" in the ledger and report to Zach, giving the Rust session's status from the "Linked sessions" note or its last message.
 
 ---
@@ -801,7 +801,7 @@ def test_the_reference_refuses_while_a_sim_runs(monkeypatch): ...
   - `TableRefused`: an effect resolving, shared by `restart` and `from_sim_table`
   - `IllegalMove`
 
-**Installing it.** E3 comes as a wheel in `engine/target/wheels/`. Install it with `uv pip install /Users/zachstallbohm/Work/optcg-ai/engine/target/wheels/optcg_engine-<version>.whl`; this is a local file, not a download.
+**Installing it.** E3 comes as a wheel in `engine/target/wheels/`. Install it with `uv pip install ~/Work/optcg-ai/engine/target/wheels/optcg_engine-<version>.whl`; this is a local file, not a download.
 - A plain `uv sync` removes it, so reinstall the wheel after any `uv sync`.
 - Never add it to `pyproject.toml`: a path source would make uv fetch maturin from PyPI.
 
@@ -1029,20 +1029,20 @@ Before each run:
 - [ ] **Step 1: The engine baseline.** Plain Rocks@600 greedy, 1,000 games each against hunter_v2@150 sampling and against buggy_user@600 sampling.
 
 ```bash
-uv run python -m optcg_ai.engine_games --a net:/Users/zachstallbohm/Work/optcg-ai/runs/rocks_v3/checkpoints/rocks@600.pt:rocks:greedy --b net:/Users/zachstallbohm/Work/optcg-ai/runs/hunter_v2/checkpoints/buggy_user@150.pt:buggy_user --games 1000 --seed 1 --out /Users/zachstallbohm/Work/optcg-ai/runs/lookahead/engine/baseline_hunter --procs 4
+uv run python -m optcg_ai.engine_games --a net:~/Work/optcg-ai/runs/rocks_v3/checkpoints/rocks@600.pt:rocks:greedy --b net:~/Work/optcg-ai/runs/hunter_v2/checkpoints/buggy_user@150.pt:buggy_user --games 1000 --seed 1 --out ~/Work/optcg-ai/runs/lookahead/engine/baseline_hunter --procs 4
 ```
 
   - Run it again with `buggy_user@600` and `--out .../baseline_buggy`.
   - Expected: 1,000 lines in each `results.jsonl`.
 - [ ] **Step 2: The sim reference.**
   - Run `pgrep -f OPTCGSim`; it should print nothing. Tell the Rust session, and run the sim suite: `uv run pytest -m sim -q` (expected: all pass).
-  - Then run: `uv run python -m optcg_ai.sim_reference --games 1000 --out /Users/zachstallbohm/Work/optcg-ai/runs/lookahead/sim_reference.json`
+  - Then run: `uv run python -m optcg_ai.sim_reference --games 1000 --out ~/Work/optcg-ai/runs/lookahead/sim_reference.json`
   - Tell the Rust session when the sim is free.
   - Expected: both matchups have `n` of about 1,000.
 - [ ] **Step 3: The agreement gate.** `agree()` for each matchup: the opponent's win rate on the engine against the sim.
   - If either disagrees, stop and bring both numbers and the SE to Zach. Phase C goes no further.
 - [ ] **Step 4: The leaf check and the knobs.**
-  - Run `leaf_check(games=200, every=5, worlds=8, seed=2, out=.../reports/leaf.json)`, then `knobs_from`.
+  - Run `leaf_check(games=200, every=5, worlds=8, seed=2, out=~/Work/optcg-ai/runs/lookahead/leaf)` (a new, empty directory: world rows are appended as they are measured, the summary written at the end), then `knobs_from`.
   - Write a ledger line for each knob that changes, naming the number behind it.
 - [ ] **Step 5: The speed figure.**
   - Run `speed(games=20, passes=128, seed=3)`.
@@ -1123,7 +1123,7 @@ def test_the_report_counts_fallbacks_and_restarts(tmp_path): ...
 - [ ] **Step 6: Tell Zach it's on**, with the command:
 
 ```bash
-scripts/play.sh --run rocks_v3 --checkpoint /Users/zachstallbohm/Work/optcg-ai/runs/rocks_v3/checkpoints/rocks@600.pt
+scripts/play.sh --run rocks_v3 --checkpoint ~/Work/optcg-ai/runs/rocks_v3/checkpoints/rocks@600.pt
 ```
 
 ---

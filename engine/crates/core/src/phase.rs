@@ -15,11 +15,13 @@ pub enum Phase {
     /// Declared for the sim's name list only. The sim's "equal DON!!" end-of-turn state is not
     /// implemented in E1: no Rocks or Buggy card needs it.
     EndTurnEqualDon,
+    /// The turn player's [End of Your Turn] effects wait or resolve (sim `EndingTurn`).
+    EndingTurn,
     GameOver,
 }
 
 impl Phase {
-    pub const ALL: [Phase; 10] = [
+    pub const ALL: [Phase; 11] = [
         Phase::Mulligan,
         Phase::Main,
         Phase::AttackTarget,
@@ -29,6 +31,7 @@ impl Phase {
         Phase::LifeTrigger,
         Phase::DeploySwap,
         Phase::EndTurnEqualDon,
+        Phase::EndingTurn,
         Phase::GameOver,
     ];
 
@@ -43,6 +46,7 @@ impl Phase {
             Phase::LifeTrigger => "Life_ActivateTrigger",
             Phase::DeploySwap => "Action_SelectingDeploySwap",
             Phase::EndTurnEqualDon => "EndTurnEqualDon",
+            Phase::EndingTurn => "EndingTurn",
             Phase::GameOver => "GameOver",
         }
     }
@@ -53,7 +57,7 @@ impl Phase {
 /// [`Step::map_uids`], so a new variant doesn't compile until it says how.
 ///
 /// A battle is `AttackTarget`, `Blocker`, `Counter`, then possibly `LifeTrigger` and
-/// `TriggerResolving`. Effects resolve on top of whichever step the turn is in (see
+/// `TriggerResolving`, or `KoResolving` after a Character's K.O. Effects resolve on top of whichever step the turn is in (see
 /// `crate::effects`); the step says where the turn goes on once they are done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -99,14 +103,29 @@ pub(crate) enum Step {
         attacker: Uid,
         defender: Uid,
         card: Uid,
+        /// The attack's second damage, from [Double Attack], is still to come (CR 7-1-4-1-1-3).
+        again: bool,
     },
-    /// The revealed `card`'s [Trigger] resolves with the card in no area; then it is trashed and
-    /// the battle ends (CR 10-1-5-3).
+    /// The revealed `card`'s [Trigger] resolves with the card in no area; then it is trashed (CR
+    /// 10-1-5-3), and the battle ends, or its attacker's second damage follows, with the effects
+    /// the [Trigger] started still waiting (CR 8-6-2).
     TriggerResolving {
         attacker: Uid,
         defender: Uid,
         card: Uid,
+        again: bool,
     },
+    /// A Character was K.O.'d in battle and its [On K.O.] effects are still resolving. The battle
+    /// is over, its power boosts and counters gone (sim `ResetCombatPower` 28359), but the sim
+    /// keeps `go_Attacker` and `go_Defender` until the effects are done (`ResolveAction` 14987), and
+    /// its state is `PlayerTurn_Action`. The turn goes back to `Main` once none is left.
+    KoResolving {
+        attacker: Uid,
+        defender: Uid,
+    },
+    /// The turn player ended the turn: their [End of Your Turn] effects are queued and resolve,
+    /// and the turn ends when none is left (sim `TryToFinalizeEndTurn` 24959).
+    EndingTurn,
     Over(Outcome),
 }
 
@@ -114,7 +133,8 @@ impl Step {
     pub(crate) fn phase(self) -> Phase {
         match self {
             Step::Mulligan { .. } => Phase::Mulligan,
-            Step::Main => Phase::Main,
+            Step::Main | Step::KoResolving { .. } => Phase::Main,
+            Step::EndingTurn => Phase::EndingTurn,
             Step::DeploySwap { .. } => Phase::DeploySwap,
             Step::AttackTarget { .. } => Phase::AttackTarget,
             Step::Blocker { .. } => Phase::Blocker,
@@ -130,6 +150,7 @@ impl Step {
         match self {
             Step::Mulligan { seat } => Step::Mulligan { seat },
             Step::Main => Step::Main,
+            Step::EndingTurn => Step::EndingTurn,
             Step::DeploySwap { card } => Step::DeploySwap { card: f(card) },
             Step::AttackTarget { attacker } => Step::AttackTarget {
                 attacker: f(attacker),
@@ -150,19 +171,27 @@ impl Step {
                 attacker,
                 defender,
                 card,
+                again,
             } => Step::LifeTrigger {
                 attacker: f(attacker),
                 defender: f(defender),
                 card: f(card),
+                again,
             },
             Step::TriggerResolving {
                 attacker,
                 defender,
                 card,
+                again,
             } => Step::TriggerResolving {
                 attacker: f(attacker),
                 defender: f(defender),
                 card: f(card),
+                again,
+            },
+            Step::KoResolving { attacker, defender } => Step::KoResolving {
+                attacker: f(attacker),
+                defender: f(defender),
             },
             Step::Over(outcome) => Step::Over(outcome),
         }

@@ -79,7 +79,7 @@ fn public_options(g: &Game, s: Seat) -> Vec<crate::actions::Action> {
             let uid = match *a {
                 Action::Deploy(u) | Action::Attack(u) | Action::AttachDon(u) | Action::Pick(u) => u,
                 Action::Activate { card, .. } => card,
-                Action::Button { .. } | Action::EndTurn => return true,
+                Action::Button { .. } | Action::EndTurn | Action::PickDon(_) => return true,
             };
             g.find(uid).is_none_or(|c| c.known[s.index()].identity)
         })
@@ -337,7 +337,7 @@ fn random_real_decks_with_supported_effects() {
             if g.phase() == crate::phase::Phase::AttackTarget
                 && Seat::BOTH
                     .into_iter()
-                    .any(|s| g.only_attackable_name(s).is_some())
+                    .any(|s| !g.only_attackable_names(s).is_empty())
             {
                 locked += 1;
             }
@@ -379,4 +379,83 @@ fn random_real_decks_with_supported_effects() {
          prompts {replacements}, moves waiting {saved}, John locks {locked}, rush attacks \
          {rushed}, longest game {longest} decisions"
     );
+}
+
+/// As `public_options`, keeping a pick only when `s` also knows where the card is: a card at the
+/// bottom of a deck in an order `s` didn't see is known by name, and a seat's copy re-deals it among
+/// the places it might hold.
+fn located_options(g: &Game, s: Seat) -> Vec<crate::actions::Action> {
+    use crate::actions::Action;
+    public_options(g, s)
+        .into_iter()
+        .filter(|a| match *a {
+            Action::Pick(u) => g.find(u).is_none_or(|c| c.known[s.index()].position),
+            _ => true,
+        })
+        .collect()
+}
+
+/// Whole random games of the decks `PIECES_DECKS` names (separated by `:`), from the card dump
+/// `PIECES_DUMP` (default `data/1.45b/cards.jsonl`), every card playing as itself and no deck
+/// checked. Without them it does nothing. Each move is accepted, the table's invariants hold after
+/// it, and each seat's copy keeps its own choice and the public options. `PIECES_GAMES` games, 40
+/// by default, each ending within 3,000 decisions.
+#[test]
+fn random_games_of_the_listed_decks_keep_the_invariants() {
+    use optcg_cards::{CardDb, parse_deck};
+
+    const MAX_DECISIONS: usize = 3_000;
+    let dump = std::env::var_os("PIECES_DUMP")
+        .map_or_else(|| repo_path("data/1.45b/cards.jsonl"), std::path::PathBuf::from);
+    let paths: Vec<_> = std::env::var("PIECES_DECKS")
+        .map(|v| v.split(':').filter(|p| !p.is_empty()).map(std::path::PathBuf::from).collect())
+        .unwrap_or_default();
+    if !dump.exists() || paths.len() < 2 {
+        eprintln!("skipped: PIECES_DECKS or the dump is missing");
+        return;
+    }
+    let games: u64 = std::env::var("PIECES_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    let db = std::sync::Arc::new(
+        CardDb::load(&dump, &repo_path("data/card_text.jsonl")).expect("the card dump loads"),
+    );
+    let decks: Vec<_> = paths
+        .iter()
+        .map(|p| parse_deck(&std::fs::read_to_string(p).expect("a deck file reads"), &db).expect("a deck"))
+        .collect();
+    let mut longest = 0;
+    for seed in 0..games {
+        let pair = if seed % 2 == 0 {
+            [decks[0].clone(), decks[1].clone()]
+        } else {
+            [decks[1].clone(), decks[0].clone()]
+        };
+        let first = if seed % 3 == 0 { Seat::P1 } else { Seat::P0 };
+        let mut g = new_game_unchecked(db.clone(), pair, first, seed);
+        let mut rng = Rng::new(seed + 31);
+        let mut decisions = 0;
+        while g.outcome().is_none() {
+            assert!(decisions < MAX_DECISIONS, "seed {seed}: no outcome");
+            decisions += 1;
+            for s in Seat::BOTH {
+                let copy = g.seat_copy(s, seed * 7_919 + decisions as u64);
+                copy.assert_invariants();
+                assert_eq!(
+                    located_options(&copy, s),
+                    located_options(&g, s),
+                    "seed {seed} {s:?} decision {decisions}"
+                );
+                if g.decision().actor == s {
+                    assert_eq!(copy.decision(), g.decision(), "seed {seed} {s:?}");
+                }
+            }
+            let opts = g.decision().options.clone();
+            let a = opts[rng.below(opts.len() as u32) as usize];
+            assert!(g.why_not(&a).is_none(), "seed {seed}: {a:?} is offered");
+            g.apply(&a)
+                .unwrap_or_else(|e| panic!("seed {seed}: {a:?} was offered but refused: {e}"));
+            g.assert_invariants();
+        }
+        longest = longest.max(decisions);
+    }
+    println!("{games} games, longest {longest} decisions");
 }

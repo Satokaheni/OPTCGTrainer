@@ -7,7 +7,7 @@ import pytest
 from optcg_ai.lookahead.agent import Choice, DecisionContext, LookaheadAgent, LookaheadConfig
 from optcg_ai.lookahead.flat import FlatConfig
 from optcg_ai.protocol import Decision
-from tests.lookahead.toy import ToyGame, ToyPlayers, ToyTracker
+from tests.lookahead.toy import ToyGame, ToyPlayers, ToyTracker, toy_key
 
 INFO_KEYS = {"net_pick", "pick", "candidates", "seconds", "passes", "lethal", "fallback", "forced",
              "worlds_mismatched", "worlds_failed"}
@@ -26,11 +26,18 @@ def make_ctx(game, keep=None, source="game", rocks_seat=0):
                            rocks_seat, game if source == "game" else source)
 
 
-def make_agent(probs, passes=8, players=None, seed=7, flat=None, factory=None, **kw):
-    cfg = LookaheadConfig(passes=passes, flat=flat or FlatConfig(block=2, lethal_worlds=4))
+def toy_hooks(ctx):
+    """The tree's node key and offered options for the toy: its decisions show no hidden card, and every action is
+    offered."""
+    return toy_key, None
+
+
+def make_agent(probs, passes=8, players=None, seed=7, flat=None, factory=None, tree=False, **kw):
+    cfg = LookaheadConfig(passes=passes, flat=flat or FlatConfig(block=2, lethal_worlds=4), tree=tree)
     if factory is None:
         factory = (lambda ctx: players) if players is not None else (lambda ctx: ToyPlayers())
-    return LookaheadAgent(None, None, None, cfg, seed, players_factory=factory, root_eval=table_eval(probs), **kw)
+    return LookaheadAgent(None, None, None, cfg, seed, players_factory=factory, root_eval=table_eval(probs),
+                          tree_hooks=toy_hooks, **kw)
 
 
 def open_position(seed=1):
@@ -480,3 +487,114 @@ def test_a_search_on_his_turn_plays_out_to_rocks_next_turn():
     assert seen and {s for s in seen if s[0] == "score"} == {("score", 2, 0)}  # stopped at Rocks's next turn
     assert {(turn, tp) for kind, turn, tp in seen if kind == "pick"} <= {(1, 1)}  # played out the rest of his
     assert agent.clock(0).own_left == own_before and agent.clock(0).pool_left < pool_before
+
+
+# ---- the tree ----------------------------------------------------------------------------------------------------
+
+def test_a_tree_agent_takes_a_forced_win_and_never_a_lethal_dropped_option():
+    agent = make_agent([0.2, 0.3, 0.5], tree=True)
+    agent.begin_game(0)
+    c = agent.decide(0, make_ctx(own_lethal()))
+    assert c.info["lethal"]["forced"] == 1 and c.info["pick"] == c.index == 1
+    assert c.info["passes"] == 0 and "tree" not in c.info  # the tree never ran
+    for passes in (2, 24):
+        agent = make_agent([0.1, 0.2, 0.7], passes=passes, tree=True)  # the net would play 'done' and lose
+        agent.begin_game(0)
+        c = agent.decide(0, make_ctx(his_attack_two_counters()))
+        assert c.info["net_pick"] == 2 and c.info["lethal"]["dropped"] == [2]
+        assert c.info["pick"] in (0, 1) and c.index == c.info["pick"] and c.info["fallback"] is None
+        assert 2 not in [s["index"] for s in c.info["candidates"]]
+
+
+def test_a_tree_agent_records_its_tree():
+    import json
+    agent = make_agent([0.2, 0.3, 0.5], passes=24, tree=True)
+    agent.begin_game(0)
+    c = agent.decide(0, make_ctx(open_position()))
+    assert set(c.info) == INFO_KEYS | {"tree"}
+    assert c.info["tree"]["reused"] is False and c.info["tree"]["nodes"] >= 1 and c.info["tree"]["max_depth"] >= 0
+    assert set(c.info["tree"]) == {"reused", "nodes", "max_depth"}
+    assert c.info["fallback"] is None and c.info["passes"] == 24 and c.info["worlds_mismatched"] == 0
+    assert all(set(s) == {"index", "mean", "diff", "se", "passes"} for s in c.info["candidates"])
+    assert c.index == c.info["pick"] and c.logp == pytest.approx(math.log([0.2, 0.3, 0.5][c.info["pick"]]))
+    json.dumps(c.info, allow_nan=False)
+
+
+def test_a_flat_agents_info_has_no_tree():
+    agent = make_agent([0.2, 0.3, 0.5], passes=6)
+    agent.begin_game(0)
+    c = agent.decide(0, make_ctx(open_position()))
+    assert c.info["fallback"] is None and "tree" not in c.info
+
+
+def test_the_tree_seed_comes_from_the_agents_seed_stream(monkeypatch):
+    from optcg_ai.lookahead import agent as agent_mod
+    from optcg_ai.lookahead.guesses import SeedStream
+    seen = []
+    real = agent_mod.tree_search
+    monkeypatch.setattr(agent_mod, "tree_search", lambda *a, **kw: seen.append(kw["seed"]) or real(*a, **kw))
+    infos = []
+    for game_seed in (1, 2):
+        game = ToyGame.position(0, life=[2, 2], hands=[[1, 2], [1, 2, 1]], decks=[[1, 1], [2, 1]], seed=game_seed)
+        agent = make_agent([0.2, 0.3, 0.5], players=HiddenHandPlayers(), passes=12, tree=True)
+        agent.begin_game(0)
+        c = agent.decide(0, make_ctx(game))
+        info = dict(c.info)
+        info.pop("seconds")
+        infos.append(info)
+    assert infos[0] == infos[1] and infos[0]["candidates"][0]["mean"] != 0.0
+    stream = SeedStream(7)
+    draws = [stream.next() for _ in range(1 + 4 + 1)]  # the players' seed, 4 lethal-check guesses, then the tree's
+    assert seen == [draws[-1], draws[-1]]
+
+
+def _shaped_eval(ctx):
+    n = len(ctx.keep)
+    return [0.6] + [0.4 / (n - 1)] * (n - 1), 0.25
+
+
+def test_a_tree_agent_reuses_its_tree_within_a_turn_and_a_new_game_starts_fresh():
+    cfg = LookaheadConfig(passes=24, flat=FlatConfig(block=2, lethal_worlds=4), tree=True)
+    agent = LookaheadAgent(None, None, None, cfg, 7, players_factory=lambda ctx: ToyPlayers(),
+                           root_eval=_shaped_eval, tree_hooks=toy_hooks)
+    agent.begin_game(0)
+    game = open_position()
+    c = agent.decide(0, make_ctx(game))
+    assert c.info["pick"] == 0 and c.info["tree"]["reused"] is False  # attach
+    game.apply(0)
+    c = agent.decide(0, make_ctx(game))  # Rocks's next decision, the same turn: a child of the last root
+    assert c.info["tree"]["reused"] is True and c.info["fallback"] is None
+    agent.end_game(0)
+    agent.begin_game(0)
+    c = agent.decide(0, make_ctx(game))
+    assert c.info["tree"]["reused"] is False
+
+
+def test_end_game_cancels_a_running_tree_search():
+    async def go():
+        agent = make_agent([0.2, 0.3, 0.5], players=SleepyPlayers(), passes=6, flat=FlatConfig(block=1, lethal_worlds=2),
+                           tree=True)
+        agent.begin_game(0)
+        task = asyncio.create_task(agent.choose_decision(0, make_ctx(open_position())))
+        await asyncio.sleep(0.1)
+        started = time.monotonic()
+        agent.end_game(0)
+        c = await asyncio.wait_for(task, 1.0)
+        return c, time.monotonic() - started
+
+    c, elapsed = asyncio.run(go())
+    assert elapsed < 1.0
+    assert c.info["fallback"].startswith("error: Cancelled") and c.info["pick"] == c.info["net_pick"] == 2
+
+
+def test_a_tree_agent_thinks_within_its_clock():
+    from optcg_ai.lookahead.clock import ClockConfig
+    cfg = LookaheadConfig(passes=None, flat=FlatConfig(block=2, lethal_worlds=2), tree=True,
+                          clock=ClockConfig(turn_min=0.3, turn_max=0.3))
+    agent = LookaheadAgent(None, None, None, cfg, 7, players_factory=lambda ctx: ToyPlayers(),
+                           root_eval=table_eval([0.2, 0.3, 0.5]), tree_hooks=toy_hooks)
+    agent.begin_game(0)
+    before = agent.clock(0).own_left
+    c = agent.decide(0, make_ctx(open_position()))
+    assert c.info["fallback"] is None and c.info["passes"] > 0 and "tree" in c.info
+    assert c.info["seconds"] < 0.5 and 0.0 < before - agent.clock(0).own_left < 0.5

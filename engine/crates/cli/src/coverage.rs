@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args as ClapArgs;
-use optcg_cards::{NO_OFFICIAL_TEXT, NOT_TEXT_CHECKED, check_deck, load_deck};
+use optcg_cards::{NOT_TESTED, check_deck, load_deck};
 
 #[derive(ClapArgs)]
 pub struct Args {
@@ -12,8 +12,8 @@ pub struct Args {
     deck: PathBuf,
 }
 
-pub fn run(root: &Path, args: Args) -> Result<ExitCode, String> {
-    let db = crate::load_db(root)?;
+pub fn run(root: &Path, set: Option<&str>, args: Args) -> Result<ExitCode, String> {
+    let db = crate::load_db(root, set)?;
     let deck = load_deck(&args.deck, &db).map_err(|e| e.to_string())?;
     let refused = check_deck(&deck, &db)
         .err()
@@ -32,7 +32,7 @@ pub fn run(root: &Path, args: Args) -> Result<ExitCode, String> {
                 let (gate, settings): (Vec<&str>, Vec<&str>) = refusals
                     .iter()
                     .map(String::as_str)
-                    .partition(|s| [NO_OFFICIAL_TEXT, NOT_TEXT_CHECKED].contains(s));
+                    .partition(|s| *s == NOT_TESTED);
                 let mut parts = Vec::new();
                 if !settings.is_empty() {
                     parts.push(format!("missing settings {}", settings.join(", ")));

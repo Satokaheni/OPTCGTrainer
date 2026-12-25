@@ -7,9 +7,16 @@
 //! says where the turn resumes once no effect is left, and the effects say who decides now.
 
 mod actions;
+#[cfg(test)]
+mod by_text_tests;
 mod costs;
 mod deploy;
+mod don;
+mod don_pick;
 pub(crate) mod history;
+mod ko;
+mod lasting;
+mod nothing;
 pub mod order;
 mod passives;
 mod procs;
@@ -20,16 +27,32 @@ mod steps;
 mod targets;
 mod topdeck;
 
-use optcg_cards::v3;
+pub use self::nothing::{EventNothing, EventWarning};
+use optcg_cards::{CardIdx, v3};
 
 use self::replace::Save;
 use self::steps::Flow;
+use crate::actions::DonSpot;
 use crate::ids::{Seat, Uid, ZoneKind};
 use crate::state::Game;
 
 /// `Action::Pick(ORDER_BASE + i)` picks the `i`-th entry of [`Game::action_choices`], as the
 /// bridge's handles for the sim's action-choice cards (`Engine.ActionChoiceBase`).
 pub const ORDER_BASE: Uid = 1_000_000;
+
+/// The cards whose words say "until the end of your opponent's next **turn**" for a power, a cost, a
+/// [Blocker] or a "can't be rested" they give. The data has one field for that and for "... next End Phase", so the cards
+/// that say "turn" are named here (`tests/cards_wave3.rs` compares the list with their texts). Only
+/// the words of a question use it: both wordings end a gift at the same moment (D036).
+pub const GIFT_UNTIL_NEXT_TURN: &[&str] = &[
+    "EB02-010", "EB02-060", "OP08-014", "OP08-095", "OP08-103", "OP09-013", "OP09-068", "OP09-084",
+    "OP10-099", "OP11-119", "OP12-101", "OP13-026", "ST13-007", "ST13-010", "ST13-014", "ST22-012",
+    "ST22-015",
+    // Cost gifts and "cannot be rested" (wave 4). ST14-008 is not playable yet (its steps read
+    // `AllyCostOrMore` as a detail), and the test that compares this list with the texts sees it.
+    "EB02-011", "EB02-041", "OP08-088", "OP10-093", "OP11-034", "OP11-077", "OP13-120", "ST14-004",
+    "ST14-008", "ST14-011", "ST14-016",
+];
 
 /// The sim's starting `iActionChoicesStack`.
 const FIRST_STACK: u32 = 100;
@@ -71,6 +94,9 @@ pub(crate) struct ActiveEffect {
     pub slot: usize,
     /// The cards chosen so far, per target slot of this step (`llTargetIDs`).
     pub picked: Vec<Vec<Uid>>,
+    /// The DON!! chosen so far, per target slot, beside `picked`: both count toward the slot's
+    /// number (a step may take "2 of your cards" from Characters and DON!! together).
+    pub dons: Vec<Vec<DonSpot>>,
     /// The first slot's cards of the step before (`lPrevTargets`).
     pub prev: Vec<Uid>,
     /// Cards whose names `no_duplicate_names` still rules out (`lPrevNames`). A uid always holds
@@ -126,6 +152,15 @@ pub(crate) struct Effects {
     pub stack: u32,
     /// Moves off the field waiting for replacement effects (the sim's `lgo_SaveQueue`).
     pub saves: Vec<Save>,
+    /// Characters an effect K.O.'d that no replacement effect covers, K.O.'d for good once their
+    /// step is done and no K.O. replacement waits (the sim's `lgo_KOQueue`, which waits for the effect's end).
+    pub ko_queue: Vec<Save>,
+    /// The Characters the last effect to K.O. at its own steps has K.O.'d there, oldest first, each
+    /// with the DON!! given to it that went back ([`Game::effect_kos`]).
+    pub kod: Vec<(Save, u8)>,
+    /// Set on a copy by [`Game::end_effect_after`]: the resolving effect ends when it would enter a
+    /// step numbered this or more.
+    pub stop_after: Option<usize>,
 }
 
 impl Effects {
@@ -135,6 +170,9 @@ impl Effects {
             active: None,
             stack: FIRST_STACK,
             saves: Vec::new(),
+            ko_queue: Vec::new(),
+            kod: Vec::new(),
+            stop_after: None,
         }
     }
 
@@ -145,6 +183,9 @@ impl Effects {
             active,
             stack: _,
             saves,
+            ko_queue,
+            kod,
+            stop_after: _,
         } = self;
         for p in pending.iter_mut() {
             let PendingEffect {
@@ -170,9 +211,16 @@ impl Effects {
                 remover: _,
                 source,
                 action: _,
+                step: _,
+                face_up: _,
+                shown: _,
             } = s;
             *source = f(*source);
             *card = f(*card);
+        }
+        for s in ko_queue.iter_mut().chain(kod.iter_mut().map(|(s, _)| s)) {
+            s.card = f(s.card);
+            s.source = f(s.source);
         }
     }
 }
@@ -187,6 +235,7 @@ impl ActiveEffect {
             step: _,
             slot: _,
             picked,
+            dons,
             prev,
             prev_names,
             shown,
@@ -202,6 +251,11 @@ impl ActiveEffect {
             .chain(shown)
         {
             *uid = f(*uid);
+        }
+        for spot in dons.iter_mut().flatten() {
+            if let DonSpot::Given(uid) = spot {
+                *uid = f(*uid);
+            }
         }
         if let Some(Arrange {
             left,
@@ -224,6 +278,16 @@ pub struct PutBackTable {
     pub to_top: bool,
 }
 
+/// The Characters the last effect to K.O. at its own steps K.O.'d there ([`Game::effect_kos`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectKos {
+    /// The effect: its card and ability.
+    pub card: Uid,
+    pub action: u8,
+    /// Each Character, oldest first, with the DON!! given to it that went back.
+    pub cards: Vec<(Uid, u8)>,
+}
+
 /// The effect resolving now, as the sim's table records it (`StateWriter.Effect`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EffectState {
@@ -234,6 +298,19 @@ pub struct EffectState {
     /// This step's chosen cards, then the previous step's, then the Characters waiting for a
     /// replacement to save them, each once.
     pub targets: Vec<Uid>,
+}
+
+/// The first question of an effect the game raised, which may be answered with no: [`Game::optional_use`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OptionalUse {
+    /// The card whose effect it is.
+    pub source: Uid,
+    pub card: CardIdx,
+    /// Index into the card's V3 actions.
+    pub action: u8,
+    /// How many leading steps are marked `required`: what the effect makes the player pay before
+    /// anything else.
+    pub cost_steps: usize,
 }
 
 /// A card choice an effect step asks, as its card's data says it: [`Game::effect_step`].
@@ -251,14 +328,27 @@ pub struct EffectStep {
     /// The step's place in its effect, from 1, and how many steps the effect has.
     pub number: usize,
     pub steps: usize,
+    /// How many cards and DON!! the player has chosen for this step so far, and how many more it
+    /// takes now (`remaining`: its count less the picks, cut to what can be picked).
+    pub picked: usize,
+    pub left: usize,
+    /// The DON!! chosen for this step that the table doesn't show yet: an effect that rests, sets
+    /// active or holds them does it when the step ends. A price in DON!! returns each at once,
+    /// so it has none.
+    pub chosen_dons: Vec<DonSpot>,
+    /// The cards chosen for this step so far, which the step applies when it ends. What a player
+    /// may be told of them is for the caller to cut: a hidden card is named here too.
+    pub chosen_cards: Vec<Uid>,
+    /// The card says "until the end of your opponent's next turn" for the gift this step gives
+    /// (`GIFT_UNTIL_NEXT_TURN`), where any other says "End Phase".
+    pub next_turn: bool,
 }
 
 impl Game {
     pub fn effect(&self) -> Option<EffectState> {
         let a = self.effects.active.as_ref()?;
         let mut targets: Vec<Uid> = Vec::new();
-        let saved = self.effects.saves.iter().map(|s| &s.card);
-        for &uid in a.picked.iter().flatten().chain(&a.prev).chain(saved) {
+        for uid in a.picked.iter().flatten().chain(&a.prev).copied().chain(self.save_queue()) {
             if !targets.contains(&uid) {
                 targets.push(uid);
             }
@@ -301,10 +391,22 @@ impl Game {
             .map_or(&[], |a| a.shown.as_slice())
     }
 
-    /// [`Game::shown`], keeping only the cards whose identity `seat` knows. While the look list is
-    /// put back, the looking seat sees the cards left as laid out, and the other seat sees them in
-    /// deck order. The player looking knows every card they look at; a card revealed to both is
-    /// known to both.
+    /// The seat looking at the cards of the look list, which knows each one and where it lies. The
+    /// other seat is looking at nothing.
+    pub fn looker(&self) -> Option<Seat> {
+        let a = self.effects.active.as_ref()?;
+        match self.look_arrangement() {
+            Some(arrange) => self.arrange_owner(arrange),
+            None => (!a.shown.is_empty()).then_some(a.seat),
+        }
+    }
+
+    /// [`Game::shown`], keeping the cards `seat` knows are in it. The seat looking knows every
+    /// one. Any other seat knows a card only when it knows which card it is and where it lies: a
+    /// card revealed to both, or a card of the trash. A card whose name it knows but not its place
+    /// (a card placed at the bottom of a deck among others, CR 3-1-8) would show that the card is
+    /// among those looked at. While the look list is put back, the looking seat sees the cards left
+    /// as laid out, and the other seat sees them in deck order.
     pub fn shown_to(&self, seat: Seat) -> Vec<Uid> {
         let mut shown = self.shown().to_vec();
         if let Some(arrange) = self.look_arrangement() {
@@ -316,8 +418,25 @@ impl Game {
                 self.sort_in_deck(&mut shown);
             }
         }
-        shown.retain(|&uid| self.card(uid).known[seat.index()].identity);
+        let looking = self.looker() == Some(seat);
+        shown.retain(|&uid| {
+            let known = self.card(uid).known[seat.index()];
+            known.identity && (looking || known.position)
+        });
         shown
+    }
+
+    /// With `on`, the steps of effects that act are kept for [`Game::take_acted`].
+    pub fn set_track_acts(&mut self, on: bool) {
+        self.track_acts = on;
+        self.acted.clear();
+    }
+
+    /// The steps that acted since the last call, once each, while [`Game::set_track_acts`] is on.
+    /// For the replay test only: it is no part of the game, so nothing a seat sees and nothing in
+    /// a saved game depends on it.
+    pub fn take_acted(&mut self) -> Vec<crate::state::ActedStep> {
+        std::mem::take(&mut self.acted)
     }
 
     /// With `on`, a put-back of the look list waits for Finalize once one card is left, as the
@@ -424,14 +543,39 @@ impl Game {
             return None;
         };
         let step = self.step_of(a);
+        let make_room = self.needs_self_deploy_swap(&step, a)
+            || self.needs_deploy_swap(&step, a) && a.picked[a.slot].len() == 1;
         Some(EffectStep {
-            target: step.targets.get(a.slot)?.clone(),
-            make_room: self.needs_deploy_swap(&step, a) && a.picked[a.slot].len() == 1,
+            target: step.targets.get(a.slot).cloned().or_else(|| make_room.then(Default::default))?,
+            make_room,
             exact: select.is_none(),
             number: a.step + 1,
             steps: self.action_of(a.source, a.action).steps.len(),
+            picked: Self::picked_n(a),
+            left: self.remaining(&step, a),
+            chosen_cards: a.picked.get(a.slot).cloned().unwrap_or_default(),
+            chosen_dons: if step.effect.don_minus > 0 {
+                Vec::new()
+            } else {
+                a.dons.get(a.slot).cloned().unwrap_or_default()
+            },
+            next_turn: GIFT_UNTIL_NEXT_TURN.contains(&self.db.def(self.card(a.source).card).id.as_str()),
             effect: step.effect,
         })
+    }
+
+    /// The cards whose effects are resolving or waiting, which a seat copy keeps in their places.
+    pub(crate) fn effect_sources(&self) -> Vec<Uid> {
+        let mut out: Vec<Uid> = self.effects.active.iter().map(|a| a.source).collect();
+        for p in &self.effects.pending {
+            out.push(p.source);
+            if let Some(s) = &p.resume {
+                out.push(s.effect.source);
+            }
+        }
+        out.extend(self.effects.saves.iter().map(|s| s.source));
+        out.extend(self.effects.ko_queue.iter().map(|s| s.source));
+        out
     }
 
     pub(crate) fn action_of(&self, source: Uid, action: u8) -> &v3::Action {

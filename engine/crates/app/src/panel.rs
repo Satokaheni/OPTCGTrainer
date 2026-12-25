@@ -1,59 +1,68 @@
-//! The side panel: the Card section and the log, both kept across redraws. A hover swaps only
-//! the Card section's contents, and the log keeps its scroll.
-
-use std::collections::{HashMap, HashSet};
+//! The log and Show everything's hidden lists, in the right part's panel. The log is always there
+//! unless Tools are open, and is kept across redraws, so it keeps its scroll.
 
 use bevy::prelude::*;
 use bevy::ui_widgets::{
     Activate, ControlOrientation, ScrollArea, Scrollbar, ScrollbarThumb, observe,
 };
-
-use crate::art::CardArt;
-use crate::card::{Status, status_lines};
-use optcg_cards::CardIdx;
-use optcg_core::Uid;
+use optcg_play::board::{CardBox, Hidden};
 use optcg_play::log::{LogKind, LogLine, collapse_repeats, counted, simple_log, visible_log};
 
 use crate::Play;
 use crate::style::{self, Look};
 
-fn line(p: &mut ChildSpawnerCommands, text: impl Into<String>, color: Color) {
-    p.spawn(style::text(text, style::SMALL, color));
+/// Show everything's lists of hidden cards, over the log in the panel. They show only while Show
+/// everything is on.
+#[derive(Component)]
+pub struct HiddenLists;
+
+/// The most the lists take, in points at the 800-point minimum. They scroll beyond it.
+const LIST_HEIGHT: f32 = 130.0;
+
+pub(crate) fn names(cards: &[CardBox]) -> String {
+    if cards.is_empty() {
+        return "none".to_owned();
+    }
+    cards
+        .iter()
+        .map(|b| b.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-/// The panel's lasting parts: the Card section in a scroll area with a scrollbar beside it, then
-/// the log over the room kept for it.
-pub(crate) fn spawn_panel(
-    p: &mut ChildSpawnerCommands,
-    selected: Option<(CardIdx, Uid)>,
-    visible: HashSet<CardIdx>,
-) {
-    p.spawn(Node {
-        flex_grow: 1.0,
-        min_height: px(0),
-        column_gap: px(4),
-        ..default()
-    })
-    .with_children(|r| {
-        let upper = r
-            .spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    flex_grow: 1.0,
-                    min_height: px(0),
-                    overflow: Overflow::scroll_y(),
-                    ..default()
-                },
-                ScrollArea,
-            ))
-            .with_children(|u| {
-                u.spawn(card_section(selected, visible));
-            })
-            .id();
-        r.spawn(scrollbar(upper));
-    });
-    log_space(p);
-    spawn_log_section(p);
+/// Show everything's lists, as names, top first, in `HiddenLists`, which scrolls on its own.
+pub(crate) fn hidden_cards(c: &mut ChildSpawnerCommands, hidden: &Hidden) {
+    c.spawn(style::text("Hidden cards", style::BODY, style::TEXT));
+    for (title, cards) in [
+        ("Your deck", &hidden.my_deck),
+        ("Your Life", &hidden.my_life),
+        ("The AI's deck", &hidden.opp_deck),
+        ("The AI's Life", &hidden.opp_life),
+    ] {
+        c.spawn(Node::default()).with_children(|l| {
+            l.spawn(style::text(
+                format!("{title} ({}, top first): {}", cards.len(), names(cards)),
+                style::TINY,
+                style::MUTED,
+            ));
+        });
+    }
+}
+
+/// The lists' node: it takes the room its lists need, up to `LIST_HEIGHT`, and scrolls beyond it.
+pub(crate) fn hidden_lists() -> impl Bundle {
+    (
+        HiddenLists,
+        ScrollArea,
+        Node {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            row_gap: px(2),
+            max_height: style::tall(LIST_HEIGHT),
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+    )
 }
 
 /// A thin vertical scrollbar for `target`. `hide_idle_scrollbars` hides it while nothing
@@ -80,8 +89,8 @@ pub(crate) fn scrollbar(target: Entity) -> impl Bundle {
     )
 }
 
-/// A list that keeps its scroll across redraws, for as long as `key` stays the same: the trash
-/// viewer for the trash it shows, the prompt's cards for the decision they are part of.
+/// A list that keeps its scroll across redraws, for as long as `key` stays the same: the window's
+/// cards for the decision, and the trash a look is at, they are part of.
 pub trait KeepsScroll: Component {
     type Key: PartialEq + Copy + Send + Sync + 'static;
     fn key(play: &Play) -> Option<Self::Key>;
@@ -136,157 +145,12 @@ pub(crate) fn hide_idle_scrollbars(
     }
 }
 
-/// The Card section, kept across redraws. It shows the last card pointed at, else the
-/// selected one, with what each symbol on that box means.
-#[derive(Component)]
-pub struct CardSection {
-    /// The selected box, which the redraw finds on the board, and its card.
-    pub(crate) selected: Option<(CardIdx, Uid)>,
-    /// The cards the board draws now. A hover of any other card is stale and isn't shown.
-    pub(crate) visible: HashSet<CardIdx>,
-    /// The symbols of each box the board draws now, by uid.
-    pub(crate) statuses: HashMap<Uid, Vec<Status>>,
-    /// What the section draws now, once drawn: the card and the symbols it explains.
-    shown: Option<(Option<CardIdx>, Vec<Status>)>,
-}
-
-impl CardSection {
-    /// The card the section shows, if any.
-    pub fn shown(&self) -> Option<CardIdx> {
-        self.shown.as_ref().and_then(|(card, _)| *card)
-    }
-}
-
-fn card_section(selected: Option<(CardIdx, Uid)>, visible: HashSet<CardIdx>) -> impl Bundle {
-    (
-        CardSection {
-            selected,
-            visible,
-            statuses: HashMap::new(),
-            shown: None,
-        },
-        Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(4),
-            flex_shrink: 0.0,
-            ..default()
-        },
-    )
-}
-
-/// Draws the Card section again when the card it should show changes: a hover, or a selection
-/// with nothing hovered. The rest of the board stays as it is.
-pub fn sync_card(
-    mut commands: Commands,
-    play: Res<Play>,
-    mut art: Option<ResMut<CardArt>>,
-    mut sections: Query<(Entity, &mut CardSection)>,
-) {
-    for (entity, mut section) in &mut sections {
-        let (card, uid) = match play.hovered.filter(|p| section.visible.contains(&p.card)) {
-            Some(p) => (Some(p.card), p.uid),
-            None => (
-                section.selected.map(|(c, _)| c),
-                section.selected.map(|(_, u)| u),
-            ),
-        };
-        let statuses = uid
-            .and_then(|u| section.statuses.get(&u))
-            .cloned()
-            .unwrap_or_default();
-        let want = (card, statuses);
-        if section.shown.as_ref() == Some(&want) {
-            continue;
-        }
-        let picture = card.and_then(|card| {
-            let id = play.session.detail(card).id;
-            art.as_deref_mut()?.full(&id)
-        });
-        commands
-            .entity(entity)
-            .despawn_related::<Children>()
-            .with_children(|s| card_contents(s, &play, card, &want.1, picture));
-        section.shown = Some(want);
-    }
-}
-
-fn card_contents(
-    s: &mut ChildSpawnerCommands,
-    play: &Play,
-    card: Option<CardIdx>,
-    statuses: &[Status],
-    picture: Option<Handle<Image>>,
-) {
-    s.spawn(style::text("Card", style::HEADING, style::TEXT));
-    let Some(card) = card else {
-        line(s, "Point at a card to read it.", style::MUTED);
-        return;
-    };
-    let detail = play.session.detail(card);
-    s.spawn(Node {
-        column_gap: px(10),
-        ..default()
-    })
-    .with_children(|r| {
-        if let Some(picture) = picture {
-            r.spawn((
-                ImageNode::new(picture),
-                Node {
-                    width: px(132),
-                    height: px(184),
-                    flex_shrink: 0.0,
-                    border_radius: BorderRadius::all(px(6)),
-                    ..default()
-                },
-            ));
-        }
-        r.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(3),
-            flex_shrink: 1.0,
-            ..default()
-        })
-        .with_children(|t| {
-            t.spawn(style::text(detail.name.clone(), style::BODY, style::TEXT));
-            line(t, format!("{} · {}", detail.kind, detail.id), style::MUTED);
-            let mut numbers = vec![format!("Cost {}", detail.cost)];
-            if detail.power > 0 {
-                numbers.push(format!("Power {}", detail.power));
-            }
-            if detail.counter > 0 {
-                numbers.push(format!("Counter +{}", detail.counter));
-            }
-            line(t, numbers.join(" · "), style::TEXT);
-            line(t, detail.colors.join(" / "), style::MUTED);
-            if !detail.types.is_empty() {
-                line(t, detail.types.join(" / "), style::MUTED);
-            }
-        });
-    });
-    status_lines(s, statuses);
-    if !detail.effect.is_empty() {
-        line(s, detail.effect.clone(), style::TEXT);
-    }
-    if !detail.trigger.is_empty() {
-        line(s, format!("[Trigger] {}", detail.trigger), style::TEXT);
-    }
-}
-
-/// The log's share of the panel's height, in percent.
-const LOG_HEIGHT: f32 = 46.0;
-
-/// The room the log takes at the bottom of the panel. The log itself is placed over it.
-fn log_space(p: &mut ChildSpawnerCommands) {
-    p.spawn(Node {
-        height: percent(LOG_HEIGHT),
-        flex_shrink: 0.0,
-        ..default()
-    });
-}
-
 /// The log section, kept across redraws.
 #[derive(Component)]
 pub struct LogSection;
+
+/// The least height of the log, in points: its title and three lines.
+pub(crate) const LOG_LEAST: f32 = 84.0;
 
 /// The scrolling list of log lines.
 #[derive(Component, Default)]
@@ -314,19 +178,15 @@ pub struct JumpButton;
 #[derive(Component)]
 pub struct LogLineNode;
 
-fn spawn_log_section(p: &mut ChildSpawnerCommands) {
+pub(crate) fn spawn_log_section(p: &mut ChildSpawnerCommands) {
     p.spawn((
         LogSection,
         Node {
-            // Out of the panel's flow, so a change above it (a hover) never lays the
-            // log's lines out again: that pass cost about 13 ms a frame mid-game.
-            position_type: PositionType::Absolute,
-            left: px(8),
-            right: px(8),
-            bottom: px(8),
+            flex_grow: 1.0,
+            // The log keeps room for its title and three lines when a card is shown above it.
+            min_height: px(LOG_LEAST),
             flex_direction: FlexDirection::Column,
             row_gap: px(4),
-            height: percent(LOG_HEIGHT),
             ..default()
         },
     ))
@@ -458,7 +318,12 @@ fn marker(line: &LogLine) -> Color {
 }
 
 fn log_line(l: &mut ChildSpawnerCommands, line: &LogLine, n: usize) -> Entity {
+    // A saved game's line of the AI's choice begins "Bot: "; the file keeps it, the page says "AI: ".
     let text = counted(line, n);
+    let text = match text.strip_prefix("Bot: ") {
+        Some(rest) if line.kind == LogKind::BotChoice => format!("AI: {rest}"),
+        _ => text,
+    };
     if line.text.starts_with("Turn ") && line.text.contains(" began") {
         return l
             .spawn((
@@ -538,3 +403,4 @@ pub(crate) fn follow_log(
         }
     }
 }
+

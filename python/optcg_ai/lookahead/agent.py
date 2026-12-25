@@ -1,4 +1,5 @@
-"""The look-ahead agent: net, then lethal check, then flat search, for one AI seat, within a time budget."""
+"""The look-ahead agent: net, then lethal check, then the flat search or the search tree, for one AI seat, within a
+time budget."""
 from __future__ import annotations
 
 import asyncio
@@ -19,6 +20,7 @@ from optcg_ai.lookahead.lethal import defensive, offensive
 from optcg_ai.lookahead.players import NetPlayers, Players, forward
 from optcg_ai.lookahead.playout import PASS_THROUGH, Cancelled
 from optcg_ai.lookahead.protocols import SeatCopier
+from optcg_ai.lookahead.tree import Key, Options, Tree, TreeConfig, rocks_options, rocks_view_key, tree_search
 from optcg_ai.protocol import Decision
 from optcg_ai.reveals import RevealTracker
 
@@ -29,7 +31,8 @@ class LookaheadConfig:
     flat: FlatConfig = field(default_factory=FlatConfig)
     clock: ClockConfig = field(default_factory=ClockConfig)
     rocks_sampled: bool = False
-    tree: bool = False
+    tree: bool = False  # the search tree (step 2) in place of the flat search
+    tree_cfg: TreeConfig = field(default_factory=TreeConfig)
 
 
 @dataclass
@@ -58,6 +61,15 @@ class _Game:
         self.clock = clock
         self.cancel = threading.Event()
         self.last_turn: int | None = None
+        self.tree: Tree | None = None  # the last search tree, for Rocks's next decision in the same turn
+
+
+TreeHooks = Callable[[DecisionContext], tuple[Key, Options | None]]
+
+
+def _rocks_tree_hooks(ctx: DecisionContext) -> tuple[Key, Options]:
+    """The tree's node key (Rocks's view) and what a decision offers, for this game's decks."""
+    return rocks_view_key(ctx.decks, ctx.rocks_seat), rocks_options(ctx.decks)
 
 
 RootEval = Callable[[DecisionContext], tuple[list[float], float]]
@@ -71,9 +83,7 @@ def _finite(x: float) -> float | None:
 class LookaheadAgent:
     def __init__(self, rocks_net, buggy_net, db: CardDB, cfg: LookaheadConfig, seed: int,
                  players_factory: Callable[[DecisionContext], Players] | None = None,
-                 root_eval: RootEval | None = None):
-        if cfg.tree:
-            raise NotImplementedError("the tree search is not wired in yet")
+                 root_eval: RootEval | None = None, tree_hooks: TreeHooks | None = None):
         self.rocks_net = rocks_net
         self.buggy_net = buggy_net
         self.db = db
@@ -84,6 +94,7 @@ class LookaheadAgent:
         self._games_lock = threading.Lock()
         self._players_factory = players_factory
         self._root_eval = root_eval or self._net_root_eval
+        self._tree_hooks = tree_hooks or _rocks_tree_hooks
 
     # games
 
@@ -177,6 +188,7 @@ class LookaheadAgent:
             with self._seed_lock:
                 players_seed = self._stream.next()
                 seeds = [self._stream.next() for _ in range(cfg.flat.lethal_worlds)]
+                tree_seed = self._stream.next() if cfg.tree else None  # the Gumbel noise
             players = (self._players_factory(ctx) if self._players_factory is not None else
                        NetPlayers(self.rocks_net, self.buggy_net, self.db, ctx.decks, seat, players_seed,
                                   rocks_greedy=not cfg.rocks_sampled))
@@ -220,13 +232,26 @@ class LookaheadAgent:
             if cancel():
                 raise Cancelled()
             root = RootInfo(actions, options, probs, seat, own_turn)
-            result: SearchResult = flat_search(root, deal_block, players, budget, cfg.flat, allowed, cancel,
-                                               must_keep=must_keep)
+            if cfg.tree:
+                key, offers = self._tree_hooks(ctx)
+                # the real root's key, by the same function as the guesses' keys; it reads only the tracker
+                root_key = key(Guess(None, tracker), {"state": d.state, "actions": d.actions, "actor": d.actor,
+                                                      "log": d.log})
+                old, game.tree = game.tree, None  # an error mid-search leaves no half-counted tree behind
+                result, tree = tree_search(root, lambda: deal_block(1)[0], players, budget, cfg.flat, cfg.tree_cfg,
+                                           allowed, old, cancel, key=key, seed=tree_seed, must_keep=must_keep,
+                                           root_key=root_key, turn=turn, options=offers)
+                game.tree = tree
+            else:
+                result: SearchResult = flat_search(root, deal_block, players, budget, cfg.flat, allowed, cancel,
+                                                   must_keep=must_keep)
             info["candidates"] = [{"index": s.index, "mean": _finite(s.mean), "diff": _finite(s.diff),
                                    "se": _finite(s.se), "passes": s.passes} for s in result.candidates]
             info["passes"] = result.passes
             info["worlds_mismatched"] = result.worlds_mismatched
             info["worlds_failed"] = result.worlds_failed
+            if cfg.tree:
+                info["tree"] = {"reused": tree.reused, "nodes": len(tree.nodes), "max_depth": tree.max_depth}
             if result.worlds == 0 and result.worlds_mismatched + result.worlds_failed > 0:
                 info["fallback"] = "no guessed game matched"
             if result.overrode or (allowed is not None and net_pick not in allowed):

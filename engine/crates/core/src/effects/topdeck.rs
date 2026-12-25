@@ -8,6 +8,7 @@
 
 use optcg_cards::v3;
 
+use super::order;
 use super::steps::Flow;
 use super::{ActiveEffect, Arrange, ArrangeKind};
 use crate::actions::{Action, ButtonKind, Decision};
@@ -22,6 +23,8 @@ pub(super) const FINALIZE: Action = Action::Button {
 };
 
 impl Game {
+    /// `StartV3TopDeck` 29398 refills the look list. A step that also puts the look list back
+    /// (OP10-039's last) only puts back: the cards it would look at next are shown to no one.
     pub(super) fn start_top_deck(
         &mut self,
         a: &ActiveEffect,
@@ -29,18 +32,18 @@ impl Game {
         ev: &mut Vec<Event>,
     ) -> Option<Flow> {
         let n = usize::from(step.effect.start_top_deck);
-        if n == 0 {
+        if n == 0 || order::puts_back(&step.effect) {
             return None;
         }
         let deck = self.zone_uids(a.seat, ZoneKind::Deck);
         let top: Vec<Uid> = deck[..n.min(deck.len())].to_vec();
-        for &uid in &top {
-            if step.effect.reveal_top_deck_to_opponent {
-                self.card_mut(uid).known = [Knowledge::FULL; 2];
-                ev.push(Event::Revealed { uid });
-            } else {
+        if step.effect.reveal_top_deck_to_opponent {
+            self.show_cards(&top, ev);
+        } else {
+            for &uid in &top {
                 self.card_mut(uid).known[a.seat.index()] = Knowledge::FULL;
             }
+            self.begin_look(a.seat, &top);
         }
         self.active_mut().shown = top;
         None
@@ -61,6 +64,41 @@ impl Game {
                 .collect();
             self.active_mut().shown = shown;
         }
+        None
+    }
+
+    /// Sim 819: the look list is emptied. Its cards stay where they are.
+    pub(super) fn clean_up_top_deck(
+        &mut self,
+        _a: &ActiveEffect,
+        step: &v3::Step,
+        _ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        if step.effect.clean_up_top_deck {
+            self.active_mut().shown.clear();
+        }
+        None
+    }
+
+    /// Sim 1107, `TrashAllRemainingTopDeck` 18161: each card still in the look list goes to the
+    /// trash in the order it lies in the list, top of the deck first, so the last one looked at is
+    /// on top of the trash. The trash is open, so both seats then know them (`land`). The list is
+    /// empty afterwards.
+    pub(super) fn trash_top_deck(
+        &mut self,
+        a: &ActiveEffect,
+        step: &v3::Step,
+        ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        if !step.effect.trash_top_deck {
+            return None;
+        }
+        for &uid in &a.shown {
+            if self.in_zone(uid, ZoneKind::Deck) {
+                self.move_noted(uid, ZoneKind::Trash, Place::Last, ev);
+            }
+        }
+        self.active_mut().shown.clear();
         None
     }
 
@@ -174,5 +212,88 @@ impl Game {
         for (&slot, &uid) in slots.iter().zip(group) {
             deck[slot] = uid;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use optcg_cards::testing::set_db;
+
+    use crate::actions::Action;
+    use crate::ids::{Seat, Uid, ZoneKind};
+    use crate::knowledge::Knowledge;
+    use crate::state::Game;
+    use crate::testing::{Scenario, uid};
+
+    const P0: Seat = Seat::P0;
+    const P1: Seat = Seat::P1;
+    const FILLER: &str = "OP02-060";
+
+    /// P1 plays a card that looks at (OP06-050, five cards) or reveals (ST12-010, one card) the top
+    /// of its deck. P0 is waiting.
+    fn looks(card: &str) -> (Game, Vec<Uid>) {
+        let mut g = Scenario::new(set_db("1.46b"), ["OP17-039", "OP09-042"])
+            .turn(3, P1)
+            .deck(P0, &[FILLER; 8])
+            .deck(P1, &[FILLER; 8])
+            .life(P0, &[FILLER; 2])
+            .life(P1, &[FILLER; 2])
+            .don(P0, 10, 0, 0)
+            .don(P1, 10, 0, 0)
+            .hand(P1, &[card])
+            .build();
+        let c = uid(&g, P1, ZoneKind::Hand, card);
+        g.apply(&Action::Deploy(c)).expect("plays the card");
+        let shown = g.shown().to_vec();
+        assert_eq!(g.looker(), Some(P1), "{card}");
+        (g, shown)
+    }
+
+    fn know(g: &mut Game, uid: Uid, seat: Seat, k: Knowledge) {
+        g.card_mut(uid).known[seat.index()] = k;
+    }
+
+    #[test]
+    fn the_seat_looking_knows_every_card_and_the_other_seat_none() {
+        let (g, shown) = looks("OP06-050");
+        assert_eq!(shown.len(), 5);
+        assert_eq!(g.shown_to(P1), shown);
+        assert!(g.shown_to(P0).is_empty());
+    }
+
+    #[test]
+    fn a_revealed_card_is_shown_to_both() {
+        let (g, shown) = looks("ST12-010");
+        assert_eq!(shown.len(), 1);
+        assert_eq!(g.shown_to(P1), shown);
+        assert_eq!(g.shown_to(P0), shown);
+    }
+
+    #[test]
+    fn a_card_known_by_name_but_not_by_place_is_not_shown_to_the_other_seat() {
+        let mut g = looks("OP06-050").0;
+        let shown = g.shown().to_vec();
+        know(&mut g, shown[1], P0, Knowledge { identity: true, position: false });
+        assert!(g.shown_to(P0).is_empty(), "P0 would learn the card is among the top five");
+        assert_eq!(g.shown_to(P1), shown);
+    }
+
+    #[test]
+    fn a_card_known_by_name_and_place_is_shown_to_the_other_seat() {
+        let mut g = looks("OP06-050").0;
+        let shown = g.shown().to_vec();
+        know(&mut g, shown[0], P0, Knowledge::FULL);
+        know(&mut g, shown[3], P0, Knowledge { identity: false, position: true });
+        assert_eq!(g.shown_to(P0), [shown[0]]);
+    }
+
+    #[test]
+    fn nobody_looks_when_nothing_is_looked_at() {
+        let g = Scenario::new(set_db("1.46b"), ["OP17-039", "OP09-042"])
+            .deck(P0, &[FILLER; 8])
+            .deck(P1, &[FILLER; 8])
+            .build();
+        assert_eq!(g.looker(), None);
+        assert!(g.shown_to(P0).is_empty() && g.shown_to(P1).is_empty());
     }
 }

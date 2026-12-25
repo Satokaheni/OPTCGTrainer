@@ -1,32 +1,43 @@
-//! The two playmats (rulings R42 and R50). Mine has three rows, from the center out: the
-//! Characters; the Leader in the middle with the Stage on its right; and the DON!! row, with the
-//! DON!! deck at its left and the Cost area past it. An outer column on each side runs the mat's
-//! full height: Life on the left, the Deck and the Trash on the right, the Deck nearer the center.
-//! Both outer columns are as wide as a Life card lying sideways, so the Leader sits in the mat's
-//! middle. The bot's mat is the same mat turned around, as if across the table.
+//! The two playmats (rulings R42 and R50, as amended by the navy table). Mine has three rows, from
+//! the center out, and a Life column at the left that runs the first two:
+//!
+//! 1. the Characters, across the rest of the row beside Life;
+//! 2. the Leader in the mat's middle, with the Stage and then the Deck to its right;
+//! 3. the DON!! deck at the left under Life, the Cost area across the middle and the Trash at the
+//!    right.
+//!
+//! The Life column is as wide as a Life card lying sideways. The Leader row runs the mat's full
+//! width in two halves as wide as each other, so the Leader sits in the mat's middle whatever Life
+//! takes. There is no column at the right. The bot's mat is the same mat turned half a turn, as if
+//! across the table: Life at the right, every row running the other way, the DON!! row on top.
+//!
+//! Each mat is tinted by its side (blue mine, red the bot's) with an edge and a soft glow of the
+//! same hue, on the table's dark navy.
 //!
 //! Every card on the mats is one size (rulings R43 and R51), `MAT` at 1280×800 grown by the mats'
 //! own scale (`Draw::mat`), as large as two three-row mats fit the window's height and a full
-//! Characters row fits between the outer columns. The mats grow to fill the height left over.
+//! Characters row fits beside the Life column. The mats grow to fill the height left over.
 //!
 //! The zones have no outline and no name (ruling R23): the cards lie on the plain mat, and an empty
 //! zone shows nothing. The Deck, DON!! deck and Trash piles always show their counts.
 //!
 //! The Characters row and the Leader row keep a band on the side away from the center (ruling
 //! R40): under my cards, over the bot's. The DON!! attached to the Characters, the Leader and the
-//! Stage peek out into it.
+//! Stage peek out into it. The Deck keeps the band too, so it lies level with the Leader.
 
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button, observe};
+use optcg_core::DonSpot;
 use optcg_play::board::{CardBox, SideBoard};
 
 use crate::board_ui::Draw;
 use crate::card::{CardNode, Click, MAT, PEEK, Size, card};
-use crate::menu::Opens;
+use crate::don::{self, ChosenDon, CostWords, HeldDon};
+use crate::frame::EmptyPlace;
 use crate::style;
-use crate::{UiCommand, Whose};
+use crate::{Pointed, UiCommand, Whose};
 
 /// The room between the DON!! cards of a cost area when they all fit, in points at 1280×800.
 const COST_GAP: f32 = 4.0;
@@ -36,6 +47,10 @@ const MAT_EDGE: f32 = 1.0;
 const MAT_SIDE: f32 = 6.0;
 const ROW_GAP: f32 = 1.0;
 const COLUMN_GAP: f32 = 6.0;
+/// The mats' edge, in points.
+const BORDER: f32 = 2.0;
+/// How far the glow around a mat reaches, in points.
+const GLOW: f32 = 8.0;
 const CHARACTER_GAP: f32 = 5.0;
 /// The most Characters on a mat.
 const CHARACTERS: f32 = 5.0;
@@ -61,35 +76,42 @@ pub enum ZoneName {
 
 /// A mat's rows: the Characters, the Leader row and the DON!! row.
 const ROWS: i16 = 3;
+/// A mat's grid columns: Life's, and the rest.
+const COLUMNS: i16 = 2;
 
 impl ZoneName {
     /// The zone's first row, its column and how many rows it spans on my mat, row 1 nearest the
-    /// center. Life runs all three rows and the Deck the first two. The Leader and the Stage share
-    /// the middle cell of row 2, the DON!! deck and the Cost area that of row 3.
+    /// center. Life runs the first two rows; the Characters have the rest of the first, and the
+    /// DON!! deck lies under Life. The zones of the Leader row and of the Cost area's row share
+    /// those rows' cells, so they aren't placed on the grid themselves.
     fn cell(self) -> (i16, i16, i16) {
         match self {
+            ZoneName::Life => (1, 1, 2),
             ZoneName::Characters => (1, 2, 1),
-            ZoneName::Leader | ZoneName::Stage => (2, 2, 1),
-            ZoneName::DonDeck | ZoneName::CostArea => (3, 2, 1),
-            ZoneName::Life => (1, 1, ROWS),
-            ZoneName::Deck => (1, 3, 2),
-            ZoneName::Trash => (3, 3, 1),
+            ZoneName::DonDeck => (3, 1, 1),
+            ZoneName::Leader | ZoneName::Stage | ZoneName::Deck => (2, 1, 1),
+            ZoneName::CostArea | ZoneName::Trash => (3, 2, 1),
         }
     }
 
-    /// Whether the zone shares its cell, so it isn't placed on the grid itself.
+    /// Whether the zone shares its row's cell, so it isn't placed on the grid itself.
     fn shares_a_cell(self) -> bool {
         matches!(
             self,
-            ZoneName::Leader | ZoneName::Stage | ZoneName::DonDeck | ZoneName::CostArea
+            ZoneName::Leader
+                | ZoneName::Stage
+                | ZoneName::Deck
+                | ZoneName::CostArea
+                | ZoneName::Trash
         )
     }
 
-    /// Whether the zone keeps a band for the DON!! its cards carry.
+    /// Whether the zone keeps a band for the DON!! its cards carry. The Deck keeps one so that it
+    /// lies level with the Leader beside it.
     fn has_band(self) -> bool {
         matches!(
             self,
-            ZoneName::Characters | ZoneName::Leader | ZoneName::Stage
+            ZoneName::Characters | ZoneName::Leader | ZoneName::Stage | ZoneName::Deck
         )
     }
 }
@@ -100,7 +122,7 @@ fn cell(whose: Whose, name: ZoneName) -> (i16, i16, i16) {
     let (row, column, rows) = name.cell();
     match whose {
         Whose::Mine => (row, column, rows),
-        Whose::Bots => (ROWS + 2 - row - rows, 4 - column, rows),
+        Whose::Bots => (ROWS + 2 - row - rows, COLUMNS + 1 - column, rows),
     }
 }
 
@@ -126,27 +148,30 @@ pub(crate) fn length(n: f32, scale: f32) -> f32 {
     (n * scale).round()
 }
 
-/// How far a mat's middle column lies in from the mat's left and right edges, in points: past its
-/// edge, an outer column and the room beside it. The trash viewer lies between, so both outer
-/// columns stay in view.
-pub(crate) fn outer_column(scale: f32) -> f32 {
-    MAT_SIDE + length(MAT.1, scale) + COLUMN_GAP
-}
-
 /// The mats' scale for `room`, the width and height the two mats have: as large as a full
-/// Characters row fits between a mat's outer columns, five Characters lying sideways each in a
-/// square as wide as a card is tall, and as two mats of three rows fit the height.
+/// Characters row fits beside the Life column, five Characters lying sideways each in a square as
+/// wide as a card is tall, and as two mats of three rows fit the height.
 pub(crate) fn fits(room: Vec2) -> f32 {
     // Each length is kept to whole points (`length`), up to half a point more: that is kept spare.
     let spare = |lengths: f32| lengths / 2.0;
-    let across = 2.0 * (MAT_SIDE + COLUMN_GAP)
+    let across = 2.0 * (MAT_SIDE + BORDER)
+        + COLUMN_GAP
         + (CHARACTERS - 1.0) * CHARACTER_GAP
-        + spare(CHARACTERS + 2.0);
-    let widest = (room.x - across) / ((CHARACTERS + 2.0) * MAT.1);
+        + spare(CHARACTERS + 1.0);
+    let widest = (room.x - across) / ((CHARACTERS + 1.0) * MAT.1);
     // Each mat: three rows of cards, two with a band.
-    let down = 2.0 * (2.0 * MAT_EDGE + 2.0 * ROW_GAP) + spare(2.0 * 5.0);
+    let down = 2.0 * (2.0 * (MAT_EDGE + BORDER) + 2.0 * ROW_GAP) + spare(2.0 * 5.0);
     let tallest = (room.y - down) / (2.0 * (3.0 * MAT.1 + 2.0 * PEEK));
     widest.min(tallest)
+}
+
+/// The width of a mat at `scale`: its edges, the Life column and the room beside it, and a full
+/// Characters row of five squares as wide as a card is tall (`fits` sizes the mats to this).
+pub(crate) fn width(scale: f32) -> f32 {
+    2.0 * (MAT_SIDE + BORDER)
+        + COLUMN_GAP
+        + (CHARACTERS - 1.0) * CHARACTER_GAP
+        + (CHARACTERS + 1.0) * length(MAT.1, scale)
 }
 
 /// One face-down or face-up card of a Life stack.
@@ -155,10 +180,12 @@ pub struct LifeCard {
     pub face_up: bool,
 }
 
-/// One DON!! card of a cost area.
+/// One DON!! card of a cost area. `held` says an effect holds it: it stays as it is in its
+/// owner's next Refresh Phase.
 #[derive(Component)]
 pub struct CostDon {
     pub rested: bool,
+    pub held: bool,
 }
 
 #[derive(Component)]
@@ -167,7 +194,7 @@ pub struct DeckPile;
 #[derive(Component)]
 pub struct DonDeckPile;
 
-/// The trash zone, whose click opens the trash viewer.
+/// The trash zone, whose click opens the trash look, in the pop-up window.
 #[derive(Component)]
 pub struct TrashPile(pub Whose);
 
@@ -176,67 +203,70 @@ pub struct TrashPile(pub Whose);
 pub struct Mat(pub Whose);
 
 pub(crate) fn mat(col: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Draw) {
-    let opens = match whose {
-        Whose::Mine => Opens::Up,
-        Whose::Bots => Opens::Down,
+    let life: RepeatedGridTrack = GridTrack::px(length(MAT.1, d.mat_scale));
+    let (tint, edge) = match whose {
+        Whose::Mine => (style::MAT_MINE, style::MINE_EDGE),
+        Whose::Bots => (style::MAT_BOTS, style::BOTS_EDGE),
     };
-    let outer: RepeatedGridTrack = GridTrack::px(length(MAT.1, d.mat_scale));
     col.spawn((
         Mat(whose),
         // It grows with the room the window leaves, and its rows, sized by their cards, share
-        // what it grows by.
+        // what it grows by. Life's column is at the left on mine and at the right on the bot's.
         Node {
             display: Display::Grid,
-            grid_template_columns: vec![outer.clone(), GridTrack::flex(1.0), outer],
+            grid_template_columns: match whose {
+                Whose::Mine => vec![life, GridTrack::flex(1.0)],
+                Whose::Bots => vec![GridTrack::flex(1.0), life],
+            },
             column_gap: px(COLUMN_GAP),
             row_gap: px(ROW_GAP),
             padding: UiRect::axes(px(MAT_SIDE), px(MAT_EDGE)),
+            border: UiRect::all(px(BORDER)),
             border_radius: BorderRadius::all(px(10)),
             flex_grow: 1.0,
             flex_shrink: 0.0,
             ..default()
         },
-        BackgroundColor(match whose {
-            Whose::Mine => style::MAT_MINE,
-            Whose::Bots => style::MAT_BOTS,
-        }),
+        BackgroundColor(tint),
+        BorderColor::all(edge),
+        BoxShadow::new(edge.with_alpha(0.35), px(0), px(0), px(0), px(GLOW)),
     ))
     .with_children(|m| {
         zone(m, whose, ZoneName::Characters, d).with_children(|z| {
-            z.spawn(centered()).with_children(|row| {
+            z.spawn(characters_row(whose)).with_children(|row| {
                 for b in &side.characters {
-                    card(row, b, Size::Mat(whose), d, Click::Menu(opens));
+                    card(row, b, Size::Mat(whose), d, Click::Moves);
+                }
+                for _ in side.characters.len()..CHARACTERS as usize {
+                    row.spawn(Node {
+                        width: d.mat(MAT.1),
+                        flex_shrink: 0.0,
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    })
+                    .with_children(|slot| empty_place(slot, ZoneName::Characters, d));
                 }
             });
         });
-        zone(m, whose, ZoneName::Life, d).with_children(|z| life(z, side, whose, d));
-        leader_row(m, side, whose, opens, d);
-        don_row(m, side, whose, d);
-        zone(m, whose, ZoneName::Deck, d).with_children(|z| {
-            let back = d.back();
-            let n = side.deck_count;
-            pile(z, MAT, back, style::CARD_BACK, n, DeckPile, d.mat_scale);
-        });
-        let open = d.play.trash == Some(whose);
-        zone(m, whose, ZoneName::Trash, d)
-            .insert((
-                TrashPile(whose),
-                Button,
-                Outline::new(px(if open { 2.0 } else { 0.0 }), px(0), style::SELECTED),
-                observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-                    out.write(UiCommand::ShowTrash((!open).then_some(whose)));
-                }),
-            ))
-            .with_children(|z| trash(z, &side.trash, whose, d));
+        zone(m, whose, ZoneName::Life, d).with_children(|z| life_stack(z, side, whose, d));
+        leader_row(m, side, whose, d);
+        don_deck(m, side, whose, d);
+        cost_row(m, side, whose, d);
     });
 }
 
-/// A shared cell's row, laid across `whose` mat.
+/// A shared cell's row, laid across `whose` mat: the Leader row runs the mat's full width, the
+/// Cost area's row the room beside the DON!! deck.
 fn shared(whose: Whose, name: ZoneName) -> Node {
     let (row, column, _) = cell(whose, name);
+    let grid_column = if name == ZoneName::Leader {
+        GridPlacement::start_span(1, COLUMNS as u16)
+    } else {
+        GridPlacement::start(column)
+    };
     Node {
         grid_row: GridPlacement::start(row),
-        grid_column: GridPlacement::start(column),
+        grid_column,
         flex_direction: across(whose),
         column_gap: px(6),
         min_width: px(0),
@@ -244,61 +274,155 @@ fn shared(whose: Whose, name: ZoneName) -> Node {
     }
 }
 
-/// The Leader row's shared cell, turned around on the bot's mat: an empty half, the Leader in the
-/// middle, and the Stage's half. The halves are as wide as each other, so the Leader is in the
-/// middle of the mat.
+/// The Leader row's shared cell, turned around on the bot's mat: an empty half, where Life's
+/// column reaches in, the Leader in the middle, and a half with the Stage and then the Deck. The
+/// halves are as wide as each other, so the Leader is in the middle of the mat.
 fn leader_row(
     m: &mut ChildSpawnerCommands,
     side: &SideBoard,
     whose: Whose,
-    opens: Opens,
     d: &mut Draw,
 ) {
-    m.spawn(shared(whose, ZoneName::Leader)).with_children(|r| {
-        r.spawn(half(whose));
-        zone(r, whose, ZoneName::Leader, d).with_children(|z| {
-            card(z, &side.leader, Size::Mat(whose), d, Click::Menu(opens));
-        });
-        r.spawn(half(whose)).with_children(|h| {
-            zone(h, whose, ZoneName::Stage, d).with_children(|z| {
-                for b in &side.stage {
-                    card(z, b, Size::Mat(whose), d, Click::Menu(opens));
-                }
+    m.spawn((shared(whose, ZoneName::Leader), Pickable::IGNORE))
+        .with_children(|r| {
+            r.spawn((half(whose), Pickable::IGNORE));
+            zone(r, whose, ZoneName::Leader, d).with_children(|z| {
+                card(z, &side.leader, Size::Mat(whose), d, Click::Moves);
+            });
+            r.spawn((far_half(whose), Pickable::IGNORE)).with_children(|h| {
+                zone(h, whose, ZoneName::Stage, d).with_children(|z| {
+                    for b in &side.stage {
+                        card(z, b, Size::Mat(whose), d, Click::Moves);
+                    }
+                    if side.stage.is_empty() {
+                        empty_place(z, ZoneName::Stage, d);
+                    }
+                });
+                zone(h, whose, ZoneName::Deck, d).with_children(|z| {
+                    let back = d.back();
+                    let n = side.deck_count;
+                    pile(z, MAT, back, style::CARD_BACK, n, DeckPile, d.mat_scale);
+                });
             });
         });
+}
+
+/// The DON!! deck, in Life's column under it (ruling R50).
+fn don_deck(m: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Draw) {
+    zone(m, whose, ZoneName::DonDeck, d).with_children(|z| {
+        let don = d.don_icon();
+        pile(
+            z,
+            MAT,
+            don,
+            style::DON,
+            side.don_deck,
+            DonDeckPile,
+            d.mat_scale,
+        );
     });
 }
 
-/// The DON!! row's shared cell (ruling R50), turned around on the bot's mat: the DON!! deck at the
-/// Life end, then the Cost area.
-fn don_row(m: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Draw) {
+/// The DON!! row's shared cell (ruling R50), turned around on the bot's mat: the Cost area across
+/// the middle and the Trash at the far end.
+fn cost_row(m: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Draw) {
     m.spawn(shared(whose, ZoneName::CostArea))
         .with_children(|r| {
-            zone(r, whose, ZoneName::DonDeck, d).with_children(|z| {
-                let don = d.don_icon();
-                pile(
-                    z,
-                    MAT,
-                    don,
-                    style::DON,
-                    side.don_deck,
-                    DonDeckPile,
-                    d.mat_scale,
-                );
-            });
             cost_area(r, whose, side, d);
+            let open = d.play.trash == Some(whose);
+            zone(r, whose, ZoneName::Trash, d)
+                .insert((
+                    TrashPile(whose),
+                    Button,
+                    Outline::new(px(if open { 2.0 } else { 0.0 }), px(0), style::SELECTED),
+                    observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+                        out.write(UiCommand::ShowTrash(Some(whose)));
+                    }),
+                ))
+                .with_children(|z| trash(z, &side.trash, whose, d));
         });
 }
 
-/// The cards of a wide zone, centered in it.
-fn centered() -> Node {
+/// The Characters row: the cards from the mat's inner side, then the empty places, so a place
+/// keeps its slot whether or not a card lies there.
+fn characters_row(whose: Whose) -> Node {
     Node {
         flex_grow: 1.0,
-        justify_content: JustifyContent::Center,
+        flex_direction: across(whose),
+        justify_content: JustifyContent::FlexStart,
         align_items: AlignItems::Center,
         column_gap: px(CHARACTER_GAP),
         ..default()
     }
+}
+
+/// The faint colors of an empty place: its dashes and its name.
+const FAINT: Color = Color::srgba(0.70, 0.76, 0.95, 0.28);
+const FAINT_TEXT: Color = Color::srgba(0.70, 0.76, 0.95, 0.45);
+/// A dash's length and the room between dashes, and their thickness, in points.
+const DASH: f32 = 6.0;
+const DASH_GAP: f32 = 5.0;
+const DASH_THICK: f32 = 1.5;
+
+/// An empty place for a Character, the Stage or the Trash: a card-sized dashed outline with the
+/// place's name in it. Only drawn where no card lies.
+fn empty_place(p: &mut ChildSpawnerCommands, zone: ZoneName, d: &Draw) {
+    let name = match zone {
+        ZoneName::Characters => "Character",
+        ZoneName::Stage => "Stage",
+        ZoneName::Trash => "Trash",
+        _ => return,
+    };
+    let (w, h) = (
+        crate::mat::length(MAT.0, d.mat_scale),
+        crate::mat::length(MAT.1, d.mat_scale),
+    );
+    p.spawn((
+        EmptyPlace(zone),
+        Node {
+            width: px(w),
+            height: px(h),
+            flex_shrink: 0.0,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(|e| {
+        let dash = |left: f32, top: f32, width: f32, height: f32| {
+            (
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(left),
+                    top: px(top),
+                    width: px(width),
+                    height: px(height),
+                    ..default()
+                },
+                BackgroundColor(FAINT),
+                Pickable::IGNORE,
+            )
+        };
+        let mut x = 0.0;
+        while x < w {
+            let len = DASH.min(w - x);
+            e.spawn(dash(x, 0.0, len, DASH_THICK));
+            e.spawn(dash(x, h - DASH_THICK, len, DASH_THICK));
+            x += DASH + DASH_GAP;
+        }
+        let mut y = 0.0;
+        while y < h {
+            let len = DASH.min(h - y);
+            e.spawn(dash(0.0, y, DASH_THICK, len));
+            e.spawn(dash(w - DASH_THICK, y, DASH_THICK, len));
+            y += DASH + DASH_GAP;
+        }
+        e.spawn((
+            style::text(name, style::TINY, FAINT_TEXT),
+            Pickable::IGNORE,
+        ));
+    });
 }
 
 /// One side of the Leader, as wide as the other, its zones from the Leader outward.
@@ -313,6 +437,15 @@ fn half(whose: Whose) -> Node {
     }
 }
 
+/// The half of the Leader row beyond the Leader: its Stage next to the Leader and its Deck at the
+/// mat's outer edge, in the column the Trash is in, one row up.
+fn far_half(whose: Whose) -> Node {
+    Node {
+        justify_content: JustifyContent::SpaceBetween,
+        ..half(whose)
+    }
+}
+
 /// A zone's place on the mat and its band. Every zone but Life is at least a card tall, with its
 /// band when its cards can carry DON!!.
 fn zone_node(whose: Whose, name: ZoneName, scale: f32) -> Node {
@@ -321,6 +454,11 @@ fn zone_node(whose: Whose, name: ZoneName, scale: f32) -> Node {
     let band = match whose {
         Whose::Mine => UiRect::bottom(px(length(peek, scale))),
         Whose::Bots => UiRect::top(px(length(peek, scale))),
+    };
+    // An empty Stage still holds its place, so the Deck stays where it is.
+    let min_width = match name {
+        ZoneName::Stage => px(length(MAT.0, scale)),
+        _ => Val::Auto,
     };
     let min_height = match name {
         ZoneName::Life => Val::Auto,
@@ -341,6 +479,7 @@ fn zone_node(whose: Whose, name: ZoneName, scale: f32) -> Node {
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
         padding: band,
+        min_width,
         min_height,
         ..default()
     }
@@ -410,6 +549,7 @@ fn pile(
 /// whole.
 fn cost_area(h: &mut ChildSpawnerCommands, whose: Whose, side: &SideBoard, d: &mut Draw) {
     let (active, rested) = (side.don_active, side.don_rested);
+    let plain = format!("{active} active · {rested} rested");
     let scale = d.mat_scale;
     h.spawn((
         Zone {
@@ -439,7 +579,7 @@ fn cost_area(h: &mut ChildSpawnerCommands, whose: Whose, side: &SideBoard, d: &m
             ..default()
         })
         .with_children(|row| {
-            cost_don(row, whose, active, rested, d);
+            cost_don(row, whose, side, d);
             // The DON!! cards are all alike, so the words cover a strip of them at the mat's edge.
             let (top, bottom) = match whose {
                 Whose::Mine => (Val::Auto, px(0)),
@@ -466,11 +606,11 @@ fn cost_area(h: &mut ChildSpawnerCommands, whose: Whose, side: &SideBoard, d: &m
                 BackgroundColor(style::CHIP),
                 Pickable::IGNORE,
                 children![(
-                    style::text(
-                        format!("{active} active · {rested} rested"),
-                        style::SMALL,
-                        style::TEXT,
-                    ),
+                    CostWords {
+                        mine: whose == Whose::Mine,
+                        plain: plain.clone(),
+                    },
+                    style::text(plain, style::SMALL, style::TEXT),
                     Pickable::IGNORE
                 )],
             ));
@@ -479,66 +619,133 @@ fn cost_area(h: &mut ChildSpawnerCommands, whose: Whose, side: &SideBoard, d: &m
 }
 
 /// The DON!! cards of a cost area, each in a slot that gives way when the row is full; the card
-/// stays whole at the slot's start and the next card covers what reaches past it.
-fn cost_don(row: &mut ChildSpawnerCommands, whose: Whose, active: u8, rested: u8, d: &mut Draw) {
+/// stays whole at the slot's start and the next card covers what reaches past it. The cards
+/// are in four piles, each next to the one before it: active, active and held, rested, rested
+/// and held (ruling R74). A pile the effect asking me to choose may take a DON!! from is lit, and a
+/// click on any of its cards chooses one DON!! of it.
+fn cost_don(row: &mut ChildSpawnerCommands, whose: Whose, side: &SideBoard, d: &mut Draw) {
     let icon = d.don_icon();
     let scale = d.mat_scale;
     let len = |n: f32| px(length(n, scale));
     let (w, h) = MAT;
-    let n = usize::from(active) + usize::from(rested);
-    let all = std::iter::repeat_n(false, usize::from(active))
-        .chain(std::iter::repeat_n(true, usize::from(rested)));
-    for (i, rested) in all.enumerate() {
-        let width = len(if rested { h } else { w });
-        row.spawn(Node {
-            width,
-            min_width: px(0),
-            height: len(h),
-            flex_shrink: if i + 1 == n { 0.0 } else { 1.0 },
-            flex_direction: across(whose),
-            ..default()
-        })
-        .with_children(|slot| {
-            slot.spawn(Node {
+    let (held_active, held_rested) = (
+        side.don_held_active.min(side.don_active),
+        side.don_held_rested.min(side.don_rested),
+    );
+    let piles = [
+        (false, false, side.don_active - held_active),
+        (false, true, held_active),
+        (true, false, side.don_rested - held_rested),
+        (true, true, held_rested),
+    ];
+    let n = usize::from(side.don_active) + usize::from(side.don_rested);
+    let serial = d.buttons.serial;
+    let live = !d.play.replaying();
+    let mark = (length(h, scale) * 0.2).round();
+    let mut i = 0;
+    for (rested, held, count) in piles {
+        let pick = side
+            .don_picks
+            .iter()
+            .filter(|_| live)
+            .find(|p| match p.spot {
+                DonSpot::Active { held: on, .. } => !rested && on == held,
+                DonSpot::Rested { held: on, .. } => rested && on == held,
+                DonSpot::Given(_) => false,
+            });
+        let seat = if whose == Whose::Mine { d.play.session.me() } else { d.play.session.me().other() };
+        let kind = if rested {
+            DonSpot::Rested { seat, held }
+        } else {
+            DonSpot::Active { seat, held }
+        };
+        let chosen = u8::try_from(d.don_chosen.iter().filter(|c| **c == kind).count())
+            .unwrap_or(u8::MAX)
+            .min(count);
+        for k in 0..count {
+            i += 1;
+            let is_chosen = k >= count - chosen;
+            let width = len(if rested { h } else { w });
+            row.spawn(Node {
                 width,
+                min_width: px(0),
                 height: len(h),
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
+                flex_shrink: if i == n { 0.0 } else { 1.0 },
+                flex_direction: across(whose),
                 ..default()
             })
-            .with_children(|at| {
-                let mut e = at.spawn((
-                    CostDon { rested },
-                    Node {
-                        width: len(w),
-                        height: len(h),
-                        flex_shrink: 0.0,
-                        border_radius: BorderRadius::all(px(3)),
-                        ..default()
-                    },
-                    Outline::new(px(1), px(0), style::INK),
-                    if rested {
-                        UiTransform::from_rotation(Rot2::degrees(90.0))
-                    } else {
-                        UiTransform::IDENTITY
-                    },
-                ));
-                match &icon {
-                    Some(icon) => e.insert(ImageNode::new(icon.clone())),
-                    None => e.insert(BackgroundColor(style::DON)),
-                };
+            .with_children(|slot| {
+                slot.spawn(Node {
+                    width,
+                    height: len(h),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|at| {
+                    let mut e = at.spawn((
+                        CostDon { rested, held },
+                        Node {
+                            width: len(w),
+                            height: len(h),
+                            flex_shrink: 0.0,
+                            border_radius: BorderRadius::all(px(3)),
+                            ..default()
+                        },
+                        if is_chosen {
+                            Outline::new(px(don::CHOSEN.0), px(0), don::CHOSEN.1)
+                        } else {
+                            Outline::new(px(1), px(0), style::INK)
+                        },
+                        if rested {
+                            UiTransform::from_rotation(Rot2::degrees(90.0))
+                        } else {
+                            UiTransform::IDENTITY
+                        },
+                    ));
+                    match &icon {
+                        Some(icon) => e.insert(ImageNode::new(icon.clone())),
+                        None => e.insert(BackgroundColor(style::DON)),
+                    };
+                    if let Some(pick) = pick.filter(|_| !is_chosen) {
+                        e.insert(don::lit(serial, pick.index, pick.spot));
+                    }
+                    if is_chosen {
+                        e.insert(ChosenDon);
+                    }
+                    if held {
+                        e.insert((
+                            HeldDon {
+                                mine: whose == Whose::Mine,
+                                rested,
+                            },
+                            Hovered::default(),
+                        ));
+                        // The corner that stays in the part of the card its neighbor leaves showing: the
+                        // fan runs from the left on my mat and from the right on the bot's, and a
+                        // card turned a quarter clockwise has its bottom left corner at the top left.
+                        let (left, top) = match (whose, rested) {
+                            (Whose::Mine, false) => (true, true),
+                            (Whose::Mine, true) => (true, false),
+                            (Whose::Bots, false) => (false, true),
+                            (Whose::Bots, true) => (true, true),
+                        };
+                        e.with_children(|card| don::held_mark(card, mark, left, top));
+                    }
+                });
             });
-        });
+        }
     }
 }
 
-/// The Life cards lying sideways up the outer column (ruling R45), the face-up ones on top. The
+/// The Life cards lying sideways up the outer column (ruling R45), each face-up one at the place
+/// it lies in (`life_face_up_at`: turned or added cards can have face-down ones over them). The
 /// top card, taken first, lies at the outer end and is drawn over the others, so it shows whole.
 /// The stack runs from there toward the center, each card in a slot as tall as a card lying
 /// sideways; when the column is full the slots give way, and each card covers part of the one
 /// before it. The count is on the top card. No Life shows nothing.
-fn life(z: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Draw) {
+fn life_stack(z: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Draw) {
     let n = usize::from(side.life_count);
     if n == 0 {
         return;
@@ -546,8 +753,8 @@ fn life(z: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Dr
     let scale = d.mat_scale;
     let len = move |n: f32| px(length(n, scale));
     let (w, h) = MAT;
-    let face_up = side.life_face_up.len().min(n);
     let back = d.back();
+    let stack_up = stack_face_up(n, &side.life_face_up_at);
     z.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -563,7 +770,7 @@ fn life(z: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Dr
         Pickable::IGNORE,
     ))
     .with_children(|stack| {
-        for i in 0..n {
+        for (i, &up) in stack_up.iter().enumerate() {
             let last = i + 1 == n;
             stack
                 .spawn((
@@ -600,10 +807,8 @@ fn life(z: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Dr
                             ..default()
                         };
                         let turned = UiTransform::from_rotation(Rot2::degrees(90.0));
-                        match i.checked_sub(n - face_up) {
-                            Some(up) => {
-                                face_up_life(footprint, &side.life_face_up[up], at, turned, d)
-                            }
+                        match up.and_then(|k| side.life_face_up.get(k)) {
+                            Some(card) => face_up_life(footprint, card, at, turned, d),
                             None => {
                                 let mut e = footprint.spawn((
                                     LifeCard { face_up: false },
@@ -626,6 +831,19 @@ fn life(z: &mut ChildSpawnerCommands, side: &SideBoard, whose: Whose, d: &mut Dr
     });
 }
 
+/// For each slot of a stack of `n` Life cards, from the bottom card up, the index into the face-up
+/// list that lies there, or `None` for a card that lies face down. `at` is the place of each face-up
+/// card among the Life cards, counted from the top (0): a card turned up or added keeps its place,
+/// with face-down cards over it or under it.
+pub(crate) fn stack_face_up(n: usize, at: &[u8]) -> Vec<Option<usize>> {
+    (0..n)
+        .map(|i| {
+            let place = u8::try_from(n - 1 - i).ok()?;
+            at.iter().position(|&p| p == place)
+        })
+        .collect()
+}
+
 fn face_up_life(
     stack: &mut ChildSpawnerCommands,
     b: &CardBox,
@@ -633,13 +851,23 @@ fn face_up_life(
     turned: UiTransform,
     d: &mut Draw,
 ) {
+    let pointed = Pointed {
+        card: b.card,
+        uid: b.uid,
+    };
     let mut e = stack.spawn((
         LifeCard { face_up: true },
         CardNode {
             uid: b.uid,
             card: b.card,
         },
-        Hovered::default(),
+        // A face-up Life card can be looked at, not acted on: a click reads it (ruling R56), and so
+        // does a right click.
+        crate::card::read_on_right_click(pointed),
+        Button,
+        observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+            out.write(UiCommand::Read(pointed));
+        }),
         at,
         turned,
         BackgroundColor(style::CARD_FACE),
@@ -655,7 +883,7 @@ fn face_up_life(
 }
 
 /// The latest trash card, face up at mat size, with the count; an empty trash is its count
-/// alone. A click on the zone opens the trash viewer.
+/// alone. A click on the zone opens the trash look.
 fn trash(z: &mut ChildSpawnerCommands, trash: &[CardBox], whose: Whose, d: &mut Draw) {
     z.spawn(Node {
         flex_shrink: 0.0,
@@ -667,13 +895,27 @@ fn trash(z: &mut ChildSpawnerCommands, trash: &[CardBox], whose: Whose, d: &mut 
                 card(w, top, Size::Mat(whose), d, Click::Through);
             }
             None => {
-                w.spawn(Node {
-                    width: d.mat(MAT.0),
-                    height: d.mat(MAT.1),
-                    ..default()
-                });
+                empty_place(w, ZoneName::Trash, d);
             }
         }
         count(w, trash.len());
     });
+}
+
+#[cfg(test)]
+mod life_places {
+    use super::stack_face_up;
+
+    /// Pudding turns up the top two cards and a card is then added on top: the face-up ones are the
+    /// second and third from the top, and the first listed (the nearer to the top) lies higher.
+    #[test]
+    fn a_face_up_card_lies_where_it_was_turned_not_on_top() {
+        // 5 cards, from the bottom: down, down, up (place 2), up (place 1), down (the top card).
+        assert_eq!(stack_face_up(5, &[1, 2]), [None, None, Some(1), Some(0), None]);
+        // With one flip and one card on top of it.
+        assert_eq!(stack_face_up(4, &[1]), [None, None, Some(0), None]);
+        // The top card face up, as before.
+        assert_eq!(stack_face_up(3, &[0]), [None, None, Some(0)]);
+        assert_eq!(stack_face_up(3, &[]), [None, None, None]);
+    }
 }

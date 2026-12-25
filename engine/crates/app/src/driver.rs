@@ -1,6 +1,8 @@
 //! The bot's moves, and my lone options when the app plays them, each after its wait. A card
 //! choice of mine with nothing to choose (ruling R28) and a block with no Blocker to block with
-//! (ruling R37) are played at once, whatever the switch says.
+//! (ruling R37) are played at once, whatever the switch says. A card choice that opens the pop-up
+//! window waits there instead, so Zach sees the cards and presses None (ruling R28 as amended by
+//! R59), unless the window holds no cards; "Play my only-choice moves" still plays it.
 
 use std::time::Duration;
 
@@ -59,7 +61,17 @@ pub(crate) struct Wait(Option<(u64, Duration)>);
 
 pub(crate) fn build(app: &mut App) {
     app.init_resource::<Wait>()
-        .add_systems(Update, drive.run_if(resource_exists::<Play>));
+        .add_systems(
+            Update,
+            // A replay moves on before the board is drawn, and `drive` leaves it alone.
+            (crate::replay::step, drive.run_if(resource_exists::<Play>)).chain(),
+        );
+}
+
+/// Whether my decision opens a pop-up window with cards in it. A window with none has nothing to
+/// see, so R28 plays it at once.
+fn windowed(play: &Play) -> bool {
+    crate::popup::shown(&play.session.board(false)).is_some_and(|p| !p.cards.is_empty())
 }
 
 /// Waits while the flag dialog is open, so the flag lands on the moment Zach saw.
@@ -70,7 +82,8 @@ pub(crate) fn drive(
     mut wait: ResMut<Wait>,
     mut save_problem: ResMut<SaveProblem>,
 ) {
-    if play.flag_open {
+    // A replay's moves are not the app's to make, whoever the session says is waiting.
+    if play.flag_open || play.replaying() {
         return;
     }
     let now = time.elapsed();
@@ -81,9 +94,10 @@ pub(crate) fn drive(
     };
     wait.0 = Some((serial, began));
     let waiting = play.session.waiting();
+    let at_once = play.session.at_once().is_some() && !windowed(&play);
     let delay = match waiting {
         Waiting::Bot => play.speed.delay(),
-        Waiting::Me if play.session.at_once().is_some() => Some(Duration::ZERO),
+        Waiting::Me if at_once => Some(Duration::ZERO),
         Waiting::Me if play.play_only_choices && play.session.only_choice() => {
             Some(MY_ONLY_CHOICE_DELAY)
         }
@@ -94,10 +108,15 @@ pub(crate) fn drive(
     }
     let moved = match waiting {
         Waiting::Bot => play.session.bot_move(),
-        _ => play.session.play_at_once() || play.session.choose_only(),
+        _ if at_once => play.session.play_at_once(),
+        _ => play.session.choose_only(),
     };
     if moved {
-        play.commit(Effect::Moved, &library.playtests_dir, &mut save_problem);
+        // A move the board makes by itself, the bot's or one it plays at once, leaves the card I
+        // selected selected: only a move of mine drops it.
+        let mine = waiting == Waiting::Me && !at_once;
+        let effect = if mine { Effect::Moved } else { Effect::BotMoved };
+        play.commit(effect, &library.playtests_dir, &mut save_problem);
         wait.0 = Some((play.session.serial(), now));
     }
 }

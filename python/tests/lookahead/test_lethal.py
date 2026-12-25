@@ -43,10 +43,43 @@ def test_defensive_unknown_counts_cap_hits_and_they_veto_nothing():
     opts = list(range(len(d["actions"])))
     guesses = deal(live, 1, [1, 2, 3, 4], ToyTracker())
     res = defensive(opts, d["actions"], guesses, rocks_seat=1, node_cap=1, slack_games=0)
-    # passing ends the game at once (a lost game, no search needed); the counter line needs more than 1 decision
+    # passing ends the game at once (4 known Zach wins); the counter line hits the cap in every guess (0 known, 4
+    # unknown). The unknowns could all be wins, so passing is not beaten by more than the slack: nothing is dropped.
+    kinds = [a["kind"] for a in d["actions"]]
+    counter, done = kinds.index("counter"), kinds.index("done")
     assert res.unknown == len(guesses)
-    assert [d["actions"][i]["kind"] for i in res.kept] == ["counter"]
-    assert res.counts[res.kept[0]] == 0
+    assert res.unknown_by_option == {counter: len(guesses), done: 0}
+    assert res.counts[counter] == 0 and res.counts[done] == len(guesses)
+    assert res.kept == opts and res.dropped == []
+
+
+def test_defensive_an_option_whose_searches_all_hit_the_cap_vetoes_nothing(monkeypatch):
+    # scripted forced_win results through the real `defensive`: option 0 is a Zach win in 3 of 32 guesses and safe in
+    # the other 29; option 1 hits the cap in all 32. Option 1 must not set the baseline that drops option 0.
+    from optcg_ai.lookahead import lethal
+    monkeypatch.setattr(lethal, "_after", lambda guess, live, option: (guess, option))
+    monkeypatch.setattr(lethal, "forced_win",
+                        lambda game, attacker, cap, cancel=None, deadline=None, **k:
+                        game[0] < 3 if game[1] == 0 else None)
+    res = lethal.defensive([0, 1], [{}, {}], list(range(32)), rocks_seat=1, node_cap=5000, slack_games=2)
+    assert res.counts == {0: 3, 1: 0}
+    assert res.unknown == 32 and res.unknown_by_option == {0: 0, 1: 32}
+    assert res.kept == [0, 1] and res.dropped == []
+
+
+def test_defensive_known_losses_beyond_every_worst_case_still_drop():
+    from optcg_ai.lookahead import lethal
+    # option 0: 10 known wins; option 1: 0 known, 3 unknown (worst case 3); slack 2 -> limit 5 -> 0 is dropped
+    wins = {0: lambda g: g < 10, 1: lambda g: None if g < 3 else False}
+    import pytest
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(lethal, "_after", lambda guess, live, option: (guess, option))
+        mp.setattr(lethal, "forced_win", lambda game, attacker, cap, cancel=None, deadline=None, **k: wins[game[1]](game[0]))
+        res = lethal.defensive([0, 1], [{}, {}], list(range(32)), rocks_seat=1, node_cap=5000, slack_games=2)
+    finally:
+        mp.undo()
+    assert res.kept == [1] and res.dropped == [0]
 
 
 def test_defensive_an_option_no_guess_can_play_is_never_preferred():
@@ -132,7 +165,9 @@ def test_options_are_always_compared_on_the_same_guesses_when_time_runs_out(monk
         assert res.unknown % len(opts) == 0, cut
         searched = 4 - res.unknown // len(opts)
         assert res.counts == {o: (searched if o == done else 0) for o in opts}, cut
-        assert res.dropped == ([done] if searched else []), cut
+        # every option has the same unknown tail, so 'done' (a known loss per searched guess) is dropped only once its
+        # known losses beat the other option's worst case (all the unknown tail as wins)
+        assert res.dropped == ([done] if searched > 4 - searched else []), cut
 
 
 class CountingTracker(ToyTracker):

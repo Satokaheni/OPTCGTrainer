@@ -50,6 +50,14 @@ fn hand_cards(state: &Value) -> impl Iterator<Item = &Value> {
 /// loses its effect targets, and every V1 or V2 hand card loses its `counter`.
 pub fn normalize(state: &Value, v: RecordVersion) -> Value {
     let mut s = state.clone();
+    // The DON!! cards are compared on their own (`don_cards_difference`), and the effect's targets
+    // name no DON!! card: the engine's picks are kinds.
+    if let Some(table) = s.as_object_mut() {
+        table.remove("don_cards");
+    }
+    if let Some(targets) = s.get_mut("effect").and_then(|e| e.get_mut("targets")).and_then(Value::as_array_mut) {
+        targets.retain(|t| !t.as_i64().is_some_and(crate::actions::is_don_number));
+    }
     if v == RecordVersion::V1 {
         correct_old_power(&mut s);
         if let Some(effect) = s.get_mut("effect").and_then(Value::as_object_mut) {
@@ -70,7 +78,7 @@ pub fn normalize(state: &Value, v: RecordVersion) -> Value {
 
 /// DON!! count +1000 each for the turn player's cards only, and the sim before 2026-11-08 left
 /// them out of every field card's power.
-fn correct_old_power(s: &mut Value) {
+pub(crate) fn correct_old_power(s: &mut Value) {
     if s.get("power_on_owners_turn").and_then(Value::as_bool) == Some(true)
         || s.get("players").is_none()
     {

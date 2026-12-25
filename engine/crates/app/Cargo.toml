@@ -7,9 +7,16 @@ edition.workspace = true
 name = "optcg-app"
 path = "src/main.rs"
 
+[features]
+# `--position NAME` for a screenshot: tables built with the test-only builders, so it is off by
+# default (see `positions.rs`).
+positions = ["optcg_core/testing", "optcg_play/testing"]
+
 [dependencies]
-bevy = { version = "=0.20.1", default-features = false, features = ["ui", "system_font_discovery", "jpeg"] }
+bevy = { version = "=0.20.1", default-features = false, features = ["ui", "system_font_discovery", "jpeg", "system_clipboard"] }
 clap.workspace = true
+libc = "=0.2.191"
+serde_json.workspace = true
 optcg_cards.workspace = true
 optcg_core.workspace = true
 optcg_play.workspace = true
@@ -18,4 +25,3 @@ optcg_play.workspace = true
 # Test-only builders: `Scenario` and `Session::around` build positions random games don't reach.
 optcg_core = { workspace = true, features = ["testing"] }
 optcg_play = { workspace = true, features = ["testing"] }
-serde_json.workspace = true

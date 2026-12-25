@@ -18,10 +18,10 @@ pub mod testing;
 pub mod view;
 pub mod whynot;
 
-pub use actions::{Action, ButtonKind, Decision};
+pub use actions::{Action, ButtonKind, Decision, DonSpot};
 pub use events::Event;
 pub use ids::{Seat, Uid, ZoneKind};
 pub use phase::Phase;
 pub use rules::checks::{EndReason, Outcome};
-pub use state::Game;
+pub use state::{ActedStep, Game, HeldDon};
 pub use whynot::{Illegal, WhyNot};

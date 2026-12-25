@@ -28,18 +28,19 @@ pub struct Args {
     check_cases: Option<Option<PathBuf>>,
 }
 
-pub fn run(root: &Path, args: Args) -> Result<ExitCode, String> {
+pub fn run(root: &Path, set: Option<&str>, args: Args) -> Result<ExitCode, String> {
     match (args.check_cases, args.file) {
         (Some(dir), _) => {
             let dir = dir.unwrap_or_else(|| root.join("engine/playtests/cases"));
-            Ok(check_cases(crate::load_db(root)?, &dir))
+            Ok(check_cases(root, set, &dir))
         }
-        (None, Some(file)) => show(root, &file, args.at).map(|()| ExitCode::SUCCESS),
+        (None, Some(file)) => show(root, set, &file, args.at).map(|()| ExitCode::SUCCESS),
         (None, None) => unreachable!("clap requires one of --file and --check-cases"),
     }
 }
 
-fn check_cases(db: Arc<CardDb>, dir: &Path) -> ExitCode {
+/// Each case plays on the card set its file was saved with, unless `--set` names one.
+fn check_cases(root: &Path, set: Option<&str>, dir: &Path) -> ExitCode {
     let mut failed = 0;
     let mut total = 0;
     for (path, loaded) in load_cases(dir) {
@@ -48,7 +49,11 @@ fn check_cases(db: Arc<CardDb>, dir: &Path) -> ExitCode {
             |n| n.to_string_lossy().into_owned(),
         );
         total += 1;
-        match loaded.and_then(|case| check_case(Arc::clone(&db), &case).map(|()| case.about)) {
+        let checked = loaded.and_then(|case| {
+            let db = crate::load_db_for_saved(root, set, &case.playtest.saved.cards_version)?;
+            check_case(db, &case).map(|()| case.about)
+        });
+        match checked {
             Ok(about) => println!("ok    {name}: {about}"),
             Err(message) => {
                 failed += 1;
@@ -65,9 +70,9 @@ fn check_cases(db: Arc<CardDb>, dir: &Path) -> ExitCode {
     }
 }
 
-fn show(root: &Path, file: &Path, at: Option<usize>) -> Result<(), String> {
+fn show(root: &Path, set: Option<&str>, file: &Path, at: Option<usize>) -> Result<(), String> {
     let playtest = Playtest::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let db = crate::load_db(root)?;
+    let db = crate::load_db_for_saved(root, set, &playtest.saved.cards_version)?;
     let moves = playtest.saved.choices.len();
     let me = playtest.me;
     let seat_line =
@@ -199,7 +204,7 @@ fn card(c: &CardBox) -> String {
     text.push(')');
     for (on, word) in [
         (c.rested, "rested"),
-        (c.sick, "can't attack yet"),
+        (c.sick && !c.rush, "can't attack yet"),
         (c.silenced, "effects off"),
     ] {
         if on {
@@ -207,4 +212,39 @@ fn card(c: &CardBox) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use optcg_cards::{CardIdx, CardKind};
+
+    use super::*;
+
+    fn just_played(rush: bool) -> CardBox {
+        CardBox {
+            uid: Some(1),
+            card: CardIdx(0),
+            name: "Robson".to_owned(),
+            kind: CardKind::Character,
+            cost: 3,
+            power: 4000,
+            counter: 0,
+            don: 0,
+            rested: false,
+            sick: true,
+            silenced: false,
+            cant_attack: false,
+            cant_rest: false,
+            blocker: false,
+            rush,
+            actionable: false,
+        }
+    }
+
+    /// A Character that was just played can't attack yet, unless it has [Rush].
+    #[test]
+    fn a_card_with_rush_is_not_called_unable_to_attack() {
+        assert!(card(&just_played(false)).contains("[can't attack yet]"));
+        assert!(!card(&just_played(true)).contains("can't attack yet"));
+    }
 }

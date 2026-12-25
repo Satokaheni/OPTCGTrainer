@@ -206,10 +206,15 @@ struct Side {
     hand: Vec<String>,
     deck: Option<Vec<String>>,
     life: Vec<String>,
+    /// How many Life cards from the top lie face up.
+    life_up: Vec<usize>,
+    /// Hand cards, by id, that the other seat has seen.
+    hand_seen: Vec<String>,
     field: Vec<String>,
     rested_field: Vec<String>,
     trash: Vec<String>,
     don: Option<DonCounts>,
+    held: crate::state::HeldDon,
     leader_rested: bool,
 }
 
@@ -266,6 +271,18 @@ impl Scenario {
         self
     }
 
+    /// The Life cards at these places (0 is the top) lie face up, known to both seats.
+    pub fn life_face_up(mut self, seat: Seat, places: &[usize]) -> Scenario {
+        self.sides[seat.index()].life_up = places.to_vec();
+        self
+    }
+
+    /// The first card of each of these ids in `seat`'s hand is known by name to the other seat.
+    pub fn hand_seen(mut self, seat: Seat, ids: &[&str]) -> Scenario {
+        self.sides[seat.index()].hand_seen = Self::owned(ids);
+        self
+    }
+
     /// Characters and a Stage, active and not summoning-sick.
     pub fn field(mut self, seat: Seat, ids: &[&str]) -> Scenario {
         self.sides[seat.index()].field = Self::owned(ids);
@@ -296,6 +313,13 @@ impl Scenario {
             active,
             rested,
         });
+        self
+    }
+
+    /// How many of a seat's active and rested DON!! an effect holds (they stay as they are in the
+    /// seat's next Refresh Phase).
+    pub fn held_don(mut self, seat: Seat, active: u8, rested: u8) -> Scenario {
+        self.sides[seat.index()].held = crate::state::HeldDon { active, rested };
         self
     }
 
@@ -377,6 +401,28 @@ impl Scenario {
             step: Step::Main,
         };
         let mut g = Game::from_table(setup, cards);
+        g.held = [self.sides[0].held, self.sides[1].held];
+        for seat in Seat::BOTH {
+            let mut marked: Vec<Uid> = Vec::new();
+            for id in &self.sides[seat.index()].hand_seen {
+                let card = idx(id);
+                let uid = g
+                    .zone(seat, ZoneKind::Hand)
+                    .into_iter()
+                    .find(|&(u, c)| c == card && !marked.contains(&u))
+                    .unwrap_or_else(|| panic!("{seat:?} has no unseen {id} in the hand"))
+                    .0;
+                marked.push(uid);
+                g.card_mut(uid).known[seat.other().index()] =
+                    crate::knowledge::Knowledge { identity: true, position: false };
+            }
+            for &place in &self.sides[seat.index()].life_up {
+                let uid = g.zone_uids(seat, ZoneKind::Life)[place];
+                let c = g.card_mut(uid);
+                c.face_up = true;
+                c.known = [crate::knowledge::Knowledge::FULL; 2];
+            }
+        }
         for uid in rested {
             g.card_mut(uid).rested = true;
         }

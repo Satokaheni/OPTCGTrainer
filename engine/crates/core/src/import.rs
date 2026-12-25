@@ -194,6 +194,9 @@ pub fn import_table(db: Arc<CardDb>, table: Table, seed: u64) -> Result<Game, Ta
         state.rested = c.rested;
         state.don = c.don;
         state.sick = c.sick;
+        // The sim's table has `bSummonSick` only; the two differ just after a card that attacks
+        // the turn it is played (`GainRush`), which no typed effect does yet.
+        state.first_turn = c.sick;
         state.silenced = c.silenced;
         if c.zone == ZoneKind::Life && c.face_up {
             state.face_up = true;

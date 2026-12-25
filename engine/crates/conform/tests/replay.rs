@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use optcg_cards::{CardKind, check_deck, load_deck};
+use optcg_cards::{CardKind, load_deck};
 use optcg_conform::gaps;
 use optcg_conform::replay::{
     GameReport, MismatchKind, ReplayOptions, lists_put_back_picks, replay, replay_all,
@@ -623,7 +623,7 @@ fn a_deck_the_engine_refuses_is_a_failure_unless_development_allows_it() {
     game.decks = ["luffy_rg".to_owned(), "rocks".to_owned()];
     // luffy_rg is refused by the card data itself, whatever the engine supports.
     let deck = load_deck(&optcg_cards::repo_path("decks/luffy_rg.txt"), &db()).expect("deck loads");
-    let missing = check_deck(&deck, &db()).expect_err("E1 does not cover this deck");
+    let missing = optcg_cards::check_pieces(&deck, &db()).expect_err("E1 does not cover this deck");
 
     let strict = replay(db(), &game, &diffs(), &ReplayOptions::default());
     let f = strict.failure.expect("refused");
@@ -814,3 +814,80 @@ fn a_replacement_prompt_the_engine_never_asks_is_skipped_by_d016() {
     assert!(report.failure.is_none(), "{:?}", report.failure);
     assert_eq!(report.excused.get("D016"), Some(&1), "{:?}", report.excused);
 }
+
+/// A set has no card text, so what the approved differences need to know about a card (a [Trigger],
+/// [Rush: Character]) has to come from its effect data. The same cards without their text give the
+/// same report.
+#[test]
+fn cards_without_text_give_the_report_cards_with_text_give() {
+    let repo = optcg_cards::repo_path;
+    let list = std::fs::read_to_string(repo("engine/cards/tested-1.44a.txt")).expect("the old list");
+    let plain = std::sync::Arc::new(
+        optcg_cards::CardDb::load_set(
+            "1.44a-no-text",
+            &repo("data/cards_dump.jsonl"),
+            &repo("data/1.45b/rules.json"),
+            &list,
+        )
+        .expect("the old cards load without their text"),
+    );
+    assert!(plain.def(plain.idx("OP17-045").unwrap()).text.is_none());
+    for (dir, file) in [("recordings", "0.json.gz"), ("recordings", "1.json.gz"), ("recordings", "10.json.gz")] {
+        let game = recording(dir, file);
+        let with = replay(db(), &game, &diffs(), &opts());
+        let without = replay(plain.clone(), &game, &diffs(), &opts());
+        assert!(with.failure.is_none(), "{file} with text: {:?}", with.failure);
+        assert!(without.failure.is_none(), "{file} without text: {:?}", without.failure);
+        assert_eq!(with.excused, without.excused, "{file}");
+        assert_eq!((with.matched, with.decisions), (without.matched, without.decisions), "{file}");
+    }
+}
+
+/// Review round 2, I3: Vista, Thatch or Borsalino (own) beside Kyo (ally), Buggy OP09-051 removes the own one. The sim
+/// queues the removed card's own replacement first, then the allies' (1.46b 18764), and its order question lists both,
+/// whichever lies further left on the field. The engine does the same, so the replay passes with D011 only.
+/// Plays `picks` in the engine and records each decision as the engine shows it.
+fn play_move(g: &mut Game, moves: &mut Vec<optcg_conform::load::RecordedMove>, pick: Action) {
+    let mut m = move_of(g, moves.len() as u32, &[], 0);
+    m.chosen = g.decision().options.iter().position(|o| *o == pick).unwrap_or_else(|| panic!("{pick:?} in {:?}", g.decision().options));
+    moves.push(m);
+    g.apply(&pick).expect("legal");
+}
+fn cancel_button_action() -> Action { Action::Button { kind: ButtonKind::Cancel, choice: -1 } }
+
+/// Vista, Thatch or Borsalino (own) and Kyo (ally): Buggy OP09-051 removes the first. The sim queues the own one first
+/// (1.46b 18764), then the allies', and its order question lists both, whichever lies further left.
+#[test]
+fn the_cards_own_replacement_is_queued_first_wherever_it_lies_and_d011_excuses_the_rest() {
+    for own in ["OP13-046", "OP08-045", "OP12-053"] { for own_left in [true, false] { for used in [false, true] {
+        let card = plain_counter_card();
+        let field = if own_left { [own, "OP17-045"] } else { ["OP17-045", own] };
+        let g0 = buggy_scenario().don(Seat::P0, 10, 0, 0).hand(Seat::P0, &["OP09-051"]).hand(Seat::P1, &[card, card, card]).field(Seat::P1, &field).build();
+        let (b, v) = (uid(&g0, Seat::P0, ZoneKind::Hand, "OP09-051"), uid(&g0, Seat::P1, ZoneKind::Characters, own));
+        let (mut g, mut moves) = (g0.clone(), Vec::new());
+        play_move(&mut g, &mut moves, Action::Deploy(b)); play_move(&mut g, &mut moves, Action::Pick(v));
+        let q = moves.len();
+        let table = export_state(&g);
+        let ids: Vec<String> = table["action_choices"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_owned()).collect();
+        let pick = g.decision().options[0];
+        assert_eq!(ids.len(), 2, "both waiting effects are in the table");
+        play_move(&mut g, &mut moves, pick);
+        let mut list = table["action_choices"].as_array().unwrap().clone();
+        list.sort_by_key(|c| c["id"] == "OP17-045");
+        for (i, c) in list.iter_mut().enumerate() { c["uid"] = json!(1000000 + i); }
+        moves[q].state["action_choices"] = json!(list);
+        moves[q].actions = vec![json!({"kind": "click", "card": 1000000}), json!({"kind": "click", "card": 1000001})];
+        moves[q].chosen = 0;
+        let o = g.decision().options.clone();
+        let a = if used { o.iter().copied().find(|a| *a != cancel_button_action()).unwrap() } else { cancel_button_action() };
+        play_move(&mut g, &mut moves, a);
+        let mut n = 0; while g.decision().actor == Seat::P1 && n < 6 { n += 1; let o = g.decision().options.clone(); let a = if o.contains(&cancel_button_action()) { cancel_button_action() } else { o[0] }; play_move(&mut g, &mut moves, a); }
+        let m = move_of(&g, moves.len() as u32, &[], 0); moves.push(m);
+        let mut game = partial_game(Seat::P0, moves); game.human_seat = Some(Seat::P0);
+        let r = run(&game);
+        let what = format!("{own} left {own_left} used {used}");
+        assert!(r.failure.is_none(), "{what}: {:?}", r.failure.map(|f| (f.what, f.decision, f.detail)));
+        assert!(r.excused.contains_key("D011"), "{what}: the sim lists Kyo's click too, D011 excuses it: {:?}", r.excused);
+    } } }
+}
+

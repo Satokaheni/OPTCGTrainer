@@ -158,7 +158,6 @@ fn declined_removal_runs_the_step_after_the_removal_once() {
     declined_removal_runs_the_effect_to_its_own_end(BLADE_THEN_DRAW, true);
 }
 
-const HIDDEN_ORDER: Knowledge = Knowledge { identity: true, position: false };
 
 /// CR 3-1-7: one Character has no order to choose, so the owner is asked nothing, and the
 /// opponent keeps knowing where it is.
@@ -207,6 +206,8 @@ fn owner_removing_their_own_characters_orders_nothing_and_hides_the_order() {
     let at_bottom: HashSet<Uid> = deck[deck.len() - 2..].iter().copied().collect();
     assert_eq!(at_bottom, HashSet::from([cabaji, alvida]));
     for card in [cabaji, alvida] {
-        assert_eq!(g.card(card).known, [Knowledge::FULL, HIDDEN_ORDER]);
+        // The order is hidden, and the owner's draw after it costs the other
+        // player the name too: it can't tell whether the card drawn was one of the two.
+        assert_eq!(g.card(card).known, [Knowledge::FULL, Knowledge::NONE]);
     }
 }

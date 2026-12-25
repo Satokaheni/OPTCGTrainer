@@ -11,12 +11,14 @@ use optcg_core::state::DonCounts;
 use optcg_core::{Event, Game, Phase, Seat, Uid, ZoneKind};
 use serde_json::Value;
 
+use crate::version::{RecordVersion, correct_old_power, state_version};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportError {
     /// A field the table should have is missing or the wrong kind. Names its path.
     Field(String),
     UnknownCard(String),
-    /// A table the engine can't be built at: an effect is resolving, or it waits on a [Trigger]
+    /// A table the engine can't be built at: an effect is resolving or waiting, or it waits on a [Trigger]
     /// or a Deploy swap, which the table doesn't name the card for.
     Unsupported(String),
     Table(TableError),
@@ -79,6 +81,17 @@ pub fn import_table(
     first: Seat,
     seed: u64,
 ) -> Result<Game, ImportError> {
+    // A table of the oldest recorder version lists the turn player's power without the attached
+    // DON!!, and the power read below is what the card shows now.
+    let corrected;
+    let table = if state_version(table) == RecordVersion::V1 {
+        let mut copy = table.clone();
+        correct_old_power(&mut copy);
+        corrected = copy;
+        &corrected
+    } else {
+        table
+    };
     let phase = table["phase"].as_str().ok_or_else(|| field("phase"))?;
     let players = table["players"]
         .as_array()
@@ -141,14 +154,20 @@ pub fn import_table(
         };
     }
 
-    if !table["effect"].is_null()
-        || table["shown"].as_array().is_some_and(|s| !s.is_empty())
+    if !table["effect"].is_null() {
+        return Err(ImportError::Unsupported(
+            "an effect is resolving".to_owned(),
+        ));
+    }
+    // No effect is resolving, but the sim lists cards it shows or effects waiting to be chosen.
+    if table["shown"].as_array().is_some_and(|s| !s.is_empty())
         || table["action_choices"]
             .as_array()
             .is_some_and(|s| !s.is_empty())
     {
         return Err(ImportError::Unsupported(
-            "an effect is resolving".to_owned(),
+            "an effect is waiting (the table lists shown cards or effects to choose from)"
+                .to_owned(),
         ));
     }
     let table_uid = |key: &'static str| uid_of(&table[key], key);
@@ -183,7 +202,7 @@ pub fn import_table(
             .ok_or_else(|| field("counter_amount"))?,
     )
     .map_err(|_| field("counter_amount"))?;
-    Ok(build(
+    let mut g = build(
         db,
         Table {
             cards,
@@ -194,7 +213,27 @@ pub fn import_table(
             counter_amount,
         },
         seed,
-    )?)
+    )?;
+    // What changed a card's cost or power this turn isn't in the table, only the number it shows.
+    // Every cost of both seats is set before the first power is read: a passive reads the costs
+    // of either side.
+    for p in players {
+        for c in p["characters"].as_array().into_iter().flatten() {
+            let shown = c["cost"].as_i64().and_then(|n| i8::try_from(n).ok());
+            if let (Ok(uid), Some(shown)) = (uid_of(&c["uid"], "uid"), shown) {
+                g.match_shown_cost(uid, shown);
+            }
+        }
+    }
+    for p in players {
+        for c in std::iter::once(&p["leader"]).chain(p["characters"].as_array().into_iter().flatten()) {
+            let shown = c["power"].as_i64().and_then(|n| i32::try_from(n).ok());
+            if let (Ok(uid), Some(shown)) = (uid_of(&c["uid"], "uid"), shown) {
+                g.match_shown_power(uid, shown);
+            }
+        }
+    }
+    Ok(g)
 }
 
 /// After `seat` redrew its opening hand, deals that seat the cards the sim dealt it, as the very next

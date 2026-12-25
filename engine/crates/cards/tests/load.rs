@@ -4,7 +4,7 @@ use std::fs;
 use optcg_cards::repo_path;
 
 use optcg_cards::testing::{real_db, test_db};
-use optcg_cards::{CardKind, check_deck, load_deck, settings_of};
+use optcg_cards::{CardDb, CardIdx, CardKind, CardSets, Deck, NOT_TESTED, check_deck, check_pieces, load_deck, settings_of};
 use serde_json::{Value, json};
 
 const ROCKS: &str = "decks/rocks.txt";
@@ -208,87 +208,183 @@ fn extra_strike_types_join_the_attributes() {
     assert_eq!(db.def(db.idx("T-002").unwrap()).attributes, [2]);
 }
 
-/// A card whose sim data runs is still refused until its data has been checked against its
-/// official text: Gecko Moria, Shiryu and Kidd play wrongly from data that disagrees with the card.
+const OLD_LIST: &str = include_str!("../../../cards/tested-1.44a.txt");
+
+/// A temporary folder with one set, `9.9z`, and its tested list when `tested` is given.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn with_set(name: &str, cards: &str, tested: Option<&str>) -> Folder {
+        let root = std::env::temp_dir().join(format!("optcg-tested-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data/9.9z")).unwrap();
+        fs::write(root.join("data/9.9z/cards.jsonl"), cards).unwrap();
+        fs::write(
+            root.join("data/9.9z/rules.json"),
+            r#"{"formats":[],"blocks":{},"any_number":[],"leader_refuses":{},"categories":{}}"#,
+        )
+        .unwrap();
+        let folder = Folder(root);
+        if let Some(list) = tested {
+            folder.write_list(list);
+        }
+        folder
+    }
+
+    fn write_list(&self, list: &str) {
+        fs::create_dir_all(self.0.join("engine/cards")).unwrap();
+        fs::write(self.0.join("engine/cards/tested-9.9z.txt"), list).unwrap();
+    }
+
+    fn db(&self) -> std::sync::Arc<CardDb> {
+        CardSets::find(&self.0).named("9.9z").expect("the set loads")
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const DRAW: &str = r#"{"proc":{"OnPlay":true},"steps":[{"details":{},"target":[],"effect":{"DrawCards":1}}]}"#;
+const LACKS_A_PIECE: &str = r#"{"newFlag":3,"proc":{"OnPlay":true},"steps":[{"details":{},"target":[],"effect":{"DrawCards":1}}]}"#;
+
+fn set_cards() -> String {
+    let leader = "T-LEAD\t{\"cardDefinition\":{\"cardType\":0,\"cardLife\":4}}\n";
+    let plain = "T-PLAIN\t{\"cardDefinition\":{\"cardType\":1,\"cardCost\":1}}\n";
+    let works = format!("T-WORKS\t{{\"cardDefinition\":{{\"cardType\":1,\"cardCost\":1,\"actionV3s\":[{DRAW}]}}}}\n");
+    let lacks = format!("T-LACKS\t{{\"cardDefinition\":{{\"cardType\":1,\"cardCost\":1,\"actionV3s\":[{LACKS_A_PIECE}]}}}}\n");
+    format!("{leader}{plain}{works}{lacks}")
+}
+
+fn deck_of(db: &CardDb, ids: &[&str]) -> Deck {
+    Deck {
+        name: String::new(),
+        leader: db.idx("T-LEAD").unwrap(),
+        cards: ids.iter().map(|id| db.idx(id).unwrap_or_else(|| panic!("{id}"))).collect(),
+    }
+}
+
+fn refusal(db: &CardDb, ids: &[&str]) -> std::collections::BTreeMap<String, Vec<String>> {
+    match check_deck(&deck_of(db, ids), db) {
+        Ok(()) => Default::default(),
+        Err(u) => u.cards.into_iter().map(|(card, why)| (card, why.into_iter().collect())).collect(),
+    }
+}
+
+/// A card with effect data plays when the engine has every piece it uses and its id is on the
+/// set's tested list. The two are separate reasons, and both are named.
 #[test]
-fn cards_with_effects_must_be_text_checked() {
+fn a_card_needs_its_pieces_and_its_place_on_the_list() {
+    let folder = Folder::with_set("gate", &set_cards(), Some("# nothing yet\n"));
+    let db = folder.db();
+    assert_eq!(NOT_TESTED, "not tested against the sim yet");
+
+    let refused = refusal(&db, &["T-WORKS", "T-LACKS", "T-PLAIN"]);
+    assert_eq!(refused.keys().collect::<Vec<_>>(), ["T-LACKS", "T-WORKS"], "{refused:?}");
+    assert_eq!(refused["T-WORKS"], [NOT_TESTED]);
+    assert_eq!(refused["T-LACKS"], ["action.newFlag", NOT_TESTED]);
+
+    folder.write_list("T-WORKS\nT-LACKS\n");
+    let db = folder.db();
+    let refused = refusal(&db, &["T-WORKS", "T-LACKS", "T-PLAIN"]);
+    assert_eq!(refused.keys().collect::<Vec<_>>(), ["T-LACKS"], "being listed does not supply a missing piece: {refused:?}");
+    assert_eq!(refused["T-LACKS"], ["action.newFlag"]);
+}
+
+/// The replay test checks pieces alone: a card earns its place by being replayed first.
+#[test]
+fn replays_need_the_pieces_but_not_the_place_on_the_list() {
+    let folder = Folder::with_set("pieces", &set_cards(), None);
+    let db = folder.db();
+    let deck = deck_of(&db, &["T-WORKS", "T-PLAIN"]);
+    assert!(check_deck(&deck, &db).is_err());
+    check_pieces(&deck, &db).expect("every piece is there");
+    let refused = check_pieces(&deck_of(&db, &["T-WORKS", "T-LACKS"]), &db).expect_err("a piece is missing").cards;
+    assert_eq!(refused.keys().collect::<Vec<_>>(), ["T-LACKS"]);
+    assert_eq!(refused["T-LACKS"].iter().collect::<Vec<_>>(), ["action.newFlag"]);
+}
+
+/// A card with no effect data has no rule of its own to test.
+#[test]
+fn a_card_with_no_effect_data_plays() {
+    let folder = Folder::with_set("plain", &set_cards(), Some(""));
+    let db = folder.db();
+    assert!(!db.def(db.idx("T-PLAIN").unwrap()).tested);
+    assert!(refusal(&db, &["T-PLAIN"]).is_empty());
+    assert!(refusal(&db, &["T-PLAIN", "T-WORKS"]).contains_key("T-WORKS"));
+}
+
+/// A set with no tested list has no card with effect data that plays.
+#[test]
+fn a_set_with_no_tested_list_plays_only_cards_with_no_effect_data() {
+    let folder = Folder::with_set("nolist", &set_cards(), None);
+    let db = folder.db();
+    assert!(refusal(&db, &["T-PLAIN"]).is_empty());
+    assert_eq!(refusal(&db, &["T-WORKS"])["T-WORKS"], [NOT_TESTED]);
+}
+
+#[test]
+fn rocks_and_buggy_still_play_on_the_old_list() {
     let db = real_db();
     for deck in [ROCKS, BUGGY] {
         let deck = load_deck(&repo_path(deck), &db).unwrap();
         check_deck(&deck, &db).unwrap_or_else(|u| panic!("{u}"));
     }
+    let sets = CardSets::find(&repo_path(""));
+    let old = sets.named("1.44a").expect("the old set");
+    assert_eq!(old.version(), db.version(), "the set 1.44a is the old pair of files");
+    for deck in [ROCKS, BUGGY] {
+        let deck = load_deck(&repo_path(deck), &old).unwrap();
+        check_deck(&deck, &old).unwrap_or_else(|u| panic!("{u}"));
+    }
+    let listed = optcg_cards::tested_ids(OLD_LIST);
+    assert_eq!(listed.len(), 30, "the 30 cards `verified.txt` held");
+    let in_decks: BTreeSet<String> = [ROCKS, BUGGY]
+        .iter()
+        .flat_map(|d| {
+            let deck = load_deck(&repo_path(d), &db).unwrap();
+            std::iter::once(deck.leader).chain(deck.cards).map(|i| db.def(i).id.clone()).collect::<Vec<_>>()
+        })
+        .filter(|id| !db.def(db.idx(id).unwrap()).actions.is_empty())
+        .collect();
+    assert_eq!(in_decks, listed.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>());
+}
+
+/// Gecko Moria, Shiryu and Kidd play wrongly from data that disagrees with the card, so a card
+/// the list leaves out stays refused.
+#[test]
+fn cards_off_the_list_stay_refused() {
+    let db = real_db();
     let rocks = load_deck(&repo_path(ROCKS), &db).unwrap();
     for id in ["OP07-042", "OP14-048", "P-067"] {
         let mut deck = rocks.clone();
         deck.cards[0] = db.idx(id).unwrap();
         let refused = check_deck(&deck, &db).expect_err(id).cards;
         assert_eq!(refused.keys().collect::<Vec<_>>(), [id], "{refused:?}");
-        assert!(refused[id].contains(optcg_cards::NOT_TEXT_CHECKED), "{id}: {:?}", refused[id]);
-    }
-    // A card with no effect at all needs no check.
-    let vanilla = (0..db.len() as u16)
-        .map(optcg_cards::CardIdx)
-        .find(|&i| {
-            let d = db.def(i);
-            d.kind == CardKind::Character
-                && d.actions.is_empty()
-                && d.unsupported.is_empty()
-                && d.text.as_ref().is_some_and(|t| t.effect.is_empty() && t.trigger.is_empty())
-        })
-        .expect("a vanilla Character");
-    let mut deck = rocks;
-    deck.cards[0] = vanilla;
-    assert!(check_deck(&deck, &db).is_ok());
-}
-
-/// A card with no official text entry can't be checked against its text, so it is refused unless
-/// it is on `verified.txt`. These cards have none, and each would otherwise pass.
-#[test]
-fn cards_with_no_official_text_are_refused() {
-    let db = real_db();
-    let rocks = load_deck(&repo_path(ROCKS), &db).unwrap();
-    for id in ["OP18-003", "P-064", "P-080", "P-087", "P-123", "P-124", "P-125", "P-127", "P-131", "P-161"] {
-        let idx = db.idx(id).unwrap_or_else(|| panic!("{id} is in the dump"));
-        assert!(db.def(idx).text.is_none(), "{id} has a text entry");
-        let mut deck = rocks.clone();
-        if db.def(idx).kind == CardKind::Leader {
-            deck.leader = idx;
-        } else {
-            deck.cards[0] = idx;
-        }
-        let refused = check_deck(&deck, &db).expect_err(id).cards;
-        assert_eq!(refused.keys().collect::<Vec<_>>(), [id], "{refused:?}");
-        assert!(refused[id].contains(optcg_cards::NO_OFFICIAL_TEXT), "{id}: {:?}", refused[id]);
+        assert!(refused[id].contains(NOT_TESTED), "{id}: {:?}", refused[id]);
     }
 }
 
-/// The whole gate, card by card: alone, a card passes only if every setting it uses runs and,
-/// unless it is on `verified.txt`, it has official text and no effect. Every listed id is a card.
+/// The whole gate, card by card: alone, a card passes only if every setting it uses runs and it
+/// either has no effect data or is on the list. Every listed id is a card.
 #[test]
-fn only_text_checked_cards_with_effects_pass_the_gate() {
+fn only_listed_cards_with_effects_pass_the_gate() {
     let db = real_db();
-    let verified: Vec<&str> = include_str!("../verified.txt")
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .collect();
+    let listed = optcg_cards::tested_ids(OLD_LIST);
     let mut passed_with_effect = Vec::new();
     for i in 0..db.len() as u16 {
-        let idx = optcg_cards::CardIdx(i);
+        let idx = CardIdx(i);
         let def = db.def(idx);
-        let deck = optcg_cards::Deck { name: String::new(), leader: idx, cards: Vec::new() };
-        if check_deck(&deck, &db).is_err() {
-            continue;
-        }
-        let listed = verified.contains(&def.id.as_str());
-        assert!(def.text.is_some() || listed, "{} passes with no official text", def.id);
-        let effect = !def.actions.is_empty() || def.text.as_ref().is_some_and(|t| !t.effect.is_empty() || !t.trigger.is_empty());
-        if effect {
-            assert!(listed, "{} passes with an effect nobody checked", def.id);
+        let deck = Deck { name: String::new(), leader: idx, cards: Vec::new() };
+        let passes = check_deck(&deck, &db).is_ok();
+        assert_eq!(passes, def.unsupported.is_empty() && (def.actions.is_empty() || listed.contains(&def.id.as_str())), "{}", def.id);
+        if passes && !def.actions.is_empty() {
             passed_with_effect.push(def.id.clone());
         }
     }
-    let missing: Vec<&&str> = verified.iter().filter(|id| db.idx(id).is_none()).collect();
-    assert!(missing.is_empty(), "verified ids not in the dump: {missing:?}");
+    let missing: Vec<&&str> = listed.iter().filter(|id| db.idx(id).is_none()).collect();
+    assert!(missing.is_empty(), "listed ids not in the dump: {missing:?}");
     assert_eq!(passed_with_effect.len(), 30, "the Rocks and Buggy cards: {passed_with_effect:?}");
 }

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from enum import Enum
 
 from optcg_ai.lookahead.guesses import Guess
-from optcg_ai.lookahead.players import Players
+from optcg_ai.lookahead.players import Item, Players
 
 
 class Horizon(Enum):
@@ -26,7 +26,8 @@ PASS_THROUGH = (KeyboardInterrupt, SystemExit, asyncio.CancelledError, Generator
 def playout_many(guesses: list[Guess], players: Players, rocks_seat: int,
                  horizon: Horizon = Horizon.NEXT_ROCKS_TURN, max_steps: int = 1500,
                  cancel: Callable[[], bool] = lambda: False,
-                 root_turn_player: int | None = None) -> list[float | None]:
+                 root_turn_player: int | None = None,
+                 choose: Callable[[list[int], list[Item]], list[int]] | None = None) -> list[float | None]:
     """Step every guess in lockstep (one `players.pick` per step) until each reaches the stopping point; return
     Rocks's score for each, lined up with `guesses`. Call it after the candidate move has been applied.
 
@@ -35,7 +36,11 @@ def playout_many(guesses: list[Guess], players: Players, rocks_seat: int,
     the whole call.
 
     `root_turn_player` is whose turn it was at the decision being searched. Without it, each guess starts from the
-    turn player of its first decision here."""
+    turn player of its first decision here.
+
+    `choose`, when given, makes each step's moves in place of `players.pick`: it gets the positions in `guesses` of
+    the guesses still playing and their (guess, decision) items, and returns an index into each d["actions"]. The
+    search tree uses it to walk its nodes; an error from it ends the whole call, as one from `players` does."""
     results: list[float | None] = [None] * len(guesses)
     prev: list[int | None] = [root_turn_player] * len(guesses)
     reached = [False] * len(guesses)  # Rocks's next turn has started
@@ -71,7 +76,8 @@ def playout_many(guesses: list[Guess], players: Players, rocks_seat: int,
         live = []
         if playing and steps < max_steps:  # past max_steps, the guesses still playing fail
             steps += 1
-            picks = players.pick([(guesses[i], d) for i, d in playing])
+            items = [(guesses[i], d) for i, d in playing]
+            picks = players.pick(items) if choose is None else choose([i for i, _ in playing], items)
             for (i, _), p in zip(playing, picks):
                 try:
                     guesses[i].apply(p)

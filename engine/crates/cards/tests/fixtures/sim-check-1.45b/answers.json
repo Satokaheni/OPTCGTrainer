@@ -1,0 +1,2402 @@
+{
+  "deck_000_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_001_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_002_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_003_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_004_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_005_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_006_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_007_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_008_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_009_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_010_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_011_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_012_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_013_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_014_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_015_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_016_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_017_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_018_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_019_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_020_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_021_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_022_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_023_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_024_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_025_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_026_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_027_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_028_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_029_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_030_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_031_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_032_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_033_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_034_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_035_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_036_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_037_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_038_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_039_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_040_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_041_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_042_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_043_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_044_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_045_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_046_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_047_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_048_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_049_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_050_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_051_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_052_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_053_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_054_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_055_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_056_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_057_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_058_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_059_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_060_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_061_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_062_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_063_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_064_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_065_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_066_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_067_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_068_block.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_069_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_070_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_071_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_072_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_073_refused.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_074_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_075_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_076_refused.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_077_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_078_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_079_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_080_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_081_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_082_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_083_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_084_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_085_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_086_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_087_refused.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_088_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_089_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_090_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_091_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_092_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_093_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_094_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_095_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_096_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_097_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_098_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_099_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_100_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_101_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_102_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_103_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_104_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_105_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_106_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_107_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_108_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_109_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_110_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_111_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_112_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_113_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_114_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_115_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_116_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_117_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_118_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_119_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_120_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_121_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_122_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_123_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_124_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_125_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_126_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_127_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_128_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_129_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_130_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_131_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_132_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_133_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_134_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_135_block.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_136_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_137_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_138_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_139_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_140_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_141_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_142_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_143_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_144_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_145_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_146_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_147_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_148_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_149_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_150_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_151_refused.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_152_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_153_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_154_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_155_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_156_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_157_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_158_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_159_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_160_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_161_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_162_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_163_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_164_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_165_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_166_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_167_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_168_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_169_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_170_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_171_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_172_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_173_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_174_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_175_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_176_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_177_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_178_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_179_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_180_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_181_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_182_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_183_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_184_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_185_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_186_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_187_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_188_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_189_refused.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_190_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_191_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_192_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_193_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_194_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_195_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_196_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_197_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_198_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_199_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_200_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_201_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_202_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_203_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_204_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_205_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_206_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_207_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_208_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_209_refused.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_210_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_211_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_212_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_213_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_214_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_215_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_216_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_217_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_218_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_219_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_220_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_221_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_222_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_223_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_224_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_225_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_226_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_227_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_228_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_229_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_230_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_231_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_232_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_233_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_234_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_235_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_236_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_237_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_238_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_239_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_240_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_241_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_242_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_243_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_244_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_245_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_246_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_247_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_248_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_249_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_250_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_251_block.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_252_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_253_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_254_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_255_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_256_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_257_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_258_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_259_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_260_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_261_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_262_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_263_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_264_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_265_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_266_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_267_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_268_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_269_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_270_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_271_block.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_272_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_273_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_274_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_275_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_276_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_277_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_278_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_279_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_280_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_281_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_282_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_283_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_284_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_285_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_286_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_287_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_288_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_289_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_290_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_291_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_292_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_293_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_294_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_295_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_296_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_297_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_298_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_299_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_300_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_301_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_302_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_303_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_304_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_305_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_306_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_307_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_308_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_309_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_310_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_311_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_312_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_313_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_314_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_315_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_316_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_317_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_318_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_319_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_320_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_321_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_322_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_323_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_324_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_325_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_326_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_327_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_328_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_329_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_330_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_331_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_332_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_333_block.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_334_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_335_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_336_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_337_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_338_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_339_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_340_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_341_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_342_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_343_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_344_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_345_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_346_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_347_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_348_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_349_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_350_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_351_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_352_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_353_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_354_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_355_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_356_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_357_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_358_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_359_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_360_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_361_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_362_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_363_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_364_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_365_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_366_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_367_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_368_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_369_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_370_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_371_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_372_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_373_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_374_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_375_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_376_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_377_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_378_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_379_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_380_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_381_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_382_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_383_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_384_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_385_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_386_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_387_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_388_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_389_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_390_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_391_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_392_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_393_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_394_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_395_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_396_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_397_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_398_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_399_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_400_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_401_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_402_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_403_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_404_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_405_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_406_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_407_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_408_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_409_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_410_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_411_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_412_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_413_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_414_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_415_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_416_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_417_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_418_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_419_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_420_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_421_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_422_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_423_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_424_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_425_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_426_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_427_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_428_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_429_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_430_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_431_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_432_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_433_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_434_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_435_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_436_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_437_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_438_block.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_439_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_440_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_441_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_442_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_443_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_444_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_445_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_446_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_447_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_448_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_449_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_450_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_451_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_452_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_453_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_454_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_455_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_456_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_457_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_458_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_459_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_460_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_461_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_462_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_463_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_464_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_465_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_466_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_467_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_468_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_469_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_470_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_471_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_472_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_473_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_474_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_475_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_476_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_477_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_478_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_479_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_480_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_481_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_482_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_483_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_484_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_485_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_486_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_487_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_488_block.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_489_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_490_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_491_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_492_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_493_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_494_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_495_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_496_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_497_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_498_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_499_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_500_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_501_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_502_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_503_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_504_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_505_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_506_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_507_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_508_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_509_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_510_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_511_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_512_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_513_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_514_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_515_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_516_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_517_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_518_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_519_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_520_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_521_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_522_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_523_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_524_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_525_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_526_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_527_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_528_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_529_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_530_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_531_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_532_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_533_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_534_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_535_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_536_banned.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_537_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_538_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_539_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_540_block.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_541_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_542_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_543_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_544_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_545_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_546_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_547_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_548_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_549_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_550_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_551_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_552_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_553_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_554_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_555_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_556_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_557_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_558_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_559_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_560_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_561_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_562_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_563_color.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_564_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_565_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_566_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_567_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_568_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_569_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_570_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_571_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_572_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_573_short.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_574_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_575_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_576_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_577_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_578_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_579_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_580_long.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_581_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_582_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_583_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_584_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_585_nolimit.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_586_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_587_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_588_block.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_589_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_590_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_591_refused.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_592_none.txt": {
+    "Western": true,
+    "Unlimited": true
+  },
+  "deck_593_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_594_headless.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_595_pair.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_596_unknown.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_597_banned.txt": {
+    "Western": false,
+    "Unlimited": true
+  },
+  "deck_598_leader2.txt": {
+    "Western": false,
+    "Unlimited": false
+  },
+  "deck_599_five.txt": {
+    "Western": false,
+    "Unlimited": false
+  }
+}

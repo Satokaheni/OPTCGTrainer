@@ -236,3 +236,26 @@ fn a_log_line_kind_survives_the_file() {
     let kinds = |s: &Session| s.log().iter().map(|l| l.kind).collect::<Vec<LogKind>>();
     assert_eq!(kinds(&resumed), kinds(&s));
 }
+
+/// A result says "the AI" in a new game, and a game saved when results said "the bot" is read as
+/// "the AI" while its file keeps its words.
+#[test]
+fn results_name_the_ai() {
+    for seed in 1..40u64 {
+        let mut s = common::start(P0, First::Me, seed);
+        let mut rng = Rng::new(seed);
+        common::play_to_end(&mut s, &mut rng, 4_000);
+        let Waiting::Over(result) = s.waiting() else { panic!("the game is over") };
+        assert!(!result.to_lowercase().contains("bot"), "seed {seed}: {result}");
+        if !result.contains("AI") {
+            continue;
+        }
+        let mut old = s.playtest().clone();
+        old.result = Some(result.replace("the AI", "the bot"));
+        assert!(old.result.as_deref().is_some_and(|r| r.contains("the bot")));
+        let again = Session::resume(common::db(), old).expect("the old file resumes");
+        assert_eq!(again.waiting(), Waiting::Over(result), "seed {seed}: the old words read as the new");
+        return;
+    }
+    panic!("no game of 40 ended with the AI in its result");
+}

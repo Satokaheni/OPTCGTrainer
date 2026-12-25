@@ -7,12 +7,14 @@ use std::collections::BTreeSet;
 
 use bevy::prelude::*;
 use common::*;
-use optcg_app::{
-    AttachedDon, BoardPlugin, BoardRoot, BotSpeed, CardBack, CardMenu, CardNode, CardSection,
-    CenterPrompt, CostDon, DeckPile, DonDeckPile, DonGive, DonMinus, DonPicker, DonPlus,
+use optcg_app::{ CardPanel, RightPart,
+    AttachedDon, Banner, BoardPlugin, BoardRoot, BotSpeed, HiddenLists, ToolsButton, ToolsPanel, TurnChip, CardBack, CardNode, CardReader,
+    CostDon, DeckPile, DonDeckPile, DonGive, DonMinus, DonPicker, DonPlus, EndTurnButton, Faded,
     FlagDialog, KnownCard, LifeCard, LogLineNode, LogList, LogSection, Mat, MyHand, OptionButton,
-    Pointed, PromptButtons, PutBackButton, PutBackCard, SendPicks, Status, StatusBadge, TuckedDon,
-    UiCommand, Whose, Zone, ZoneName, keys,
+    ConfirmButton, Filled, FlowLine, HideButton, NoneButton, PopUpBar, PopUpCards, PopUpTitle, PopUpWindow, StepsLine,
+    Window, UseTrigger, DontUseTrigger, BannerCard, TrashPile,
+    Pointed, PromptButtons, PutBackButton, PutBackCard, SendPicks, Status,
+    StatusBadge, TuckedDon, UiCommand, Whose, Zone, ZoneName, keys,
 };
 use optcg_core::Action;
 use optcg_core::rng::Rng;
@@ -119,13 +121,18 @@ fn count<C: Component>(app: &mut App) -> usize {
 }
 
 /// The boxes the board draws as cards with both trash lists closed: each trash shows only its
-/// latest card, and the tray shows only while I decide (ruling R31).
+/// latest card, and the tray shows only while I decide (ruling R31). While a pop-up window is up
+/// (rulings R59 and R60) its source and cards are drawn and the tray isn't, since the window holds
+/// its cards.
 fn drawn_boxes(board: &Board) -> usize {
     let tray = board.tray.as_ref().map_or(0, |t| t.cards.len());
-    board.boxes().count() - board.me.trash.len() - board.opp.trash.len()
+    let tray_not_drawn = if board.my_decision && board.popup.is_none() { 0 } else { tray };
+    let own_trash = |b: &Board| b.me.trash.len() + b.opp.trash.len();
+    board.boxes().count() - own_trash(board)
         + usize::from(!board.me.trash.is_empty())
         + usize::from(!board.opp.trash.is_empty())
-        - if board.my_decision { 0 } else { tray }
+        - tray_not_drawn
+        - usize::from(board.resolving.is_some())
 }
 
 #[test]
@@ -365,11 +372,10 @@ fn the_log_switch_shows_simple_then_full() {
     assert!(simple < full);
     assert!(play(&app).simple_log, "the log starts Simple");
     assert_eq!(count::<LogLineNode>(&mut app), simple);
-    send(&mut app, UiCommand::ToggleLogDetail);
-    app.update();
+    open_tools(&mut app);
+    click(&mut app, "Log: Simple");
     assert_eq!(count::<LogLineNode>(&mut app), full);
-    send(&mut app, UiCommand::ToggleLogDetail);
-    app.update();
+    click(&mut app, "Log: Full");
     assert_eq!(count::<LogLineNode>(&mut app), simple);
 }
 
@@ -414,14 +420,14 @@ fn the_log_follows_only_at_the_bottom() {
     );
 }
 
-/// Clicks go through the widgets' own `Activate`: a card opens its menu (and a second click
-/// closes it), Esc closes it, and a button in the center prompt plays its move.
+/// Clicks go through the widgets' own `Activate`: a card with no moves opens large and Esc closes
+/// it, a button in the center prompt plays its move, and a card with moves opens its menu (a
+/// second click closes it, and so does Esc).
 #[test]
 fn clicks_select_cards_and_play_options() {
     let dir = TempDir::new("ui-clicks");
     let mut app = board_app(&dir.0, First::Me, 5);
-    app.init_resource::<ButtonInput<KeyCode>>()
-        .add_systems(Update, keys);
+    with_escape(&mut app);
     let leader = play(&app)
         .session
         .board(false)
@@ -431,26 +437,13 @@ fn clicks_select_cards_and_play_options() {
         .expect("my Leader has a uid");
     let card = card_entity(&mut app, leader);
     activate(&mut app, card);
-    assert_eq!(play(&app).selected, Some(leader));
-    assert_eq!(menus(&mut app), vec![leader], "its menu is open");
-    let card = card_entity(&mut app, leader);
-    activate(&mut app, card);
-    assert_eq!(play(&app).selected, None, "a second click closes it");
-    assert!(menus(&mut app).is_empty());
-    let leader_card = play(&app).session.board(false).me.leader.card;
-    assert_eq!(
-        card_shown(&mut app),
-        Some(leader_card),
-        "the Card section keeps the card under the pointer"
-    );
-
-    send(&mut app, UiCommand::Select(leader));
-    app.update();
+    assert_eq!(play(&app).selected, Some(leader), "a click shows the card in the panel");
+    assert_eq!(spots(&mut app), vec![leader]);
+    assert_eq!(play(&app).reading, None, "and reads nothing");
     press_escape(&mut app);
-    assert_eq!(play(&app).selected, None, "Esc closes it");
-    assert!(menus(&mut app).is_empty());
+    assert_eq!(play(&app).selected, None, "Esc empties the panel");
 
-    // The mulligan's choices name no card: their buttons are in the center prompt.
+    // The mulligan's choices name no card: their buttons are in the banner.
     let now = serial(&app);
     let keep = play(&app)
         .session
@@ -462,6 +455,22 @@ fn clicks_select_cards_and_play_options() {
     assert!(under_a::<PromptButtons>(&mut app, button), "{}", keep.label);
     activate(&mut app, button);
     assert_eq!(serial(&app), now + 1, "the option was played");
+
+    let uid = to_a_card_with_moves(&mut app, &mut Rng::new(3));
+    let card = card_entity(&mut app, uid);
+    activate(&mut app, card);
+    assert_eq!(play(&app).selected, Some(uid));
+    assert_eq!(spots(&mut app), vec![uid], "its menu is open");
+    let card = card_entity(&mut app, uid);
+    activate(&mut app, card);
+    assert_eq!(play(&app).selected, None, "a second click closes it");
+    assert!(spots(&mut app).is_empty());
+
+    send(&mut app, UiCommand::Select(uid));
+    app.update();
+    press_escape(&mut app);
+    assert_eq!(play(&app).selected, None, "Esc closes it");
+    assert!(spots(&mut app).is_empty());
 }
 
 /// Triggers a widget's `Activate`, as a click does, and runs the update that follows.
@@ -476,25 +485,31 @@ fn press_escape(app: &mut App) {
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::Escape);
     app.update();
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .clear();
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.clear();
+    // Released, so the next press counts as a new one.
+    keys.release(KeyCode::Escape);
+    keys.clear();
     app.update();
 }
 
 /// The box of the card `uid`.
 fn card_entity(app: &mut App, uid: Uid) -> Entity {
     let mut q = app.world_mut().query::<(Entity, &CardNode)>();
-    q.iter(app.world())
+    let card = q
+        .iter(app.world())
         .find(|(_, c)| c.uid == Some(uid))
         .map(|(e, _)| e)
-        .unwrap_or_else(|| panic!("card {uid} is drawn"))
+        .unwrap_or_else(|| panic!("card {uid} is drawn"));
+    // A card of my hand is clicked at its strip, which is its parent.
+    let hand = one::<optcg_app::MyHand>(app);
+    if under(app, card, hand) { app.world().get::<ChildOf>(card).expect("a strip").parent() } else { card }
 }
 
 /// The cards whose menus are open.
-fn menus(app: &mut App) -> Vec<Uid> {
-    let mut q = app.world_mut().query::<&CardMenu>();
-    q.iter(app.world()).map(|m| m.uid).collect()
+fn spots(app: &mut App) -> Vec<Uid> {
+    let mut q = app.world_mut().query::<&CardPanel>();
+    q.iter(app.world()).filter_map(|m| m.uid).collect()
 }
 
 /// Whether `entity` lies under an entity with `C`.
@@ -511,9 +526,9 @@ fn the_flag_dialog_holds_the_bot_and_saves_or_cancels() {
     let mut app = board_app(&dir.0, First::Bot, 5);
     app.init_resource::<ButtonInput<KeyCode>>()
         .add_systems(Update, keys);
+    open_tools(&mut app);
     play_mut(&mut app).speed = BotSpeed::Fast;
-    send(&mut app, UiCommand::OpenFlag);
-    app.update();
+    click(&mut app, "Flag this moment");
     assert_eq!(count::<FlagDialog>(&mut app), 1);
     updates(&mut app, 20);
     assert_eq!(serial(&app), 0, "the bot waits while the dialog is open");
@@ -538,8 +553,8 @@ fn the_flag_dialog_holds_the_bot_and_saves_or_cancels() {
     assert!(serial(&app) >= 1, "the bot moves again");
 
     for close in ["Esc", "Cancel"] {
-        send(&mut app, UiCommand::OpenFlag);
-        app.update();
+        assert_eq!(count::<ToolsPanel>(&mut app), 1, "the menu stays open");
+        click(&mut app, "Flag this moment");
         assert_eq!(count::<FlagDialog>(&mut app), 1);
         if close == "Esc" {
             app.world_mut()
@@ -633,46 +648,15 @@ fn a_new_game_starts_a_new_log() {
     );
 }
 
-/// Hover changes only the Card section: the table's boxes and an open menu stay the same
-/// entities, and the section shows the card pointed at.
-#[test]
-fn hover_changes_the_card_section_only() {
-    let dir = TempDir::new("ui-hover");
-    let mut app = board_app(&dir.0, First::Me, 5);
-    let board = play(&app).session.board(false);
-    let leader = board.me.leader.uid.expect("my Leader has a uid");
-    send(&mut app, UiCommand::Select(leader));
-    app.update();
-    let root = one::<BoardRoot>(&mut app);
-    let drawn = first_card(&mut app);
-    let menu = one::<CardMenu>(&mut app);
-    let other = board.opp.leader.card;
-    send(&mut app, UiCommand::Hover(Some(other.into())));
-    app.update();
-    assert_eq!(first_card(&mut app), drawn, "no redraw on hover");
-    assert_eq!(one::<CardMenu>(&mut app), menu, "the open menu stays");
-    assert_eq!(one::<BoardRoot>(&mut app), root);
-    assert_eq!(card_shown(&mut app), Some(other));
-    send(&mut app, UiCommand::Hover(None));
-    app.update();
-    assert_eq!(first_card(&mut app), drawn);
-    assert_eq!(one::<CardMenu>(&mut app), menu);
-}
-
 /// Every text in the tree.
 fn texts(app: &mut App) -> Vec<String> {
     let mut q = app.world_mut().query::<&Text>();
     q.iter(app.world()).map(|t| t.0.clone()).collect()
 }
 
-fn card_shown(app: &mut App) -> Option<optcg_cards::CardIdx> {
-    let mut q = app.world_mut().query::<&CardSection>();
-    q.single(app.world()).expect("one card section").shown()
-}
-
-/// Review Focus 1: a bot hand card hovered and selected with show-everything on is forgotten
-/// when it goes off (layer 1), and a stale hover or selection of a card the board doesn't show
-/// is never drawn (layer 2).
+/// Review Focus 1: a bot hand card selected and read with show-everything on is forgotten when it
+/// goes off (layer 1), and a stale reading or selection of a card the board doesn't show is never
+/// drawn (layer 2).
 #[test]
 fn turning_show_everything_off_forgets_hidden_cards() {
     let dir = TempDir::new("ui-forget");
@@ -702,8 +686,8 @@ fn turning_show_everything_off_forgets_hidden_cards() {
         }
     }
     let secret = secret.expect("the bot holds a card the screen doesn't name");
-    send(&mut app, UiCommand::ToggleShowAll);
-    app.update();
+    open_tools(&mut app);
+    click(&mut app, "Show everything");
     let (uid, card) = (secret.uid.expect("a uid with show-everything"), secret.card);
     let name = secret.name.clone();
 
@@ -711,42 +695,38 @@ fn turning_show_everything_off_forgets_hidden_cards() {
         card,
         uid: Some(uid),
     };
+    send(&mut app, UiCommand::Read(pointed));
     send(&mut app, UiCommand::Select(uid));
-    send(&mut app, UiCommand::Hover(Some(pointed)));
     app.update();
+    let shown = one::<CardReader>(&mut app);
     assert_eq!(
-        card_shown(&mut app),
+        app.world().get::<CardReader>(shown).map(|r| r.card),
         Some(card),
-        "shown while show-everything is on"
+        "read while show-everything is on"
     );
 
-    send(&mut app, UiCommand::ToggleShowAll);
-    app.update();
-    assert_eq!(play(&app).hovered, None, "the hover is forgotten");
+    click(&mut app, "Show everything");
+    assert_eq!(play(&app).reading, None, "the reading is forgotten");
     assert_eq!(play(&app).selected, None, "the selection is forgotten");
-    assert_ne!(
-        card_shown(&mut app),
-        Some(card),
-        "the Card section lets it go"
-    );
-    assert!(menus(&mut app).is_empty(), "no menu stays open");
+    assert_eq!(count::<CardReader>(&mut app), 0, "the reader lets it go");
+    assert!(spots(&mut app).is_empty(), "no menu stays open");
     assert!(
         !texts(&mut app).iter().any(|t| t.contains(&name)),
         "{name} is nowhere"
     );
 
     // Layer 2 alone: stale values that name the hidden card are never drawn.
-    play_mut(&mut app).hovered = Some(pointed);
+    play_mut(&mut app).reading = Some(pointed);
     play_mut(&mut app).selected = Some(uid);
     play_mut(&mut app).dirty = true;
     app.update();
-    assert_ne!(
-        card_shown(&mut app),
-        Some(card),
-        "a stale hover isn't shown"
+    assert_eq!(
+        count::<CardReader>(&mut app),
+        0,
+        "a stale reading isn't shown"
     );
     assert!(
-        menus(&mut app).is_empty(),
+        spots(&mut app).is_empty(),
         "a stale selection opens no menu"
     );
     assert!(
@@ -766,8 +746,8 @@ fn option_entity(app: &mut App, index: usize) -> Entity {
     all[0]
 }
 
-/// End turn is always reachable: whenever it's offered, its button is the last thing in the
-/// prompt, right over my hand, however many cards and moves there are.
+/// End turn is always reachable: whenever it's offered, its button is in the right part under the panel and above
+/// Tools, however many cards and moves there are.
 #[test]
 fn end_turn_closes_the_prompt() {
     let dir = TempDir::new("ui-end-turn");
@@ -781,35 +761,19 @@ fn end_turn_closes_the_prompt() {
         let options = play(&app).session.options();
         if let Some(end) = options.iter().find(|o| o.label == "End turn") {
             let button = option_entity(&mut app, end.index);
-            let prompt = one::<CenterPrompt>(&mut app);
-            let spot = parent(&app, button);
-            assert_eq!(
-                parent(&app, spot),
-                prompt,
-                "End turn is in the prompt at move {}",
+            assert!(
+                app.world().get::<EndTurnButton>(button).is_some(),
+                "the button is End turn's"
+            );
+            let right = rect_of::<RightPart>(&mut app);
+            let (end_rect, question, tools) = (rect(&app, button), rect_of::<Banner>(&mut app), rect_of::<ToolsButton>(&mut app));
+            assert!(
+                end_rect.min.x >= right.min.x - 0.5 && end_rect.max.x <= right.max.x + 0.5 && end_rect.max.y <= right.max.y + 0.5,
+                "End turn {end_rect:?} is in the right part {right:?} at move {}",
                 serial(&app)
             );
-            let last = app
-                .world()
-                .get::<Children>(prompt)
-                .and_then(|c| c.iter().last());
-            assert_eq!(last, Some(spot), "at its end");
-            // The prompt's part of the left column comes right before my hand.
-            let room = parent(&app, prompt);
-            let column = parent(&app, room);
-            let hand = one::<MyHand>(&mut app);
-            assert_eq!(
-                app.world()
-                    .get::<Children>(column)
-                    .and_then(|c| c.iter().last()),
-                Some(hand),
-                "my hand closes the left column"
-            );
-            assert_eq!(
-                child_index(&app, hand),
-                child_index(&app, room) + 1,
-                "right after the prompt"
-            );
+            assert!(end_rect.min.y >= question.max.y - 0.5, "End turn {end_rect:?} is under the panel's question {question:?}");
+            assert!(end_rect.max.y <= tools.min.y + 0.5, "End turn {end_rect:?} is above Tools {tools:?}");
             seen += 1;
             busiest = busiest.max(options.len());
         }
@@ -870,10 +834,9 @@ fn scroll_y(app: &App, entity: Entity) -> f32 {
         .y
 }
 
-/// The wheel over the log scrolls the log, and over the Card section scrolls the section's area;
-/// neither moves the other.
+/// The wheel over the log scrolls the log, and stops at its ends.
 #[test]
-fn the_wheel_scrolls_the_log_and_the_card_section_apart() {
+fn the_wheel_scrolls_the_log() {
     let dir = TempDir::new("ui-wheel");
     let mut app = board_app_with(&dir.0, First::Me, 5, |app| {
         app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
@@ -883,31 +846,14 @@ fn the_wheel_scrolls_the_log_and_the_card_section_apart() {
     });
     play_to(&mut app, 30, &mut Rng::new(3));
     let log = one::<LogList>(&mut app);
-    let section = one::<CardSection>(&mut app);
-    let area = app
-        .world()
-        .get::<ChildOf>(section)
-        .expect("the section is in its scroll area")
-        .parent();
-    assert!(
-        app.world()
-            .get::<bevy::ui_widgets::ScrollArea>(area)
-            .is_some()
-    );
     set_log_scroll(&mut app, false, 0.0);
-    // Layout doesn't run without a window, so the sizes are set by hand: each area is 400 px
-    // taller than its own height.
+    // Layout doesn't run without a window, so the size is set by hand: the log is 400 px taller
+    // than its own height.
     sized(
         &mut app,
         log,
         Vec2::new(300.0, 200.0),
         Vec2::new(300.0, 600.0),
-    );
-    sized(
-        &mut app,
-        area,
-        Vec2::new(300.0, 300.0),
-        Vec2::new(300.0, 700.0),
     );
     let line = app
         .world()
@@ -916,21 +862,11 @@ fn the_wheel_scrolls_the_log_and_the_card_section_apart() {
         .expect("a log line");
 
     wheel(&mut app, line, -100.0);
-    assert_eq!((scroll_y(&app, log), scroll_y(&app, area)), (100.0, 0.0));
-    wheel(&mut app, section, -100.0);
-    assert_eq!(
-        (scroll_y(&app, log), scroll_y(&app, area)),
-        (100.0, 100.0),
-        "over the Card section, the section scrolls"
-    );
+    assert_eq!(scroll_y(&app, log), 100.0);
     wheel(&mut app, line, -1000.0);
-    assert_eq!(
-        (scroll_y(&app, log), scroll_y(&app, area)),
-        (400.0, 100.0),
-        "the log stops at its end, and the section stays"
-    );
+    assert_eq!(scroll_y(&app, log), 400.0, "the log stops at its end");
     wheel(&mut app, line, 100.0);
-    assert_eq!((scroll_y(&app, log), scroll_y(&app, area)), (300.0, 100.0));
+    assert_eq!(scroll_y(&app, log), 300.0);
 }
 
 /// The entity of the button whose label is `label`.
@@ -949,6 +885,49 @@ fn click(app: &mut App, label: &str) {
     app.update();
 }
 
+/// Opens the tools menu with a click on its button.
+fn open_tools(app: &mut App) {
+    let button = one::<ToolsButton>(app);
+    activate(app, button);
+    assert_eq!(count::<ToolsPanel>(app), 1, "the button opens the tools menu");
+}
+
+/// The chip beside the tools button names the turn: "Turn 3 · Your turn".
+#[test]
+fn the_turn_chip_names_the_turn() {
+    let dir = TempDir::new("ui-chip");
+    let mut app = board_app(&dir.0, First::Me, 5);
+    let mut rng = Rng::new(3);
+    for to in [0, 25, 60] {
+        play_to(&mut app, to, &mut rng);
+        let board = play(&app).session.board(false);
+        let words = format!("Turn {}", board.turn);
+        let chip = one::<TurnChip>(&mut app);
+        assert_eq!(texts_under(&mut app, chip), [words], "at move {}", serial(&app));
+    }
+}
+
+/// Show everything's lists of hidden cards show in the right part over the log, and go with Show everything.
+#[test]
+fn show_everything_opens_the_hidden_lists() {
+    let dir = TempDir::new("ui-hidden-lists");
+    let mut app = board_app(&dir.0, First::Me, 5);
+    let right = one::<RightPart>(&mut app);
+    let lists = one::<HiddenLists>(&mut app);
+    assert_eq!(app.world().get::<Children>(lists).map_or(0, |c| c.len()), 0, "no lists at the start");
+    send(&mut app, UiCommand::ToggleShowAll);
+    app.update();
+    let (lists, section) = (one::<HiddenLists>(&mut app), one::<LogSection>(&mut app));
+    assert!(app.world().get::<Children>(lists).is_some_and(|c| !c.is_empty()), "Show everything shows the lists");
+    assert!(under(&app, lists, right), "the lists are in the right part");
+    let (a, b) = (rect(&app, lists), rect(&app, section));
+    assert!(a.max.y <= b.min.y + 0.5, "the lists {a:?} are over the log {b:?}");
+    send(&mut app, UiCommand::ToggleShowAll);
+    app.update();
+    let lists = one::<HiddenLists>(&mut app);
+    assert_eq!(app.world().get::<Children>(lists).map_or(0, |c| c.len()), 0, "the lists go with Show everything");
+}
+
 /// Concede takes two clicks: the first only arms it, and any other command disarms it.
 #[test]
 fn concede_takes_two_clicks() {
@@ -956,14 +935,13 @@ fn concede_takes_two_clicks() {
     let mut app = board_app(&dir.0, First::Me, 5);
     let again = "Concede? Click again";
     let not_over = |app: &App| !matches!(play(app).session.waiting(), Waiting::Over(_));
+    open_tools(&mut app);
 
     click(&mut app, "Concede");
     assert!(not_over(&app), "the first click only arms it");
     assert!(button_labelled(&mut app, again).is_some(), "it asks again");
 
-    send(&mut app, UiCommand::ToggleLogDetail);
-    app.update();
-    app.update();
+    click(&mut app, "Log: Simple");
     assert!(
         button_labelled(&mut app, again).is_none(),
         "another command disarms it"
@@ -991,8 +969,8 @@ fn enter_in_the_flag_dialog_saves_the_note() {
         app.add_plugins(bevy::input::InputPlugin)
             .add_systems(Update, keys);
     });
-    send(&mut app, UiCommand::OpenFlag);
-    app.update();
+    open_tools(&mut app);
+    click(&mut app, "Flag this moment");
     let mut q = app
         .world_mut()
         .query_filtered::<&mut EditableText, With<bevy::ui_widgets::TextInput>>();
@@ -1181,12 +1159,14 @@ fn click_on(app: &mut App, entity: Entity) {
     app.update();
 }
 
-/// Ruling R21: a click on a card opens its menu right beside it, holding that card's options and
-/// then its why-not lines in muted text; a click on a menu button plays it; a click elsewhere and
-/// Esc close it.
+/// Ruling R72, as R56 amends it: a click on a card with moves fills the moves spot in the right
+/// margin with the card's name, its options, Read card and then its why-not lines in muted text,
+/// and no card carries a button or a menu; a click on a spot button plays it; a click elsewhere
+/// and Esc empty the spot. A card with only reasons has no spot: it opens large, and the reader
+/// says the reasons.
 #[test]
-fn clicking_a_card_opens_its_menu_beside_it() {
-    let dir = TempDir::new("ui-menu");
+fn a_click_on_a_card_with_moves_fills_the_spot() {
+    let dir = TempDir::new("ui-spot");
     let mut app = board_app(&dir.0, First::Me, 5);
     app.init_resource::<ButtonInput<KeyCode>>()
         .add_systems(Update, keys);
@@ -1234,22 +1214,24 @@ fn clicking_a_card_opens_its_menu_beside_it() {
     );
     app.update();
 
-    for uid in [with_options, why_only] {
+    {
+        let uid = with_options;
         let card = card_entity(&mut app, uid);
         activate(&mut app, card);
-        assert_eq!(menus(&mut app), vec![uid]);
-        let menu = one::<CardMenu>(&mut app);
-        let card = card_entity(&mut app, uid);
-        assert_eq!(
-            parent(&app, menu),
-            parent(&app, card),
-            "the menu sits in the card's own slot"
-        );
-        assert_eq!(
-            app.world().get::<GlobalZIndex>(menu),
-            Some(&GlobalZIndex(5)),
-            "drawn above the table"
-        );
+        assert_eq!(spots(&mut app), vec![uid]);
+        let menu = one::<CardPanel>(&mut app);
+        let margin = one::<RightPart>(&mut app);
+        assert!(under(&app, menu, margin), "the spot is in the right margin");
+        let mut q = app.world_mut().query_filtered::<
+            Entity,
+            Or<(With<OptionButton>, With<DonGive>, With<CardPanel>)>,
+        >();
+        let carried: Vec<Entity> = q.iter(app.world()).collect();
+        for e in carried {
+            assert!(!under_a::<CardNode>(&mut app, e), "no card carries a button or a menu");
+        }
+        let name = play(&app).session.board(false).find(uid).expect("drawn").name.clone();
+        assert!(texts_under(&mut app, menu).contains(&name), "the spot says whose moves they are");
         let mut want: Vec<usize> = play(&app)
             .session
             .options()
@@ -1270,7 +1252,7 @@ fn clicking_a_card_opens_its_menu_beside_it() {
             .map(|&(_, i)| i)
             .collect();
         held.sort();
-        assert_eq!(held, want, "the menu holds the card's options");
+        assert_eq!(held, want, "the spot holds the card's options");
         let why = play(&app).session.why_not(uid, false);
         let mut q = app.world_mut().query::<(Entity, &Text, &TextColor)>();
         let muted: Vec<String> = q
@@ -1278,37 +1260,51 @@ fn clicking_a_card_opens_its_menu_beside_it() {
             .filter(|(e, _, c)| c.0 == optcg_app::style::MUTED && under(&app, *e, menu))
             .map(|(_, t, _)| t.0.clone())
             .collect();
-        assert_eq!(muted, why, "then its why-not lines, muted");
+        assert!(why.iter().all(|line| muted.contains(line)), "its why-not lines are there, muted, with the card's facts: {muted:?} {why:?}");
     }
 
-    // Esc, a click elsewhere and a second click on the card each close it.
+    // A card with no moves shows in the panel too, with the lines that say why it can't act.
+    let card = card_entity(&mut app, why_only);
+    activate(&mut app, card);
+    assert_eq!(spots(&mut app), vec![why_only], "a card with no moves fills the panel");
+    let panel = one::<CardPanel>(&mut app);
+    let said = texts_under(&mut app, panel);
+    for line in play(&app).session.why_not(why_only, false) {
+        assert!(said.contains(&line), "the panel says {line:?}: {said:?}");
+    }
     press_escape(&mut app);
-    assert!(menus(&mut app).is_empty(), "Esc closes it");
+    assert_eq!(count::<CardReader>(&mut app), 0);
+
+    // Esc, a click elsewhere and a second click on the card each empty the spot.
+    let card = card_entity(&mut app, with_options);
+    activate(&mut app, card);
+    press_escape(&mut app);
+    assert!(spots(&mut app).is_empty(), "Esc empties it");
     let card = card_entity(&mut app, with_options);
     activate(&mut app, card);
     let hand = one::<MyHand>(&mut app);
     click_on(&mut app, hand);
-    assert!(menus(&mut app).is_empty(), "a click elsewhere closes it");
+    assert!(spots(&mut app).is_empty(), "a click elsewhere empties it");
     let card = card_entity(&mut app, with_options);
     activate(&mut app, card);
-    let menu = one::<CardMenu>(&mut app);
+    let menu = one::<CardPanel>(&mut app);
     click_on(&mut app, menu);
     assert_eq!(
-        menus(&mut app),
+        spots(&mut app),
         vec![with_options],
-        "a click in the menu keeps it"
+        "a click in the spot's frame keeps it"
     );
     let card = card_entity(&mut app, with_options);
     click_on(&mut app, card);
     assert_eq!(
-        menus(&mut app),
+        spots(&mut app),
         vec![with_options],
         "a click on the card is the card's own"
     );
 
-    // A menu button plays its option. The DON!! picker's button is one too (ruling R27).
+    // A spot button plays its option. The DON!! picker's button is one too (ruling R27).
     let now = serial(&app);
-    let menu = one::<CardMenu>(&mut app);
+    let menu = one::<CardPanel>(&mut app);
     let mut q = app
         .world_mut()
         .query_filtered::<Entity, Or<(With<OptionButton>, With<DonGive>)>>();
@@ -1316,19 +1312,22 @@ fn clicking_a_card_opens_its_menu_beside_it() {
     let button = all
         .into_iter()
         .find(|&e| under(&app, e, menu))
-        .expect("a button in the menu");
+        .expect("a button in the spot");
     activate(&mut app, button);
-    assert_eq!(serial(&app), now + 1, "the menu's button played its option");
-    assert!(menus(&mut app).is_empty(), "a move closes the menu");
+    assert_eq!(serial(&app), now + 1, "the spot's button played its option");
+    assert!(spots(&mut app).is_empty(), "a move empties the spot");
 }
 
 /// Where an option's button is.
 #[derive(Debug, PartialEq)]
 enum Place {
     Prompt,
+    /// The pop-up window's row of buttons (ruling R59).
+    Window,
     EndTurn,
-    Menu(Uid),
-    /// The DON!! picker in a card's menu.
+    /// The moves spot of this card.
+    Spot(Uid),
+    /// The DON!! picker in this card's spot.
     Picker(Uid),
 }
 
@@ -1348,18 +1347,24 @@ fn placed_buttons(app: &mut App) -> Vec<(usize, Place)> {
             let mut at = button;
             loop {
                 let w = app.world();
-                if let Some(menu) = w.get::<CardMenu>(at) {
+                if let Some(spot) = w.get::<CardPanel>(at) {
                     let place = if picker {
-                        Place::Picker(menu.uid)
+                        Place::Picker(spot.uid.expect("a card with moves"))
                     } else {
-                        Place::Menu(menu.uid)
+                        Place::Spot(spot.uid.expect("a card with moves"))
                     };
                     return (index, place);
+                }
+                if w.get::<CardNode>(at).is_some() {
+                    panic!("option {index}'s button is on a card");
                 }
                 if w.get::<PromptButtons>(at).is_some() {
                     return (index, Place::Prompt);
                 }
-                if w.get::<CenterPrompt>(at).is_some() {
+                if w.get::<PopUpWindow>(at).is_some() {
+                    return (index, Place::Window);
+                }
+                if w.get::<EndTurnButton>(at).is_some() {
                     return (index, Place::EndTurn);
                 }
                 at = w
@@ -1371,9 +1376,11 @@ fn placed_buttons(app: &mut App) -> Vec<(usize, Place)> {
         .collect()
 }
 
-/// Checks my decision: every option has exactly one button, placed beside what it acts on.
-/// Opens the menu of each card drawn with a uid in turn. Returns how many buttons were in menus.
-fn one_button_each(app: &mut App) -> usize {
+/// Checks my decision: every option has exactly one button, placed where R72 says: in the spot of
+/// the card it names, the banner, the pop-up window or at End turn's place, and never two. Fills
+/// the spot of each card drawn with a uid in turn. Returns how many buttons were in spots, and how
+/// many of those play an Activate.
+fn one_button_each(app: &mut App) -> (usize, usize) {
     let options = play(app).session.options();
     let at = format!("move {}", serial(app));
     if play(app).session.board(false).arrange.is_some() {
@@ -1387,25 +1394,53 @@ fn one_button_each(app: &mut App) -> usize {
             1,
             "{at}: but one button for the order"
         );
-        return 0;
+        assert_eq!(count::<CardPanel>(app), usize::from(play(app).session.board(false).resolving.is_some()), "{at}: nor a card in the panel but the one resolving");
+        return (0, 0);
     }
     assert_eq!(play(app).selected, None);
+    // Nothing selected: the panel holds only the card an effect resolves, if any.
+    assert_eq!(count::<CardPanel>(app), usize::from(play(app).session.board(false).resolving.is_some()), "{at}: the panel is empty while nothing is selected");
     // A step that picks several cards (ruling R39): each pick is reached by selecting its card,
-    // which is drawn, and the step has its one send button.
-    let many = play(app).session.board(false).many;
+    // which is drawn, and the step has its one send button. In the pop-up window (ruling R59) the
+    // picks of its cards are reached by selecting a card and confirming, and None has its own
+    // button.
+    let board = play(app).session.board(false);
+    let window = board.popup.as_ref();
+    let many = board.many.clone();
+    let in_window = |u: Uid| window.is_some_and(|p| p.cards.iter().any(|b| b.uid == Some(u)));
+    let none = window.and_then(|p| p.take.as_ref()?.none);
     let picked_by_card: Vec<usize> = options
         .iter()
         .filter(|o| {
-            o.card
-                .is_some_and(|u| many.as_ref().is_some_and(|m| m.cards.contains(&u)))
+            o.card.is_some_and(|u| {
+                (in_window(u) && matches!(o.action, Action::Pick(_)))
+                    || many.as_ref().is_some_and(|m| m.cards.contains(&u))
+            })
         })
         .map(|o| o.index)
         .collect();
     assert_eq!(
         count::<SendPicks>(app),
-        usize::from(many.is_some()),
-        "{at}: a send button for a step that picks several"
+        usize::from(many.is_some() && window.is_none()),
+        "{at}: a send button for a step that picks several, on the table"
     );
+    assert_eq!(
+        count::<ConfirmButton>(app),
+        usize::from(window.is_some_and(|p| p.take.is_some())),
+        "{at}: a confirm button for the window's cards"
+    );
+    assert_eq!(count::<NoneButton>(app), usize::from(none.is_some()), "{at}: None");
+    if window.is_some_and(|p| p.take.is_some()) {
+        // Each pick option of a window card is reached by that card, drawn in the window.
+        let in_list: Vec<Uid> = window_cards(app).into_iter().map(|c| c.1).collect();
+        for o in &options {
+            if let (Action::Pick(_), Some(u)) = (o.action, o.card)
+                && in_window(u)
+            {
+                assert!(in_list.contains(&u), "{at}: {}'s card is in the window's list", o.label);
+            }
+        }
+    }
     let drawn: Vec<Uid> = card_nodes(app).into_iter().filter_map(|(u, _)| u).collect();
     for card in many.iter().flat_map(|m| &m.cards) {
         assert!(drawn.contains(card), "{at}: card {card} can be selected");
@@ -1415,13 +1450,19 @@ fn one_button_each(app: &mut App) -> usize {
     let mut cards: Vec<Uid> = q.iter(app.world()).filter_map(|c| c.uid).collect();
     cards.sort();
     cards.dedup();
-    let mut in_menus = 0;
+    let (mut in_spots, mut activates) = (0, 0);
     for &uid in &cards {
         send(app, UiCommand::Select(uid));
         app.update();
+        assert!(count::<CardPanel>(app) <= 1, "{at}: one spot at a time");
         for (index, place) in placed_buttons(app) {
-            if let Place::Menu(_) | Place::Picker(_) = place {
-                in_menus += 1;
+            if let Place::Spot(_) | Place::Picker(_) = place {
+                in_spots += 1;
+                activates += usize::from(
+                    options
+                        .iter()
+                        .any(|o| o.index == index && matches!(o.action, Action::Activate { .. })),
+                );
                 placed.push((index, place));
             }
         }
@@ -1435,7 +1476,17 @@ fn one_button_each(app: &mut App) -> usize {
             .map(|(_, p)| p)
             .collect();
         if picked_by_card.contains(&o.index) {
-            assert!(here.is_empty(), "{at}: {} is picked by its card", o.label);
+            // Select the card, then its button in the panel.
+            assert!(here.iter().all(|p| matches!(p, Place::Spot(_))), "{at}: {} is picked by its card", o.label);
+            continue;
+        }
+        // An attack has no button: a click on the green target sends it.
+        if matches!(o.action, Action::Attack(_)) || o.label.starts_with("Attack ") {
+            assert!(here.is_empty(), "{at}: {} has no button", o.label);
+            continue;
+        }
+        if none == Some(o.index) {
+            assert!(here.is_empty(), "{at}: {} is the None button", o.label);
             continue;
         }
         assert_eq!(
@@ -1449,33 +1500,38 @@ fn one_button_each(app: &mut App) -> usize {
             assert_eq!(
                 here[0],
                 &Place::Picker(uid),
-                "{at}: {}'s button is the DON!! picker in its menu",
+                "{at}: {}'s button is the DON!! picker in its spot",
                 o.label
             );
         }
         let ok = match (here[0], o.card) {
             (Place::Picker(on), Some(uid)) => *on == uid,
             (Place::EndTurn, None) => o.label == "End turn",
-            (Place::Prompt, None) => o.label != "End turn",
+            (Place::Prompt, None) => o.label != "End turn" && window.is_none(),
+            (Place::Window, _) => window.is_some(),
             (Place::Prompt, Some(uid)) => !cards.contains(&uid),
-            (Place::Menu(on), Some(uid)) => *on == uid,
+            (Place::Spot(on), Some(uid)) => *on == uid,
             _ => false,
         };
         assert!(ok, "{at}: {} sits at {:?}", o.label, here[0]);
     }
+    let attacks = options.iter().filter(|o| matches!(o.action, Action::Attack(_)) || o.label.starts_with("Attack ")).count();
     assert_eq!(
-        placed.len() + picked_by_card.len(),
+        placed.len() + picked_by_card.iter().filter(|i| !placed.iter().any(|(j, _)| j == *i)).count() + usize::from(none.is_some()) + attacks,
         options.len(),
         "{at}: no button for anything else"
     );
-    in_menus
+    (in_spots, activates)
 }
 
-/// Ruling R21 over a few hundred of my decisions in random games, both decks in both seats.
+/// Ruling R21, as R72 moves it, over a few hundred of my decisions in random games, both decks in
+/// both seats.
 #[test]
 fn every_option_has_one_button() {
     let dir = TempDir::new("ui-one-button");
-    let (mut decisions, mut in_menus, mut many) = (0, 0, 0);
+    let (mut decisions, mut in_spots, mut many, mut windows) = (0, 0, 0, 0);
+    let mut with_activate = 0;
+    let (mut triggers, mut put_backs, mut takes) = (0, 0, 0);
     for (mine, bots, me, seed) in [
         ("rocks", "buggy_user", Seat::P0, 5),
         ("rocks", "buggy_user", Seat::P1, 6),
@@ -1500,8 +1556,16 @@ fn every_option_has_one_button() {
                 break;
             }
             if play(&app).session.waiting() == Waiting::Me {
-                in_menus += one_button_each(&mut app);
+                let (spots, activates) = one_button_each(&mut app);
+                in_spots += spots;
+                with_activate += activates;
                 many += usize::from(play(&app).session.board(false).many.is_some());
+                windows += count::<PopUpWindow>(&mut app);
+                let popup = play(&app).session.board(false).popup;
+                takes += usize::from(popup.as_ref().is_some_and(|p| p.take.is_some()));
+                let kind = popup.map(|p| p.kind);
+                triggers += usize::from(kind == Some(optcg_play::popup::PopUpKind::Trigger));
+                put_backs += usize::from(kind == Some(optcg_play::popup::PopUpKind::PutBack));
                 here += 1;
                 if play(&app).session.board(false).arrange.is_some() {
                     let button = one::<PutBackButton>(&mut app);
@@ -1518,8 +1582,66 @@ fn every_option_has_one_button() {
         decisions += here;
     }
     assert!(decisions >= 300, "{decisions} of my decisions checked");
-    assert!(in_menus >= 200, "{in_menus} buttons were in card menus");
+    assert!(in_spots >= 200, "{in_spots} buttons were in spots");
+    assert!(
+        with_activate > 0,
+        "{with_activate} Activate buttons in a spot came up"
+    );
     assert!(many >= 1, "{many} steps that pick several came up");
+    assert!(windows >= 1, "{windows} pop-up windows came up");
+    assert!(takes >= 1, "{takes} windows with cards to take came up");
+    assert!(triggers >= 1, "{triggers} [Trigger] windows came up");
+    assert!(put_backs >= 1, "{put_backs} put-back windows came up");
+}
+
+/// The card with this id in the card data.
+fn card_idx(app: &App, id: &str) -> optcg_cards::CardIdx {
+    app.world()
+        .resource::<optcg_app::Library>()
+        .db
+        .idx(id)
+        .expect("a card in the database")
+}
+
+/// Ruling R72: the spot's Activate plays the activation, and the card leaving the table empties
+/// the spot. Two activations of one card read Activate 1 and Activate 2.
+#[test]
+fn the_spots_activate_plays_the_activation() {
+    let dir = TempDir::new("ui-activate-same");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    activate_position(&mut app);
+    let board = play(&app).session.board(false);
+    let luffy = card_idx(&app, ACT_CHARACTER);
+    let active = board
+        .me
+        .characters
+        .iter()
+        .find(|b| b.card == luffy && !b.rested)
+        .expect("the active Luffy");
+    let uid = active.uid.expect("a uid");
+    let index = play(&app)
+        .session
+        .options()
+        .into_iter()
+        .find(|o| o.card == Some(uid) && matches!(o.action, Action::Activate { .. }))
+        .expect("Luffy can be activated")
+        .index;
+
+    let e = card_entity(&mut app, uid);
+    activate(&mut app, e);
+    let spot = one::<CardPanel>(&mut app);
+    let mut q = app.world_mut().query::<(Entity, &OptionButton)>();
+    let items: Vec<(Entity, usize)> = q.iter(app.world()).map(|(e, o)| (e, o.index)).collect();
+    let item = items
+        .into_iter()
+        .find(|&(e, i)| i == index && under(&app, e, spot))
+        .expect("the activation's button is in the spot");
+    assert_eq!(texts_under(&mut app, item.0), vec!["Activate".to_owned()]);
+    let now = serial(&app);
+    activate(&mut app, item.0);
+    assert_eq!(serial(&app), now + 1, "the button played its option");
+    assert!(spots(&mut app).is_empty(), "the Luffy is trashed, so the spot is empty");
+    assert_eq!(play(&app).selected, None);
 }
 
 /// An app at a put-back of mine of three cards or more.
@@ -1532,10 +1654,47 @@ fn put_back_app(dir: &std::path::Path) -> App {
     app
 }
 
-/// The put-back row, left to right: each card's box and uid.
+/// While I search, a card in the window I can't take is faded and one I can take isn't, and no
+/// other card is faded (ruling R54).
+#[test]
+fn search_cards_i_cant_take_are_faded() {
+    let dir = TempDir::new("ui-faded");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    let session = search_session(&app);
+    let popup = session.board(false).popup.expect("the search's window");
+    play_mut(&mut app).session = session;
+    play_mut(&mut app).dirty = true;
+    app.update();
+
+    let list = one::<PopUpCards>(&mut app);
+    let mut q = app.world_mut().query::<(Entity, &CardNode, Has<Faded>)>();
+    let drawn: Vec<(Entity, Option<Uid>, bool)> =
+        q.iter(app.world()).map(|(e, c, f)| (e, c.uid, f)).collect();
+    let mut cant_take = 0;
+    for b in &popup.cards {
+        let uid = b.uid.expect("a looked-at card has a uid");
+        let faded: Vec<bool> = drawn
+            .iter()
+            .filter(|d| d.1 == Some(uid) && under(&app, d.0, list))
+            .map(|d| d.2)
+            .collect();
+        assert_eq!(faded, [!b.actionable], "{} in the window", b.name);
+        cant_take += usize::from(!b.actionable);
+    }
+    assert!(cant_take > 0, "a card I can't take came up");
+    let all_faded = drawn.iter().filter(|d| d.2).count();
+    assert_eq!(all_faded, cant_take, "only the window's cards I can't take are faded");
+}
+
+/// The put-back row in the pop-up window, left to right: each card's box and uid. Each card must
+/// lie under the window's cards.
 fn put_back_row(app: &mut App) -> Vec<(Entity, Uid)> {
+    let list = one::<PopUpCards>(app);
     let mut q = app.world_mut().query::<(Entity, &PutBackCard)>();
     let mut cards: Vec<(Entity, Uid)> = q.iter(app.world()).map(|(e, c)| (e, c.0)).collect();
+    for &(e, uid) in &cards {
+        assert!(under(app, e, list), "put-back card {uid} lies in the window's cards");
+    }
     cards.sort_by_key(|&(e, _)| child_index(app, parent(app, e)));
     cards
 }
@@ -1648,160 +1807,11 @@ fn put_on_bottom_sends_the_order() {
     );
 }
 
-/// A card drawn twice, like the card resolving that is also on a mat, opens one menu.
-#[test]
-fn a_card_drawn_twice_opens_one_menu() {
-    let dir = TempDir::new("ui-twice");
-    let mut app = board_app(&dir.0, First::Me, 1);
-    let db = app.world().resource::<optcg_app::Library>().db.clone();
-    let on_a_mat = |board: &Board, uid| {
-        [&board.me, &board.opp].into_iter().any(|side| {
-            std::iter::once(&side.leader)
-                .chain(&side.characters)
-                .chain(&side.stage)
-                .any(|b| b.uid == Some(uid))
-        })
-    };
-    let (session, resolving) = (1..100)
-        .find_map(|seed| {
-            let setup = setup(&app, First::Me, seed);
-            let mut s =
-                optcg_play::session::Session::start(db.clone(), &setup, 0).expect("it starts");
-            let mut rng = Rng::new(seed);
-            for _ in 0..1_500 {
-                let board = s.board(false);
-                if let Some(uid) = board.resolving.as_ref().and_then(|b| b.uid)
-                    && on_a_mat(&board, uid)
-                {
-                    return Some((s, uid));
-                }
-                match s.waiting() {
-                    Waiting::Me => {
-                        let n = u32::try_from(s.options().len()).expect("few options");
-                        let pick = rng.below(n) as usize;
-                        s.choose(s.serial(), pick).expect("an offered option plays");
-                    }
-                    Waiting::Bot => {
-                        s.bot_move();
-                    }
-                    Waiting::Over(_) => return None,
-                }
-            }
-            None
-        })
-        .expect("a card resolves while it is on a mat");
-    play_mut(&mut app).session = session;
-    play_mut(&mut app).dirty = true;
-    app.update();
-    let mut q = app.world_mut().query::<&CardNode>();
-    let drawn = q
-        .iter(app.world())
-        .filter(|c| c.uid == Some(resolving))
-        .count();
-    assert_eq!(drawn, 2, "it is drawn on its mat, and in the prompt");
-    send(&mut app, UiCommand::Select(resolving));
-    app.update();
-    assert_eq!(menus(&mut app), vec![resolving], "one menu opens");
-}
-
-/// Nothing visible under `root`: no text, card, picture, fill or border.
-fn shows_nothing(app: &mut App, root: Entity) -> bool {
-    let mut q = app.world_mut().query::<(
-        Entity,
-        Has<Text>,
-        Has<CardNode>,
-        Has<ImageNode>,
-        &BackgroundColor,
-        &Node,
-    )>();
-    let found: Vec<Entity> = q
-        .iter(app.world())
-        .filter(|&(_, text, card, image, fill, node)| {
-            text || card || image || fill.0.alpha() > 0.0 || node.border != Node::default().border
-        })
-        .map(|(e, ..)| e)
-        .collect();
-    !found.into_iter().any(|e| under(app, e, root))
-}
-
-/// Ruling R23: the zones have no outline and no name, so the cards sit on the plain mat. An empty
-/// zone shows nothing, except that the Deck, Trash and DON!! deck piles show their counts, even
-/// at 0.
-#[test]
-fn zones_have_no_boxes_or_names() {
-    const NAMES: [&str; 8] = [
-        "Characters",
-        "Life",
-        "Leader",
-        "Stage",
-        "Deck",
-        "DON!! deck",
-        "Cost area",
-        "Trash",
-    ];
-    let dir = TempDir::new("ui-no-boxes");
-    let mut app = board_app(&dir.0, First::Me, 1);
-    let mut rng = Rng::new(7);
-    let (mut empty, mut zero_don_decks) = (0, 0);
-    for _ in 0..1_000 {
-        if serial(&app) >= 150 || matches!(play(&app).session.waiting(), Waiting::Over(_)) {
-            break;
-        }
-        let board = play(&app).session.board(false);
-        let mut q = app.world_mut().query::<(Entity, &Zone, &Node)>();
-        let zones: Vec<(Entity, Zone, UiRect)> = q
-            .iter(app.world())
-            .map(|(e, z, n)| (e, *z, n.border))
-            .collect();
-        assert_eq!(zones.len(), 16, "the zones are still there, unseen");
-        for (zone, z, border) in zones {
-            let at = format!("{:?} {:?} at move {}", z.whose, z.name, serial(&app));
-            assert_eq!(border, Node::default().border, "{at}: no outline");
-            let texts = texts_under(&mut app, zone);
-            for name in NAMES {
-                assert!(!texts.contains(&name.to_owned()), "{at}: no name");
-            }
-            let side = match z.whose {
-                Whose::Mine => &board.me,
-                Whose::Bots => &board.opp,
-            };
-            let count = |n: usize| texts.contains(&n.to_string());
-            let is_empty = match z.name {
-                ZoneName::Stage => side.stage.is_empty(),
-                ZoneName::Characters => side.characters.is_empty(),
-                ZoneName::Life => side.life_count == 0,
-                _ => false,
-            };
-            if is_empty {
-                assert!(shows_nothing(&mut app, zone), "{at}: empty shows nothing");
-                empty += 1;
-            }
-            match z.name {
-                ZoneName::Deck => assert!(count(side.deck_count.into()), "{at}: {texts:?}"),
-                ZoneName::DonDeck => {
-                    assert!(count(side.don_deck.into()), "{at}: {texts:?}");
-                    zero_don_decks += usize::from(side.don_deck == 0);
-                }
-                ZoneName::Trash => assert!(count(side.trash.len()), "{at}: {texts:?}"),
-                _ => {}
-            }
-        }
-        if play(&app).session.waiting() == Waiting::Bot {
-            send(&mut app, UiCommand::NextBotMove);
-            app.update();
-        } else {
-            update_choosing(&mut app, &mut rng);
-        }
-        app.update();
-    }
-    assert!(empty > 0, "an empty zone came up");
-    assert!(zero_don_decks > 0, "an empty DON!! deck came up");
-}
-
 /// The statuses a box shows, in symbol order.
 fn statuses_of(b: &CardBox) -> Vec<Status> {
     [
         (b.cant_attack, Status::CantAttack),
+        (b.cant_rest, Status::CantRest),
         (b.silenced, Status::Negated),
         (b.blocker, Status::Blocker),
     ]
@@ -1810,10 +1820,11 @@ fn statuses_of(b: &CardBox) -> Vec<Status> {
     .collect()
 }
 
-/// What Zach reads about each symbol, in a menu and in the Card section.
+/// What Zach reads about each symbol, in a menu and in the reader.
 fn meaning(s: Status) -> &'static str {
     match s {
         Status::CantAttack => "Can't attack: an effect stops this card attacking.",
+        Status::CantRest => "Can't be rested: an effect stops this card being rested, so it can't attack or block and no effect can rest it.",
         Status::Negated => "Effects negated: this card's effects don't work.",
         Status::Blocker => "Blocker: this card can block an attack.",
     }
@@ -1821,25 +1832,44 @@ fn meaning(s: Status) -> &'static str {
 
 /// Ruling R26: each card box shows one symbol per fact the board gives it, drawn on the card,
 /// and nothing else carries a symbol: not the bot's hand, not a face-down card. The card's menu
-/// and its Card section say what each symbol on it means.
+/// and the reader say what each symbol on it means.
 #[test]
 fn status_symbols_are_drawn_on_cards() {
     let dir = TempDir::new("ui-symbols");
     let mut seen: BTreeSet<Status> = BTreeSet::new();
+    // What the reader explained, and, on its own, what the menu of a card with moves explained.
     let mut explained: BTreeSet<Status> = BTreeSet::new();
+    let mut in_menus: BTreeSet<Status> = BTreeSet::new();
     for seed in 2..12 {
-        if explained.len() == 3 {
+        if explained.is_superset(&walked_symbols()) && in_menus == menu_symbols() {
             break;
         }
         let mut app = board_app(&dir.0, First::Me, seed);
-        symbols_in_one_game(&mut app, seed, &mut seen, &mut explained);
+        symbols_in_one_game(&mut app, seed, &mut seen, &mut explained, &mut in_menus);
     }
-    assert_eq!(seen.len(), 3, "every symbol came up: {seen:?}");
-    assert_eq!(
-        explained.len(),
-        3,
+    assert!(seen.is_superset(&walked_symbols()), "every symbol of the walked games came up: {seen:?}");
+    assert!(
+        explained.is_superset(&walked_symbols()),
         "every symbol was explained: {explained:?}"
     );
+    assert_eq!(
+        in_menus,
+        menu_symbols(),
+        "the menus of cards with moves explained the symbols they can reach"
+    );
+}
+
+/// The symbols the walked games show (their decks hold no card that stops a rest; `cant_rest_board.rs`
+/// shows that one on a table built for it).
+fn walked_symbols() -> BTreeSet<Status> {
+    BTreeSet::from([Status::Blocker, Status::CantAttack, Status::Negated])
+}
+
+/// The symbols that show on a card with moves in the walked games: Can't attack and Blocker.
+/// Effects negated shows only on cards I have no moves with there, so it is explained by the
+/// reader alone.
+fn menu_symbols() -> BTreeSet<Status> {
+    BTreeSet::from([Status::Blocker, Status::CantAttack])
 }
 
 /// Checks every position of one game until it ends or every symbol is explained.
@@ -1848,15 +1878,21 @@ fn symbols_in_one_game(
     seed: u64,
     seen: &mut BTreeSet<Status>,
     explained: &mut BTreeSet<Status>,
+    in_menus: &mut BTreeSet<Status>,
 ) {
     let mut rng = Rng::new(seed);
     for _ in 0..3_000 {
-        if matches!(play(app).session.waiting(), Waiting::Over(_)) || explained.len() == 3 {
+        if matches!(play(app).session.waiting(), Waiting::Over(_))
+            || (explained.is_superset(&walked_symbols()) && *in_menus == menu_symbols())
+        {
             return;
         }
         let board = play(app).session.board(false);
         let at = format!("seed {seed} move {}", serial(app));
-        let mut q = app.world_mut().query::<(Entity, &CardNode)>();
+        // The small cards in the banner are only read, and carry no symbols (ruling R61).
+        let mut q = app
+            .world_mut()
+            .query_filtered::<(Entity, &CardNode), Without<BannerCard>>();
         let cards: Vec<(Entity, Option<Uid>)> =
             q.iter(app.world()).map(|(e, c)| (e, c.uid)).collect();
         let mut q = app.world_mut().query::<(Entity, &StatusBadge)>();
@@ -1878,40 +1914,54 @@ fn symbols_in_one_game(
             assert_eq!(on, want, "{at}: card {uid:?}");
             drawn += want.len();
             seen.extend(want.iter().copied());
+            let moves = uid.and_then(|u| board.find(u)).is_some_and(|b| b.actionable);
             if let Some(u) = uid
-                && want.iter().any(|s| !explained.contains(s))
+                && want
+                    .iter()
+                    .any(|s| !explained.contains(s) || (moves && !in_menus.contains(s)))
             {
                 to_explain.push((u, want));
             }
         }
         assert_eq!(badges.len(), drawn, "{at}: no symbol off a card");
         for (uid, want) in to_explain {
-            let card = board.find(uid).expect("drawn").card;
-            send(app, UiCommand::Select(uid));
+            let drawn = board.find(uid).expect("drawn");
+            let card = drawn.card;
+            // Only a card with moves has a menu; the reader says it for every card.
+            let in_menu = if drawn.actionable {
+                send(app, UiCommand::Select(uid));
+                app.update();
+                let menu = one::<CardPanel>(app);
+                Some(texts_under(app, menu))
+            } else {
+                None
+            };
             send(
                 app,
-                UiCommand::Hover(Some(Pointed {
+                UiCommand::Read(Pointed {
                     card,
                     uid: Some(uid),
-                })),
+                }),
             );
             app.update();
-            let menu = one::<CardMenu>(app);
-            let section = one::<CardSection>(app);
-            let (in_menu, in_section) = (texts_under(app, menu), texts_under(app, section));
+            let reader = one::<CardReader>(app);
+            let in_reader = texts_under(app, reader);
             for s in &want {
                 let words = meaning(*s).to_owned();
+                if let Some(in_menu) = &in_menu {
+                    assert!(
+                        in_menu.contains(&words),
+                        "{at}: the menu says {words:?}: {in_menu:?}"
+                    );
+                    in_menus.insert(*s);
+                }
                 assert!(
-                    in_menu.contains(&words),
-                    "{at}: the menu says {words:?}: {in_menu:?}"
-                );
-                assert!(
-                    in_section.contains(&words),
-                    "{at}: the Card section says {words:?}: {in_section:?}"
+                    in_reader.contains(&words),
+                    "{at}: the reader says {words:?}: {in_reader:?}"
                 );
                 explained.insert(*s);
             }
-            send(app, UiCommand::Deselect);
+            send(app, UiCommand::CloseReader);
             app.update();
         }
         if play(app).session.waiting() == Waiting::Bot {
@@ -1924,7 +1974,7 @@ fn symbols_in_one_game(
     }
 }
 
-/// Ruling R27: a card's menu shows a count picker in place of its "Give 1 DON!!" button. − and +
+/// Ruling R27: a card's spot shows a count picker in place of its "Give 1 DON!!" button. − and +
 /// set the count from 1 to my active DON!!, and the picker's one button gives that many.
 #[test]
 fn the_don_picker_gives_the_chosen_count() {
@@ -1962,10 +2012,10 @@ fn the_don_picker_gives_the_chosen_count() {
     send(&mut app, UiCommand::Select(leader));
     app.update();
     let picker = one::<DonPicker>(&mut app);
-    let menu = one::<CardMenu>(&mut app);
+    let menu = one::<CardPanel>(&mut app);
     assert!(
         under(&app, picker, menu),
-        "the picker is in the Leader's menu"
+        "the picker is in the Leader's spot"
     );
     let count = |app: &App| app.world().get::<DonPicker>(picker).expect("picker").count;
     assert_eq!(
@@ -1997,9 +2047,13 @@ fn the_don_picker_gives_the_chosen_count() {
         activate(&mut app, minus);
     }
     assert_eq!(count(&app), 3);
-    let texts = texts_under(&mut app, picker);
-    assert!(texts.contains(&"3".to_owned()), "{texts:?}");
-    assert!(texts.contains(&"Give 3 DON!!".to_owned()), "{texts:?}");
+    let mut texts = texts_under(&mut app, picker);
+    texts.sort();
+    assert_eq!(
+        texts,
+        ["+", "Give 3 DON!!", "\u{2212}"],
+        "the count is only in the button's words"
+    );
 
     let now = serial(&app);
     activate(&mut app, give);
@@ -2007,6 +2061,41 @@ fn the_don_picker_gives_the_chosen_count() {
     assert_eq!(after.me.leader.don, before.me.leader.don + 3);
     assert_eq!(after.me.don_active, active - 3);
     assert_eq!(serial(&app), now + 3, "three recorded moves");
+}
+
+/// A button of the spot, drawn for an older decision, plays nothing: a click on it after the game
+/// has moved on is ignored, the picker's button included.
+#[test]
+fn a_stale_spot_button_plays_nothing() {
+    let dir = TempDir::new("ui-stale-spot");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    activate_position(&mut app);
+    let leader = play(&app).session.board(false).me.leader.uid.expect("a uid");
+    let card = card_entity(&mut app, leader);
+    activate(&mut app, card);
+    let mut q = app.world_mut().query::<(Entity, &OptionButton)>();
+    let old: Vec<Entity> = q.iter(app.world()).map(|(e, _)| e).collect();
+    let give = one::<DonGive>(&mut app);
+    assert!(!old.is_empty(), "the Leader has moves in its spot");
+    // The game moves on without a redraw: the buttons are those of the decision before.
+    let before = serial(&app);
+    let end = play(&app)
+        .session
+        .options()
+        .into_iter()
+        .find(|o| o.action == Action::EndTurn)
+        .expect("End turn");
+    let now = play(&app).session.serial();
+    play_mut(&mut app)
+        .session
+        .choose(now, end.index)
+        .expect("End turn plays");
+    let moved = serial(&app);
+    assert!(moved > before, "the game moved");
+    for button in old.into_iter().chain([give]) {
+        activate(&mut app, button);
+        assert_eq!(serial(&app), moved, "a stale button plays nothing");
+    }
 }
 
 /// Zach's game at ST25-001 Alvida's "draw 3 cards and trash 2 cards from your hand" (ruling R39).
@@ -2025,7 +2114,8 @@ fn alvida_trashes_two(app: &mut App) {
 }
 
 fn outline(app: &mut App, uid: Uid) -> Color {
-    let card = card_entity(app, uid);
+    let mut q = app.world_mut().query::<(Entity, &CardNode)>();
+    let card = q.iter(app.world()).find(|(_, c)| c.uid == Some(uid)).map(|(e, _)| e).expect("the card is drawn");
     app.world().get::<Outline>(card).expect("an outline").color
 }
 
@@ -2060,7 +2150,7 @@ fn several_picks_are_selected_then_sent() {
         let e = card_entity(&mut app, card);
         activate(&mut app, e);
         assert!(
-            menus(&mut app).is_empty(),
+            spots(&mut app).is_empty(),
             "a click selects, it opens no menu"
         );
         assert_eq!(
@@ -2076,12 +2166,7 @@ fn several_picks_are_selected_then_sent() {
         ACTIONABLE,
         "a third card can't be selected now"
     );
-    let prompt = one::<CenterPrompt>(&mut app);
-    let said = texts_under(&mut app, prompt);
-    assert!(
-        said.iter().any(|t| t.contains("the most")),
-        "the hint says no more can be selected: {said:?}"
-    );
+    // The banner has no hint line (ruling R55): the outline says no more can be selected.
     let e = card_entity(&mut app, c);
     activate(&mut app, e);
     assert_ne!(outline(&mut app, c), PICKED, "a third click does nothing");
@@ -2112,4 +2197,1262 @@ fn several_picks_are_selected_then_sent() {
         "neither is in my hand"
     );
     assert_eq!(count::<SendPicks>(&mut app), 0, "the step is over");
+}
+
+/// Plays on until I decide a move with a card of mine that has moves and no step that picks
+/// several is open, and returns that card.
+fn to_a_card_with_moves(app: &mut App, rng: &mut Rng) -> Uid {
+    for _ in 0..2_000 {
+        if play(app).session.waiting() == Waiting::Me {
+            let board = play(app).session.board(false);
+            let mine = std::iter::once(&board.me.leader)
+                .chain(&board.me.characters)
+                .chain(&board.me.hand);
+            let found = mine.filter(|b| b.actionable).find_map(|b| b.uid);
+            if let Some(uid) = found.filter(|_| board.many.is_none()) {
+                app.update();
+                return uid;
+            }
+        }
+        if play(app).session.waiting() == Waiting::Bot {
+            send(app, UiCommand::NextBotMove);
+            app.update();
+        } else {
+            update_choosing(app, rng);
+        }
+    }
+    panic!("no decision of mine had a card with moves");
+}
+
+/// The label of a button: its first text.
+fn label_of(app: &App, button: Entity) -> Option<String> {
+    let mut stack = vec![button];
+    while let Some(e) = stack.pop() {
+        if let Some(t) = app.world().get::<Text>(e) {
+            return Some(t.0.clone());
+        }
+        if let Some(children) = app.world().get::<Children>(e) {
+            stack.extend(children.iter().rev());
+        }
+    }
+    None
+}
+
+/// The buttons under `root`, first to last, with their labels.
+fn buttons_under(app: &App, root: Entity) -> Vec<(Entity, String)> {
+    let mut found = Vec::new();
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        if app.world().get::<bevy::ui_widgets::Button>(e).is_some() {
+            found.push((e, label_of(app, e).unwrap_or_default()));
+        }
+        if let Some(children) = app.world().get::<Children>(e) {
+            stack.extend(children.iter().rev());
+        }
+    }
+    found
+}
+
+fn with_escape(app: &mut App) {
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(Update, keys);
+}
+
+/// The reader on a Life card with a [Trigger] says "[Trigger]" once: the card's text already
+/// starts with it.
+#[test]
+fn the_reader_says_trigger_once() {
+    let dir = TempDir::new("ui-read-trigger");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    put_at_trigger(&mut app);
+    let window = one::<PopUpWindow>(&mut app);
+    let mut q = app.world_mut().query_filtered::<Entity, With<CardNode>>();
+    let cards: Vec<Entity> = q.iter(app.world()).collect();
+    let card = cards
+        .into_iter()
+        .find(|&c| under(&app, c, window))
+        .expect("the Life card in the window");
+    activate(&mut app, card);
+    app.update();
+    let reader = one::<CardReader>(&mut app);
+    let found: Vec<String> = texts_under(&mut app, reader)
+        .into_iter()
+        .filter(|t| t.contains("[Trigger]"))
+        .collect();
+    assert_eq!(found.len(), 1, "one line has the [Trigger] text: {found:?}");
+    assert!(found[0].starts_with("[Trigger]"), "{:?}", found[0]);
+    assert_eq!(found[0].matches("[Trigger]").count(), 1, "said once: {:?}", found[0]);
+}
+
+/// Ruling R72: a click elsewhere and Esc each empty the spot, a click on another card switches it
+/// to that card, and a click on a button plays one move and empties it.
+#[test]
+fn a_click_elsewhere_or_esc_empties_the_spot() {
+    let dir = TempDir::new("ui-spot-empties");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    with_escape(&mut app);
+    activate_position(&mut app);
+    let board = play(&app).session.board(false);
+    let (leader, stage) = (board.me.leader.uid.expect("a uid"), board.me.stage[0].uid.expect("a uid"));
+    let card = card_entity(&mut app, leader);
+    activate(&mut app, card);
+    assert_eq!(spots(&mut app), vec![leader]);
+
+    let other = card_entity(&mut app, stage);
+    activate(&mut app, other);
+    assert_eq!(spots(&mut app), vec![stage], "a click on another card switches to it");
+
+    let hand = one::<MyHand>(&mut app);
+    click_on(&mut app, hand);
+    assert!(spots(&mut app).is_empty(), "a click elsewhere empties it");
+    assert_eq!(play(&app).selected, None);
+
+    let card = card_entity(&mut app, leader);
+    activate(&mut app, card);
+    press_escape(&mut app);
+    assert!(spots(&mut app).is_empty(), "Esc empties it");
+    assert_eq!(play(&app).selected, None);
+
+    let card = card_entity(&mut app, stage);
+    activate(&mut app, card);
+    let spot = one::<CardPanel>(&mut app);
+    let mut q = app.world_mut().query::<(Entity, &OptionButton)>();
+    let button = q
+        .iter(app.world())
+        .map(|(e, _)| e)
+        .find(|&e| under(&app, e, spot))
+        .expect("a move in the spot");
+    let now = serial(&app);
+    activate(&mut app, button);
+    assert!(serial(&app) > now, "the button played a move");
+    assert!(spots(&mut app).is_empty(), "and the spot is empty");
+}
+
+/// A card with moves fills the spot, and **Read card** is the button under its moves.
+#[test]
+fn a_card_with_moves_has_read_card_in_its_spot() {
+    let dir = TempDir::new("ui-read-card");
+    let mut app = board_app(&dir.0, First::Me, 5);
+    let uid = to_a_card_with_moves(&mut app, &mut Rng::new(3));
+    let card = card_entity(&mut app, uid);
+    activate(&mut app, card);
+    assert_eq!(spots(&mut app), vec![uid], "a card with moves fills the spot");
+    assert_eq!(count::<CardReader>(&mut app), 0);
+
+    let menu = one::<CardPanel>(&mut app);
+    let buttons = buttons_under(&app, menu);
+    let read = buttons
+        .iter()
+        .position(|(_, l)| l == "Read card")
+        .unwrap_or_else(|| panic!("{buttons:?}"));
+    assert_eq!(read, buttons.len() - 1, "it is under the card's moves: {buttons:?}");
+    assert!(read >= 1, "the card's moves come first: {buttons:?}");
+    activate(&mut app, buttons[read].0);
+    app.update();
+    let reader = one::<CardReader>(&mut app);
+    let shown = app.world().get::<CardReader>(reader).expect("a reader");
+    assert_eq!(shown.uid, Some(uid));
+    assert!(spots(&mut app).is_empty(), "the spot empties");
+}
+
+/// Review Focus 4: a bot card opened large with Show everything on is closed when it goes off, and
+/// no card back is a button.
+#[test]
+fn the_reader_never_shows_a_hidden_card() {
+    let dir = TempDir::new("ui-read-hidden");
+    let mut app = board_app(&dir.0, First::Me, 5);
+    send(&mut app, UiCommand::ToggleShowAll);
+    app.update();
+    let secret = play(&app)
+        .session
+        .board(true)
+        .opp
+        .hand
+        .into_iter()
+        .find_map(|b| b.uid)
+        .expect("the bot holds a card");
+    let secret_box = play(&app).session.board(true).opp.hand.into_iter().find(|b| b.uid == Some(secret)).expect("its box");
+    send(&mut app, UiCommand::Read(Pointed { card: secret_box.card, uid: Some(secret) }));
+    updates(&mut app, 2);
+    assert_eq!(count::<CardReader>(&mut app), 1, "its card opens");
+
+    send(&mut app, UiCommand::ToggleShowAll);
+    app.update();
+    app.update();
+    assert_eq!(count::<CardReader>(&mut app), 0, "it closes with the card hidden");
+    assert_eq!(play(&app).reading, None);
+    let mut q = app
+        .world_mut()
+        .query_filtered::<(), (With<CardBack>, With<bevy::ui_widgets::Button>)>();
+    assert_eq!(q.iter(app.world()).count(), 0, "no back is a button");
+    assert!(count::<CardBack>(&mut app) > 0, "the bot's backs are drawn");
+}
+
+/// Review Focus 5: Esc closes only the topmost of the open things, in the order the flag dialog,
+/// the reader, the spot, the trash look: a reader opened from the spot leaves the spot empty, and
+/// the flag dialog over the reader closes first and holds the bot.
+#[test]
+fn esc_closes_only_the_topmost() {
+    let dir = TempDir::new("ui-esc");
+    let mut app = board_app(&dir.0, First::Me, 5);
+    with_escape(&mut app);
+    let uid = to_a_card_with_moves(&mut app, &mut Rng::new(3));
+    let card = card_entity(&mut app, uid);
+    activate(&mut app, card);
+    let menu = one::<CardPanel>(&mut app);
+    let read = buttons_under(&app, menu)
+        .into_iter()
+        .find(|(_, l)| l == "Read card")
+        .expect("Read card")
+        .0;
+    activate(&mut app, read);
+    app.update();
+    assert_eq!(count::<CardReader>(&mut app), 1);
+    press_escape(&mut app);
+    assert_eq!(count::<CardReader>(&mut app), 0, "Esc closes the reader");
+    assert!(spots(&mut app).is_empty(), "and the spot stays empty");
+    assert_eq!(play(&app).selected, None);
+
+    // The spot is under the reader and over the trash look.
+    let card = card_entity(&mut app, uid);
+    activate(&mut app, card);
+    send(&mut app, UiCommand::ShowTrash(Some(Whose::Mine)));
+    app.update();
+    assert_eq!((spots(&mut app), play(&app).trash), (vec![uid], Some(Whose::Mine)));
+    press_escape(&mut app);
+    assert!(spots(&mut app).is_empty(), "the first Esc empties the spot");
+    assert_eq!(play(&app).trash, Some(Whose::Mine), "and leaves the trash look");
+    press_escape(&mut app);
+    assert_eq!(play(&app).trash, None, "the next Esc closes the trash look");
+
+    let dir = TempDir::new("ui-esc-flag");
+    let mut app = board_app(&dir.0, First::Bot, 5);
+    with_escape(&mut app);
+    let mine = play(&app).session.board(false).me.leader.clone();
+    open_tools(&mut app);
+    send(&mut app, UiCommand::Read(Pointed { card: mine.card, uid: mine.uid }));
+    updates(&mut app, 2);
+    click(&mut app, "Flag this moment");
+    play_mut(&mut app).speed = BotSpeed::Fast;
+    assert_eq!(count::<CardReader>(&mut app), 1);
+    assert_eq!(count::<FlagDialog>(&mut app), 1, "the dialog opens over it");
+    updates(&mut app, 20);
+    assert_eq!(serial(&app), 0, "the bot waits");
+    press_escape(&mut app);
+    assert_eq!(count::<FlagDialog>(&mut app), 0, "Esc closes the dialog");
+    assert_eq!(count::<CardReader>(&mut app), 1, "and only the dialog");
+    press_escape(&mut app);
+    assert_eq!(count::<CardReader>(&mut app), 0, "the next Esc closes the reader");
+    assert_eq!(play(&app).session.playtest().flags.len(), 0, "no flag is saved");
+}
+
+/// Sends a click of `button` on `entity`, as picking does: the event an observer on the box hears.
+fn click_button_on(app: &mut App, entity: Entity, button: bevy::picking::pointer::PointerButton) {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::{Pointer, PointerClick};
+    use bevy::picking::pointer::{Location, PointerId};
+    let location = Location {
+        target: NormalizedRenderTarget::None {
+            width: 1280,
+            height: 800,
+        },
+        position: Vec2::ZERO,
+    };
+    app.world_mut().trigger(PointerClick {
+        entity,
+        pointer: Pointer::new(PointerId::Mouse, location),
+        button,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        duration: std::time::Duration::from_millis(80),
+        count: 1,
+    });
+    app.update();
+}
+
+fn right_click_on(app: &mut App, entity: Entity) {
+    click_button_on(app, entity, bevy::picking::pointer::PointerButton::Secondary);
+}
+
+/// The card the reader shows, if it is open.
+fn reading(app: &mut App) -> Option<(optcg_cards::CardIdx, Option<Uid>)> {
+    let mut q = app.world_mut().query::<&CardReader>();
+    q.iter(app.world()).next().map(|r| (r.card, r.uid))
+}
+
+/// A card of a search I can't take is faded, and a left click on it reads it (ruling R54).
+#[test]
+fn a_faded_card_of_a_search_opens_the_reader() {
+    let dir = TempDir::new("ui-faded-read");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    let session = search_session(&app);
+    let popup = session.board(false).popup.expect("the search's window");
+    play_mut(&mut app).session = session;
+    play_mut(&mut app).dirty = true;
+    app.update();
+    let shut = popup
+        .cards
+        .iter()
+        .find(|b| b.uid.is_some() && !b.actionable)
+        .expect("a card I can't take");
+    let uid = shut.uid.expect("a uid");
+    let card = card_entity_in_window(&mut app, uid);
+    assert!(app.world().get::<Faded>(card).is_some(), "it is faded");
+    activate(&mut app, card);
+    assert_eq!(reading(&mut app), Some((shut.card, Some(uid))));
+}
+
+/// A right click on a card with moves reads it, and its menu doesn't open.
+#[test]
+fn a_right_click_on_a_card_with_moves_reads_it() {
+    let dir = TempDir::new("ui-right-moves");
+    let mut app = board_app(&dir.0, First::Me, 5);
+    let uid = to_a_card_with_moves(&mut app, &mut Rng::new(3));
+    let card = card_entity(&mut app, uid);
+    right_click_on(&mut app, card);
+    let want = play(&app).session.board(false).find(uid).expect("drawn").card;
+    assert_eq!(reading(&mut app), Some((want, Some(uid))));
+    assert!(spots(&mut app).is_empty(), "no spot fills");
+    assert_eq!(play(&app).selected, None);
+}
+
+/// A right click on a card back, a face-down Life card or a deck pile does nothing, with Show
+/// everything off or on.
+#[test]
+fn a_right_click_on_a_hidden_card_does_nothing() {
+    let dir = TempDir::new("ui-right-hidden");
+    let mut app = board_app(&dir.0, First::Me, 5);
+    for show in [false, true] {
+        if show {
+            send(&mut app, UiCommand::ToggleShowAll);
+            app.update();
+        }
+        let mut hidden: Vec<Entity> = entities_with::<CardBack>(&mut app);
+        hidden.extend(entities_with::<DeckPile>(&mut app));
+        let mut q = app.world_mut().query::<(Entity, &LifeCard)>();
+        hidden.extend(q.iter(app.world()).filter(|(_, l)| !l.face_up).map(|(e, _)| e));
+        let backs = entities_with::<CardBack>(&mut app).len();
+        assert_eq!(backs > 0, !show, "the bot's backs are drawn unless shown");
+        assert!(hidden.len() > backs, "decks are drawn too: {}", hidden.len());
+        for e in hidden {
+            right_click_on(&mut app, e);
+            assert_eq!(count::<CardReader>(&mut app), 0, "show {show}");
+            assert_eq!(play(&app).reading, None);
+        }
+    }
+}
+
+fn entities_with<C: Component>(app: &mut App) -> Vec<Entity> {
+    let mut q = app.world_mut().query_filtered::<Entity, With<C>>();
+    q.iter(app.world()).collect()
+}
+
+/// Leaving the game for the start screen takes the open reader with the board.
+#[test]
+fn going_back_to_the_start_screen_closes_the_reader() {
+    let dir = TempDir::new("ui-reader-back");
+    let mut app = board_app(&dir.0, First::Me, 5);
+    let leader = play(&app).session.board(false).opp.leader.clone();
+    send(&mut app, UiCommand::Read(Pointed { card: leader.card, uid: leader.uid }));
+    updates(&mut app, 2);
+    assert_eq!(count::<CardReader>(&mut app), 1, "the reader is open");
+    send(&mut app, UiCommand::BackToStart);
+    updates(&mut app, 3);
+    assert_eq!(screen(&app), optcg_app::Screen::Start);
+    assert_eq!(count::<CardReader>(&mut app), 0, "no reader is left over the start screen");
+}
+
+// The pop-up window (ruling R59): a search or a trash pick over the table, its cards taken by
+// selecting them and pressing confirm.
+
+/// A board at Mr. 3's search of four cards, `top`, with five other cards in my hand.
+fn search_app(dir: &std::path::Path, top: [&str; 4]) -> App {
+    let mut app = board_app(dir, First::Me, 1);
+    mr3_search(&mut app, 5, top);
+    app
+}
+
+/// A board at Senor Pink's trash pick, with `trash` in my trash.
+fn trash_pick_app(dir: &std::path::Path, trash: &[&str]) -> App {
+    let mut app = board_app(dir, First::Me, 1);
+    pink_trash_pick(&mut app, trash);
+    app
+}
+
+/// The window's cards, first to last, each with its uid.
+fn window_cards(app: &mut App) -> Vec<(Entity, Uid)> {
+    let list = one::<PopUpCards>(app);
+    let mut found = Vec::new();
+    let mut stack = vec![list];
+    while let Some(e) = stack.pop() {
+        if let Some(c) = app.world().get::<CardNode>(e) {
+            found.push((e, c.uid.expect("a window card has a uid")));
+        }
+        if let Some(children) = app.world().get::<Children>(e) {
+            stack.extend(children.iter().rev());
+        }
+    }
+    found
+}
+
+fn is_filled(app: &App, card: Entity) -> bool {
+    app.world()
+        .get::<Children>(card)
+        .is_some_and(|c| c.iter().any(|k| app.world().get::<Filled>(k).is_some()))
+}
+
+/// The window's confirm button: its label, and whether it can be pressed.
+fn confirm(app: &mut App) -> (Entity, String, bool) {
+    let button = one::<ConfirmButton>(app);
+    let label = label_of(app, button).expect("a label");
+    let enabled = app
+        .world()
+        .get::<bevy::ui::InteractionDisabled>(button)
+        .is_none();
+    (button, label, enabled)
+}
+
+/// The cards the window's step lets me take.
+fn takeable(app: &App) -> Vec<Uid> {
+    play(app)
+        .session
+        .board(false)
+        .popup
+        .and_then(|p| p.take)
+        .expect("the window takes cards")
+        .offered
+}
+
+#[test]
+fn a_search_opens_the_window() {
+    let dir = TempDir::new("ui-search-window");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    let window = one::<PopUpWindow>(&mut app);
+    assert_eq!(
+        app.world().get::<PopUpWindow>(window).map(|w| w.0),
+        Some(Window::Moment(optcg_play::popup::PopUpKind::Search))
+    );
+    let title = one::<PopUpTitle>(&mut app);
+    let title = label_of(&app, title).expect("a title");
+    assert!(title.ends_with("the top 4 cards of your deck"), "{title:?}");
+    let flow = one::<FlowLine>(&mut app);
+    assert_eq!(
+        label_of(&app, flow).as_deref(),
+        Some("Deck → Hand up to 1 · The rest → Bottom of deck")
+    );
+    let steps = one::<StepsLine>(&mut app);
+    let steps = texts_under(&mut app, steps);
+    assert!(steps.contains(&"1 Choose".to_owned()), "{steps:?}");
+    assert!(steps.contains(&"2 Order the rest".to_owned()), "{steps:?}");
+    let cards = window_cards(&mut app);
+    assert_eq!(cards.len(), 4);
+    let (_, label, enabled) = confirm(&mut app);
+    assert_eq!((label.as_str(), enabled), ("Take to hand · 0/1", false));
+    one::<NoneButton>(&mut app);
+
+    // Its pick options have no button of their own.
+    let options = play(&app).session.options();
+    let mut q = app.world_mut().query::<&OptionButton>();
+    let buttons: Vec<usize> = q.iter(app.world()).map(|b| b.index).collect();
+    for o in options.iter().filter(|o| matches!(o.action, Action::Pick(_))) {
+        assert!(!buttons.contains(&o.index), "{} has a button", o.label);
+    }
+    no_window_card_opens_a_menu(&mut app);
+    let dir = TempDir::new("ui-window-no-menu-faded");
+    no_window_card_opens_a_menu(&mut search_app(&dir.0, NOTHING_TO_TAKE));
+    let dir = TempDir::new("ui-window-no-menu-trash");
+    no_window_card_opens_a_menu(&mut trash_pick_app(&dir.0, &[PURPLE_EVENT, FILLER, GREEN_EVENT]));
+}
+
+/// A click on each card of the window in turn opens no menu. A click redraws the window, so each
+/// pass takes its cards again.
+fn no_window_card_opens_a_menu(app: &mut App) {
+    let n = window_cards(app).len();
+    assert!(n >= 3);
+    for i in 0..n {
+        let (card, _) = window_cards(app)[i];
+        activate(app, card);
+        assert!(spots(app).is_empty(), "card {i} of the window opened a menu");
+    }
+}
+
+#[test]
+fn select_then_confirm_takes_the_card() {
+    let dir = TempDir::new("ui-select-confirm");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    let uid = takeable(&app)[0];
+    let card = card_entity_in_window(&mut app, uid);
+    activate(&mut app, card);
+    let card = card_entity_in_window(&mut app, uid);
+    assert!(is_filled(&app, card), "the selected card is filled");
+    assert_eq!(outline(&mut app, uid), optcg_app::style::PICKED);
+    let (_, label, enabled) = confirm(&mut app);
+    assert_eq!((label.as_str(), enabled), ("Take to hand · 1/1", true));
+
+    activate(&mut app, card);
+    let card = card_entity_in_window(&mut app, uid);
+    assert!(!is_filled(&app, card), "a second click unselects it");
+    let (_, label, enabled) = confirm(&mut app);
+    assert_eq!((label.as_str(), enabled), ("Take to hand · 0/1", false));
+
+    activate(&mut app, card);
+    let (button, _, _) = confirm(&mut app);
+    let hand = play(&app).session.board(false).me.hand.len();
+    activate(&mut app, button);
+    let board = play(&app).session.board(false);
+    assert!(board.me.hand.iter().any(|b| b.uid == Some(uid)), "it is in my hand");
+    assert_eq!(board.me.hand.len(), hand + 1);
+}
+
+/// The window's box of the card `uid`.
+fn card_entity_in_window(app: &mut App, uid: Uid) -> Entity {
+    window_cards(app)
+        .into_iter()
+        .find(|&(_, u)| u == uid)
+        .map(|(e, _)| e)
+        .unwrap_or_else(|| panic!("card {uid} is in the window"))
+}
+
+#[test]
+fn none_takes_nothing() {
+    let dir = TempDir::new("ui-none");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    let hand = play(&app).session.board(false).me.hand.clone();
+    let none = one::<NoneButton>(&mut app);
+    activate(&mut app, none);
+    let board = play(&app).session.board(false);
+    assert_eq!(board.me.hand, hand, "my hand is as it was");
+    assert!(board.arrange.is_some(), "the put-back is next");
+    assert_eq!(
+        window_kind(&mut app),
+        Window::Moment(optcg_play::popup::PopUpKind::PutBack),
+        "the window is the put-back now"
+    );
+}
+
+#[test]
+fn a_second_card_replaces_the_one_selected() {
+    let dir = TempDir::new("ui-replace");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    let offered = takeable(&app);
+    let (a, b) = (offered[0], offered[1]);
+    let first = card_entity_in_window(&mut app, a);
+    activate(&mut app, first);
+    let second = card_entity_in_window(&mut app, b);
+    activate(&mut app, second);
+    assert_eq!(play(&app).picked(), [b]);
+    let (_, label, _) = confirm(&mut app);
+    assert_eq!(label, "Take to hand · 1/1");
+    let (first, second) = (card_entity_in_window(&mut app, a), card_entity_in_window(&mut app, b));
+    assert!(!is_filled(&app, first) && is_filled(&app, second));
+}
+
+#[test]
+fn a_selection_ends_with_its_decision() {
+    let dir = TempDir::new("ui-selection-ends");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    let uid = takeable(&app)[0];
+    let card = card_entity_in_window(&mut app, uid);
+    activate(&mut app, card);
+    assert_eq!(play(&app).picked(), [uid]);
+    let (button, _, _) = confirm(&mut app);
+    activate(&mut app, button);
+    assert_eq!(play(&app).picked(), Vec::<Uid>::new());
+}
+
+#[test]
+fn two_copies_are_told_apart() {
+    let dir = TempDir::new("ui-two-copies");
+    let mut app = trash_pick_app(&dir.0, &[PURPLE_EVENT, PURPLE_EVENT, GREEN_EVENT]);
+    let offered = takeable(&app);
+    assert_eq!(offered.len(), 2, "both copies can be taken");
+    let hand = play(&app).session.board(false).me.hand.len();
+    let card = card_entity_in_window(&mut app, offered[1]);
+    activate(&mut app, card);
+    let cards = window_cards(&mut app);
+    let filled: Vec<Uid> = cards
+        .iter()
+        .filter(|&&(e, _)| is_filled(&app, e))
+        .map(|&(_, u)| u)
+        .collect();
+    assert_eq!(filled, [offered[1]], "exactly the copy clicked is filled");
+    let (button, _, _) = confirm(&mut app);
+    activate(&mut app, button);
+    let board = play(&app).session.board(false);
+    assert_eq!(board.me.hand.len(), hand + 1);
+    assert!(board.me.hand.iter().any(|b| b.uid == Some(offered[1])), "that copy is in my hand");
+    assert!(!board.me.hand.iter().any(|b| b.uid == Some(offered[0])));
+}
+
+#[test]
+fn a_trash_pick_opens_the_window_with_the_whole_trash() {
+    let dir = TempDir::new("ui-trash-window");
+    let mut app = trash_pick_app(&dir.0, &[PURPLE_EVENT, FILLER, GREEN_EVENT]);
+    let window = one::<PopUpWindow>(&mut app);
+    assert_eq!(
+        app.world().get::<PopUpWindow>(window).map(|w| w.0),
+        Some(Window::Moment(optcg_play::popup::PopUpKind::TrashPick))
+    );
+    let trash: Vec<Uid> = play(&app)
+        .session
+        .board(false)
+        .popup
+        .expect("a window")
+        .cards
+        .iter()
+        .filter_map(|b| b.uid)
+        .collect();
+    assert_eq!(trash.len(), 3);
+    let cards = window_cards(&mut app);
+    assert_eq!(cards.iter().map(|c| c.1).collect::<Vec<_>>(), trash, "the whole trash");
+    let offered = takeable(&app);
+    assert_eq!(offered.len(), 1);
+    for (card, uid) in cards {
+        assert_eq!(
+            app.world().get::<Faded>(card).is_some(),
+            !offered.contains(&uid),
+            "only the cards I can't take are faded"
+        );
+    }
+    let (_, label, enabled) = confirm(&mut app);
+    assert_eq!((label.as_str(), enabled), ("Take to hand · 0/1", false));
+}
+
+/// The pile of `whose` trash.
+fn trash_pile(app: &mut App, whose: Whose) -> Entity {
+    let mut q = app.world_mut().query::<(Entity, &TrashPile)>();
+    q.iter(app.world())
+        .find(|(_, t)| t.0 == whose)
+        .map(|(e, _)| e)
+        .expect("a Trash pile")
+}
+
+/// The windows the board holds, by what they are for.
+fn windows(app: &mut App) -> Vec<Window> {
+    let mut q = app.world_mut().query::<&PopUpWindow>();
+    q.iter(app.world()).map(|w| w.0).collect()
+}
+
+/// The small cards in the banner, first to last: each one's card.
+fn banner_cards(app: &mut App) -> Vec<optcg_cards::CardIdx> {
+    let banner = one::<Banner>(app);
+    let mut q = app.world_mut().query_filtered::<(Entity, &CardNode), With<BannerCard>>();
+    let found: Vec<(Entity, optcg_cards::CardIdx)> =
+        q.iter(app.world()).map(|(e, c)| (e, c.card)).collect();
+    let mut inside: Vec<(Entity, optcg_cards::CardIdx)> =
+        found.into_iter().filter(|&(e, _)| under(app, e, banner)).collect();
+    // Spawn order is reading order here: sort by entity index is not, so walk the tree.
+    let mut order = Vec::new();
+    let mut stack = vec![banner];
+    while let Some(e) = stack.pop() {
+        order.push(e);
+        if let Some(children) = app.world().get::<Children>(e) {
+            stack.extend(children.iter().rev());
+        }
+    }
+    inside.sort_by_key(|(e, _)| order.iter().position(|o| o == e));
+    inside.into_iter().map(|(_, c)| c).collect()
+}
+
+/// Ruling R61: a click on a Trash pile opens the window, look only, on that trash: its title, every
+/// card oldest first at the window's size, a Close button and nothing that takes cards. A click
+/// on the other pile, or the header's button for it, switches it; a click on the pile of the trash
+/// shown leaves the look open; Esc closes it. The viewer over the mat is gone.
+#[test]
+fn the_trash_look_opens_in_the_window() {
+    let dir = TempDir::new("ui-trash-look");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(Update, keys);
+    put_in_position(&mut app, |s| {
+        s.trash(Seat::P0, &[FILLER, PURPLE_EVENT, GREEN_EVENT])
+            .trash(Seat::P1, &[FILLER, FILLER])
+    });
+    assert!(windows(&mut app).is_empty(), "no window until a click");
+    let board = play(&app).session.board(false);
+    let pile = trash_pile(&mut app, Whose::Mine);
+    activate(&mut app, pile);
+    assert_eq!(windows(&mut app), vec![Window::Trash(Whose::Mine)]);
+    let window = one::<PopUpWindow>(&mut app);
+    let title = one::<PopUpTitle>(&mut app);
+    assert_eq!(
+        label_of(&app, title).as_deref(),
+        Some("Your trash (3), oldest first")
+    );
+    let list = one::<PopUpCards>(&mut app);
+    let mut q = app.world_mut().query::<(Entity, &CardNode)>();
+    let shown: Vec<optcg_cards::CardIdx> = q
+        .iter(app.world())
+        .filter(|&(e, _)| under(&app, e, list))
+        .map(|(_, c)| c.card)
+        .collect();
+    assert_eq!(
+        shown,
+        board.me.trash.iter().map(|b| b.card).collect::<Vec<_>>(),
+        "every card of my trash, oldest first"
+    );
+    assert!(
+        texts_under(&mut app, window).contains(&"Close".to_owned()),
+        "a Close button"
+    );
+    assert_eq!(count::<ConfirmButton>(&mut app), 0, "it takes nothing");
+    assert_eq!(count::<NoneButton>(&mut app), 0);
+
+    // A click on the pile of the trash shown never closes the look.
+    let same = trash_pile(&mut app, Whose::Mine);
+    activate(&mut app, same);
+    assert_eq!(windows(&mut app), vec![Window::Trash(Whose::Mine)], "the same pile leaves it open");
+    // The header's button for the other trash switches it.
+    click(&mut app, "The AI's trash (2)");
+    assert_eq!(windows(&mut app), vec![Window::Trash(Whose::Bots)], "the button switches it");
+    let title = one::<PopUpTitle>(&mut app);
+    assert_eq!(
+        label_of(&app, title).as_deref(),
+        Some("The AI's trash (2), oldest first")
+    );
+    // A click on a pile opens that trash: the other pile, too, if it can be reached.
+    let mine = trash_pile(&mut app, Whose::Mine);
+    activate(&mut app, mine);
+    assert_eq!(windows(&mut app), vec![Window::Trash(Whose::Mine)], "a pile click opens its trash");
+    click(&mut app, "The AI's trash (2)");
+    press_escape(&mut app);
+    assert!(windows(&mut app).is_empty(), "Esc closes it");
+    assert_eq!(play(&app).trash, None);
+}
+
+/// Ruling R61: one window at a time. A move that opens a moment closes the trash look, so Mr. 3's
+/// search is the window and I am not still looking at a trash.
+#[test]
+fn a_moment_closes_the_trash_look() {
+    let dir = TempDir::new("ui-moment-closes-look");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    // Mr. 3's search, with my trash open in Main before I play him.
+    put_in_position(&mut app, |s| {
+        s.hand(Seat::P0, &[SEARCHER])
+            .deck(Seat::P0, &[CROSS_GUILD_TOP[0], CROSS_GUILD_TOP[1], CROSS_GUILD_TOP[2], CROSS_GUILD_TOP[3], FILLER, FILLER, FILLER, FILLER])
+            .trash(Seat::P0, &[FILLER, FILLER])
+            .don(Seat::P0, 10, 0, 0)
+    });
+    let pile = trash_pile(&mut app, Whose::Mine);
+    activate(&mut app, pile);
+    assert_eq!(windows(&mut app), vec![Window::Trash(Whose::Mine)]);
+    let options = play(&app).session.options();
+    let mr3 = options
+        .iter()
+        .find(|o| o.label.starts_with("Play"))
+        .unwrap_or_else(|| panic!("Mr. 3 can be played: {options:?}"));
+    let (now, index) = (serial(&app), mr3.index);
+    send(&mut app, UiCommand::Choose { serial: now, index });
+    updates(&mut app, 3);
+    assert!(play(&app).session.board(false).popup.is_some(), "Mr. 3 shows me four cards");
+    assert_eq!(
+        windows(&mut app),
+        vec![Window::Moment(optcg_play::popup::PopUpKind::Search)],
+        "the window is the search"
+    );
+    assert_eq!(play(&app).trash, None, "and the trash look is closed");
+}
+
+/// Ruling R61: an effect that only shows me a card, Rocks.D.Xebec's reveal, opens no window: its
+/// card resolving and the revealed card sit small in the banner, with its **Confirm the reveal**
+/// button.
+#[test]
+fn a_reveal_sits_small_in_the_banner() {
+    let dir = TempDir::new("ui-reveal-banner");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    put_at_rocks_reveal(&mut app);
+    let board = play(&app).session.board(false);
+    assert!(board.popup.is_none(), "a reveal is no window moment");
+    assert_eq!(count::<PopUpWindow>(&mut app), 0);
+    let revealed = board.tray.as_ref().expect("the revealed card").cards[0].card;
+    assert_eq!(
+        banner_cards(&mut app),
+        vec![revealed],
+        "the revealed card, in the question (the card resolving is in the panel)"
+    );
+    let banner = one::<Banner>(&mut app);
+    let mut q = app.world_mut().query::<(Entity, &OptionButton)>();
+    let buttons: Vec<Entity> = q.iter(app.world()).map(|(e, _)| e).collect();
+    assert!(
+        buttons
+            .into_iter()
+            .any(|b| under(&app, b, banner) && label_of(&app, b).as_deref() == Some("Confirm the reveal")),
+        "Confirm the reveal is a banner button"
+    );
+}
+
+/// Review Focus 5: the bot's searches and effects never open the window, with Show everything off
+/// or on. The walk meets positions where the bot looks at cards (Show everything on shows its
+/// tray), so the test isn't vacuous.
+#[test]
+fn the_bots_searches_never_open_the_window() {
+    let dir = TempDir::new("ui-bot-window");
+    let mut bot_looks = 0;
+    for show_all in [false, true] {
+        for (mine, bots, seed) in GAMES {
+            let mut app = board_app_for(
+                &dir.0,
+                |app| GameSetup {
+                    mine: deck(app, mine),
+                    bots: deck(app, bots),
+                    me: Seat::P0,
+                    first: First::Me,
+                    seed,
+                },
+                |_| {},
+            );
+            play_mut(&mut app).show_all = show_all;
+            let mut rng = Rng::new(seed);
+            for _ in 0..1_500 {
+                if matches!(play(&app).session.waiting(), Waiting::Over(_)) {
+                    break;
+                }
+                if play(&app).session.waiting() == Waiting::Bot {
+                    let board = play(&app).session.board(true);
+                    bot_looks += usize::from(show_all && board.tray.is_some());
+                    let mut q = app.world_mut().query::<&PopUpWindow>();
+                    assert!(
+                        q.iter(app.world()).all(|w| !matches!(w.0, Window::Moment(_))),
+                        "a window for the bot's move {} (show everything {show_all})",
+                        serial(&app)
+                    );
+                    send(&mut app, UiCommand::NextBotMove);
+                    app.update();
+                } else {
+                    update_choosing(&mut app, &mut rng);
+                }
+                app.update();
+            }
+        }
+    }
+    assert!(bot_looks > 0, "the bot looked at cards meanwhile");
+}
+
+#[test]
+fn window_cards_read_without_choosing() {
+    use bevy::picking::pointer::PointerButton;
+    let dir = TempDir::new("ui-window-read");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    let uid = takeable(&app)[0];
+    let card = card_entity_in_window(&mut app, uid);
+    right_click_on(&mut app, card);
+    assert!(reading(&mut app).is_some_and(|(_, u)| u == Some(uid)), "a right click reads");
+    assert_eq!(play(&app).picked(), Vec::<Uid>::new(), "and selects nothing");
+    let reader = one::<CardReader>(&mut app);
+    click_button_on(&mut app, reader, PointerButton::Primary);
+    send(&mut app, UiCommand::CloseReader);
+    app.update();
+
+    // A card I can't take is faded, and a left click reads it. Here nothing can be taken.
+    let dir = TempDir::new("ui-window-read-faded");
+    let mut app = search_app(&dir.0, NOTHING_TO_TAKE);
+    let (card, uid) = window_cards(&mut app)[0];
+    assert!(app.world().get::<Faded>(card).is_some());
+    activate(&mut app, card);
+    assert!(reading(&mut app).is_some_and(|(_, u)| u == Some(uid)), "a left click reads");
+    assert_eq!(play(&app).picked(), Vec::<Uid>::new());
+}
+
+// The put-back and the Life [Trigger] in the pop-up window (ruling R60).
+
+/// The window's kind, when the board holds exactly one window.
+fn window_kind(app: &mut App) -> Window {
+    let window = one::<PopUpWindow>(app);
+    app.world().get::<PopUpWindow>(window).expect("a window").0
+}
+
+/// The color of the text `words` under the steps line.
+fn step_color(app: &mut App, words: &str) -> Color {
+    let steps = one::<StepsLine>(app);
+    let mut q = app.world_mut().query::<(Entity, &Text, &TextColor)>();
+    let found: Vec<(Entity, String, Color)> = q
+        .iter(app.world())
+        .map(|(e, t, c)| (e, t.0.clone(), c.0))
+        .collect();
+    found
+        .into_iter()
+        .find(|(e, t, _)| t == words && under(app, *e, steps))
+        .map(|(_, _, c)| c)
+        .unwrap_or_else(|| panic!("the steps line says {words:?}"))
+}
+
+/// The window is the put-back of a search, at its second step, with `n` cards that go back.
+fn assert_put_back_after_search(app: &mut App, n: usize) {
+    assert_eq!(
+        window_kind(app),
+        Window::Moment(optcg_play::popup::PopUpKind::PutBack)
+    );
+    assert_eq!(
+        step_color(app, "2 Order the rest"),
+        optcg_app::style::TEXT,
+        "the order step is lit"
+    );
+    assert_eq!(step_color(app, "1 Choose"), optcg_app::style::MUTED);
+    assert_eq!(put_back_row(app).len(), n, "the cards to put back, in the window");
+    one::<PutBackButton>(app);
+}
+
+#[test]
+fn the_put_back_follows_the_search_in_the_window() {
+    let dir = TempDir::new("ui-put-back-window");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    let uid = takeable(&app)[0];
+    let card = card_entity_in_window(&mut app, uid);
+    activate(&mut app, card);
+    let (button, _, _) = confirm(&mut app);
+    activate(&mut app, button);
+    assert!(play(&app).session.board(false).arrange.is_some(), "the put-back is next");
+    assert_put_back_after_search(&mut app, 3);
+    assert_eq!(count::<NoneButton>(&mut app), 0);
+    assert_eq!(count::<ConfirmButton>(&mut app), 0);
+}
+
+#[test]
+fn a_search_with_nothing_to_take_opens_on_the_order() {
+    let dir = TempDir::new("ui-nothing-to-take");
+    let mut app = search_app(&dir.0, NOTHING_TO_TAKE);
+    let none = one::<NoneButton>(&mut app);
+    activate(&mut app, none);
+    assert_put_back_after_search(&mut app, 4);
+}
+
+#[test]
+fn a_put_back_with_no_search_has_no_steps() {
+    let dir = TempDir::new("ui-put-back-plain");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    let game = put_at_bottom_game(&app);
+    play_mut(&mut app).session = optcg_play::session::Session::around(game, Seat::P0);
+    play_mut(&mut app).dirty = true;
+    updates(&mut app, 3);
+    assert_eq!(
+        window_kind(&mut app),
+        Window::Moment(optcg_play::popup::PopUpKind::PutBack)
+    );
+    assert_eq!(count::<StepsLine>(&mut app), 0);
+    assert_eq!(count::<FlowLine>(&mut app), 0);
+    assert_eq!(put_back_row(&mut app).len(), 2, "the two cards, in the window");
+    let button = one::<PutBackButton>(&mut app);
+    assert_eq!(texts_under(&mut app, button), vec!["Put on bottom".to_owned()]);
+}
+
+/// The [Trigger] position, built twice: the app's, and a session beside it to say what the same
+/// option gives.
+fn trigger_app(dir: &std::path::Path) -> App {
+    let mut app = board_app(dir, First::Me, 1);
+    put_at_trigger(&mut app);
+    app
+}
+
+/// What `Choose` of option `index` writes last in the log at the [Trigger] position, played on a
+/// session of its own.
+fn log_after_choosing(app: &App, index: usize) -> String {
+    let mut session = optcg_play::session::Session::around(trigger_game(app), Seat::P0);
+    let now = session.serial();
+    session.choose(now, index).expect("the option plays");
+    session.log().last().expect("a log line").text.clone()
+}
+
+#[test]
+fn a_trigger_opens_the_window() {
+    let dir = TempDir::new("ui-trigger");
+    let mut app = trigger_app(&dir.0);
+    let popup = play(&app).session.board(false).popup.expect("the trigger's window");
+    let choice = popup.trigger.expect("the two buttons");
+    assert_eq!(
+        window_kind(&mut app),
+        Window::Moment(optcg_play::popup::PopUpKind::Trigger)
+    );
+    let window = one::<PopUpWindow>(&mut app);
+    // One card, at the [Trigger] card's size (the table's scale is 1 without a window).
+    let mut q = app.world_mut().query::<(Entity, &CardNode, &Node)>();
+    let inside: Vec<(Entity, Val, Val)> = q
+        .iter(app.world())
+        .filter(|(e, ..)| under(&app, *e, window))
+        .map(|(e, _, n)| (e, n.width, n.height))
+        .collect();
+    assert_eq!(inside.len(), 1, "the Life card alone");
+    assert_eq!(
+        (inside[0].1, inside[0].2),
+        (px(optcg_app::TRIGGER_CARD.0), px(optcg_app::TRIGGER_CARD.1))
+    );
+    // Beside it, its [Trigger] text.
+    let card = popup.cards[0].card;
+    let want = play(&app).session.detail(card).trigger;
+    assert!(!want.is_empty(), "the card has a [Trigger] text");
+    assert!(
+        texts_under(&mut app, window).iter().any(|t| t.contains(&want)),
+        "the window says {want:?}"
+    );
+    // The banner has no button for the moment, and the two options have one each, in the window.
+    assert_eq!(count::<PromptButtons>(&mut app), 0, "the banner has no buttons");
+    let mut q = app.world_mut().query::<(Entity, &OptionButton)>();
+    let options: Vec<(Entity, usize)> = q.iter(app.world()).map(|(e, b)| (e, b.index)).collect();
+    assert_eq!(options.len(), 2, "two option buttons");
+    for &(e, _) in &options {
+        assert!(under(&app, e, window));
+    }
+    let use_it = one::<UseTrigger>(&mut app);
+    let dont = one::<DontUseTrigger>(&mut app);
+    assert_eq!(label_of(&app, use_it).as_deref(), Some("Use [Trigger]"));
+    assert_eq!(label_of(&app, dont).as_deref(), Some("Don't use"));
+
+    // A left click on the card reads it, and plays nothing.
+    let now = serial(&app);
+    activate(&mut app, inside[0].0);
+    assert_eq!(reading(&mut app).map(|(c, _)| c), Some(card));
+    assert_eq!(serial(&app), now);
+    send(&mut app, UiCommand::CloseReader);
+    app.update();
+
+    // Use [Trigger] plays the Trigger option, as Choose of its index does.
+    let want_log = log_after_choosing(&app, choice.use_it);
+    let use_it = one::<UseTrigger>(&mut app);
+    activate(&mut app, use_it);
+    assert_eq!(serial(&app), now + 1);
+    assert_eq!(play(&app).session.log().last().expect("a line").text, want_log);
+
+    // In a fresh copy, Don't use plays NoTrigger.
+    let dir = TempDir::new("ui-trigger-dont");
+    let mut app = trigger_app(&dir.0);
+    let want_log = log_after_choosing(&app, choice.dont);
+    let dont = one::<DontUseTrigger>(&mut app);
+    activate(&mut app, dont);
+    assert_eq!(serial(&app), now + 1);
+    assert_eq!(play(&app).session.log().last().expect("a line").text, want_log);
+    assert_ne!(want_log, log_after_choosing(&app, choice.use_it), "the two options differ");
+}
+
+// Hide (ruling R62): the window tucked into a bar at the foot of the table.
+
+/// Presses the window's Hide button.
+fn hide(app: &mut App) {
+    let button = one::<HideButton>(app);
+    activate(app, button);
+}
+
+/// The moment's windows the board draws.
+fn moment_windows(app: &mut App) -> usize {
+    windows(app)
+        .into_iter()
+        .filter(|w| matches!(w, Window::Moment(_)))
+        .count()
+}
+
+#[test]
+fn hide_tucks_the_window_into_a_bar() {
+    let dir = TempDir::new("ui-hide");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    let title = one::<PopUpTitle>(&mut app);
+    let title = label_of(&app, title).expect("a title");
+    let uid = takeable(&app)[0];
+    let card = card_entity_in_window(&mut app, uid);
+    activate(&mut app, card);
+    assert_eq!(play(&app).picked(), [uid]);
+    assert!(!play(&app).popup_is_hidden());
+    assert_eq!(count::<PopUpBar>(&mut app), 0, "no bar while the window is up");
+    let waiting = serial(&app);
+
+    hide(&mut app);
+    assert!(play(&app).popup_is_hidden());
+    assert_eq!(moment_windows(&mut app), 0, "the window is gone");
+    assert_eq!(count::<PopUpBar>(&mut app), 1, "its bar is there");
+    let bar = one::<PopUpBar>(&mut app);
+    assert_eq!(label_of(&app, bar), Some("Show the window".to_string()));
+    let mut q = app.world_mut().query::<(Entity, &Text)>();
+    let words: Vec<String> = q
+        .iter(app.world())
+        .filter(|(e, _)| app.world().get::<ChildOf>(*e).is_some_and(|p| p.parent() == bar))
+        .map(|(_, t)| t.0.clone())
+        .collect();
+    assert_eq!(words, ["Show the window".to_string(), title.clone()], "the bar's two lines");
+
+    // The table is as with no window: a card of my hand reads.
+    let mine = play(&app).session.board(false).me.hand[0].clone();
+    send(&mut app, UiCommand::Read(Pointed { card: mine.card, uid: mine.uid }));
+    updates(&mut app, 2);
+    assert_eq!(count::<CardReader>(&mut app), 1, "the reader opens");
+    send(&mut app, UiCommand::CloseReader);
+    app.update();
+
+    // The game waits on my decision, however fast the bot is.
+    play_mut(&mut app).speed = BotSpeed::Fast;
+    updates(&mut app, 30);
+    assert_eq!(serial(&app), waiting, "nothing plays for a hidden window");
+    assert!(play(&app).popup_is_hidden());
+
+    let bar = one::<PopUpBar>(&mut app);
+    activate(&mut app, bar);
+    assert!(!play(&app).popup_is_hidden());
+    assert_eq!(count::<PopUpBar>(&mut app), 0);
+    assert_eq!(moment_windows(&mut app), 1, "the window is back");
+    assert_eq!(play(&app).picked(), [uid], "with my selection as it was");
+    let card = card_entity_in_window(&mut app, uid);
+    assert!(is_filled(&app, card), "the card is still selected");
+}
+
+#[test]
+fn the_trash_look_shows_over_the_hidden_window() {
+    let dir = TempDir::new("ui-hide-trash");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    hide(&mut app);
+    let pile = trash_pile(&mut app, Whose::Mine);
+    activate(&mut app, pile);
+    assert_eq!(windows(&mut app), vec![Window::Trash(Whose::Mine)]);
+    assert_eq!(count::<PopUpBar>(&mut app), 0, "the look is over the bar's place");
+    assert_eq!(count::<HideButton>(&mut app), 0, "a look has no Hide");
+    send(&mut app, UiCommand::ShowTrash(None));
+    app.update();
+    assert_eq!(count::<PopUpBar>(&mut app), 1, "the bar is back");
+    assert!(windows(&mut app).is_empty());
+    assert!(play(&app).popup_is_hidden());
+}
+
+#[test]
+fn esc_leaves_the_window_alone() {
+    let dir = TempDir::new("ui-hide-esc");
+    let mut app = search_app(&dir.0, CROSS_GUILD_TOP);
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(Update, keys);
+    let uid = takeable(&app)[0];
+    let card = card_entity_in_window(&mut app, uid);
+    activate(&mut app, card);
+    press_escape(&mut app);
+    assert!(!play(&app).popup_is_hidden(), "Esc doesn't hide it");
+    assert_eq!(moment_windows(&mut app), 1);
+    assert_eq!(play(&app).picked(), [uid]);
+    hide(&mut app);
+    press_escape(&mut app);
+    assert!(play(&app).popup_is_hidden(), "Esc doesn't show it");
+    assert_eq!(count::<PopUpBar>(&mut app), 1);
+    assert_eq!(moment_windows(&mut app), 0);
+}
+
+/// Yamato (EB05-046) of mine on the field, used once this turn: the bot's turn, with its two Vergos
+/// to attack with. Returns Yamato, the Vergos and my Leader.
+fn yamato_used_once(app: &mut App) -> (Uid, Vec<Uid>, Uid) {
+    const YAMATO: &str = "EB05-046";
+    const VERGO: &str = "OP01-065";
+    put_in_position(app, |s| {
+        s.turn(4, Seat::P1)
+            .field(Seat::P0, &[YAMATO])
+            .hand(Seat::P0, &[FILLER; 4])
+            .trash(Seat::P0, &[FILLER; 12])
+            .life(Seat::P0, &[FILLER; 5])
+            .field(Seat::P1, &[VERGO, VERGO])
+            .life(Seat::P1, &[FILLER; 5])
+            .don(Seat::P0, 10, 0, 0)
+            .don(Seat::P1, 10, 0, 0)
+    });
+    let mut play = play_mut(app);
+    let session = &mut play.session;
+    let zone = |s: &optcg_play::session::Session, seat, z| -> Vec<Uid> {
+        s.game().zone(seat, z).into_iter().map(|(u, _)| u).collect()
+    };
+    let yamato = zone(session, Seat::P0, optcg_core::ZoneKind::Characters)[0];
+    let leader = zone(session, Seat::P0, optcg_core::ZoneKind::Leader)[0];
+    let vergos = zone(session, Seat::P1, optcg_core::ZoneKind::Characters);
+    assert!(session.bot_plays(Action::Attack(vergos[0])));
+    assert!(session.bot_plays(Action::Pick(leader)));
+    let pay = session
+        .options()
+        .into_iter()
+        .find(|o| matches!(o.action, Action::Pick(_)))
+        .expect("Yamato asks for a card to trash");
+    let serial = session.serial();
+    session.choose(serial, pay.index).expect("pays");
+    for _ in 0..20 {
+        if session.waiting() != Waiting::Me {
+            break;
+        }
+        let next = session
+            .options()
+            .into_iter()
+            .find(|o| {
+                matches!(
+                    o.action,
+                    Action::Button {
+                        kind: optcg_core::actions::ButtonKind::NoBlocker
+                            | optcg_core::actions::ButtonKind::ResolveAttack,
+                        ..
+                    }
+                )
+            })
+            .expect("a block or counter step to pass");
+        let serial = session.serial();
+        session.choose(serial, next.index).expect("plays");
+    }
+    assert_eq!(session.waiting(), Waiting::Bot, "the bot's Main Phase again");
+    play.dirty = true;
+    updates(app, 3);
+    (yamato, vergos, leader)
+}
+
+/// Ruling R73: a card of mine that was used this turn can be selected while the bot decides, and
+/// **Ask me again** in its spot makes the board ask at the next question, once.
+#[test]
+fn ask_me_again_asks_once() {
+    let dir = TempDir::new("ui-ask-again");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    let (yamato, vergos, leader) = yamato_used_once(&mut app);
+    let card = card_entity(&mut app, yamato);
+    activate(&mut app, card);
+    assert_eq!(spots(&mut app), vec![yamato], "a click reaches it on the bot's turn");
+    let spot = one::<CardPanel>(&mut app);
+    let ask = buttons_under(&app, spot)
+        .into_iter()
+        .find(|(_, l)| l == "Ask me again")
+        .expect("the button is in the spot");
+    activate(&mut app, ask.0);
+    app.update();
+    assert!(play(&app).session.asks_again(yamato));
+    let spot = one::<CardPanel>(&mut app);
+    assert!(
+        buttons_under(&app, spot).iter().all(|(_, l)| l != "Ask me again"),
+        "it is pressed once"
+    );
+    assert!(texts(&mut app).iter().any(|t| t.starts_with("It will ask")), "and the spot says so");
+
+    let mut play = play_mut(&mut app);
+    assert!(play.session.bot_plays(Action::Attack(vergos[1])));
+    assert!(play.session.bot_plays(Action::Pick(leader)));
+    assert_eq!(play.session.at_once(), None, "the next question is asked");
+}
+
+/// The button ends with the turn: once the turn has passed, the use is forgotten.
+#[test]
+fn it_ends_with_the_turn() {
+    let dir = TempDir::new("ui-ask-again-turn");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    let (yamato, _, _) = yamato_used_once(&mut app);
+    let card = card_entity(&mut app, yamato);
+    activate(&mut app, card);
+    assert!(texts(&mut app).iter().any(|t| t == "Ask me again"));
+    {
+        let mut play = play_mut(&mut app);
+        assert!(play.session.bot_plays(Action::EndTurn), "the bot ends its turn");
+        play.dirty = true;
+    }
+    updates(&mut app, 3);
+    assert!(!play(&app).session.can_ask_again(yamato));
+    assert!(texts(&mut app).iter().all(|t| t != "Ask me again"), "no button is left");
+}
+
+/// A move of the bot's keeps the card I selected selected while it is still on the table, so Ask
+/// me again can be reached while the bot decides.
+#[test]
+fn a_bot_move_keeps_the_selection() {
+    let dir = TempDir::new("ui-bot-keeps-selection");
+    let mut app = board_app(&dir.0, First::Me, 1);
+    let (yamato, _, _) = yamato_used_once(&mut app);
+    let card = card_entity(&mut app, yamato);
+    activate(&mut app, card);
+    assert_eq!(play(&app).selected, Some(yamato));
+    for _ in 0..3 {
+        if play(&app).session.waiting() != Waiting::Bot {
+            break;
+        }
+        send(&mut app, UiCommand::NextBotMove);
+        updates(&mut app, 2);
+        assert_eq!(play(&app).selected, Some(yamato), "move {}", serial(&app));
+    }
 }

@@ -1,0 +1,104 @@
+# The official English name of a card type, by the sim's category number, where the type names of the cards
+# that have it in the 1.44a card text agree on exactly one. Made once from that text. The board puts these names
+# in its prompts before it falls back on the set's own category names.
+0 Straw Hat Crew
+4 Animal
+5 The Four Emperors
+6 Animal Kingdom Pirates
+7 Alabasta
+9 Kid Pirates
+10 Firetank Pirates
+12 Navy
+13 Bonney Pirates
+14 On-Air Pirates
+15 Heart Pirates
+16 Hawkins Pirates
+17 Minks
+19 The Seven Warlords of the Sea
+20 Baroque Works
+21 Thriller Bark Pirates
+22 The Sun Pirates
+23 Donquixote Pirates
+24 Revolutionary Army
+26 Biological Weapon
+30 Land of Wano
+32 Caribou Pirates
+33 Beautiful Pirates
+34 Happosui Army
+35 Giant
+37 Barto Club
+38 Former Whitebeard Pirates
+41 Arlong Pirates
+42 Buggy Pirates
+43 Punk Hazard
+45 Scientist
+46 Dressrosa
+48 Red-Haired Pirates
+55 Impel Down
+56 Mountain Bandits
+57 Former Baroque Works
+59 World Pirates
+60 Whitebeard Pirates Allies
+61 Windmill Village
+62 Spade Pirates
+63 Former Navy
+64 The Vinsmoke Family
+65 Big Mom Pirates
+67 ODYSSEY
+71 Water Seven
+76 World Government
+78 Sniper Island
+80 Bellamy Pirates
+82 The House of Lambs
+83 Whole Cake Island
+84 CP0
+85 Sky Island
+86 Celestial Dragons
+87 Mary Geoise
+90 Goa Kingdom
+91 The Moon
+92 Music
+93 The Flying Fish Riders
+95 Muggy Kingdom
+96 Frost Moon Village
+105 Gyro Pirates
+108 Fish-Man Island
+112 Former Rumbar Pirates
+114 Drum Kingdom
+115 Former Roger Pirates
+116 Rumbar Pirates
+117 Monkey Mountain Alliance
+119 Lulucia Kingdom
+120 Foolshout Island
+121 Amazon Lily
+122 Weevil's Mother
+123 Foxy Pirates
+124 Long Ring Long Land
+125 Former Rocks Pirates
+126 Journalist
+127 Egghead
+128 MONSTERS
+129 Jaya
+130 Bowin Island
+133 The Flying Fish Riders
+136 Roger Pirates
+137 Cross Guild
+138 Ohara
+141 ?
+142 Fake Straw Hat Crew
+143 Sprite
+144 Accino Family
+145 Alchemi
+146 Treasure Pirates
+147 Neptunian
+151 Flevance
+152 Sabaody Archipelago
+154 Baterilla
+155 Evil Black Drum Kingdom
+156 Rocks Pirates
+161 Rolling Pirates
+162 The Victims' Club
+163 The Owner of Cindry's Shadow
+165 Elbaph
+166 Red-Haired Pirates Allies
+169 Senor Pink's Wife

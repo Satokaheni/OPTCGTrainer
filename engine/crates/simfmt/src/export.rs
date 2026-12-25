@@ -11,6 +11,11 @@ pub fn sim_turn(engine_turn: u32) -> u32 {
     engine_turn.div_ceil(2)
 }
 
+/// The seat the sim names as turn player: seat 0 until the first turn starts.
+pub fn sim_turn_player(g: &Game) -> Seat {
+    if g.turn() == 0 { Seat::P0 } else { g.turn_player() }
+}
+
 pub fn export_state(g: &Game) -> Value {
     let shown = g.shown();
     let effect = g.effect().map(|e| {
@@ -20,17 +25,11 @@ pub fn export_state(g: &Game) -> Value {
             "targets": e.targets,
         })
     });
-    // The sim names its turn player only once the first turn starts.
-    let turn_player = if g.turn() == 0 {
-        0
-    } else {
-        g.turn_player().index()
-    };
     let mut table = json!({
         "turn": sim_turn(g.turn()),
-        "turn_player": turn_player,
+        "turn_player": sim_turn_player(g).index(),
         "actor": g.decision().actor.index(),
-        "phase": g.phase().sim_name(),
+        "phase": g.sim_phase_name(),
         "counter_amount": g.view(Seat::P0).counter_amount,
         "power_on_owners_turn": true,
         "effect": effect,
@@ -139,4 +138,93 @@ fn fresh_card(g: &Game, uid: Uid) -> Value {
         "sick": false,
         "silenced": false,
     })
+}
+
+/// The first difference between a recorded table's `don_cards` (per seat the cost area in the sim's
+/// order, then the DON!! given to a card: `{uid, rested, held, on}`) and the game's DON!!: per seat
+/// the active and rested ones, how many of each are held, and how many are given to each Leader or
+/// Character. `None` when they agree.
+///
+/// A list that can't be read is a difference that names what is wrong: it isn't two lists, an entry
+/// has no readable `uid`, `rested`, `held` or `on`, a number is there twice, or a number is none of the
+/// seat's DON!! cards (a seat's ten are `10000` to `10009`, negative for seat 1).
+pub fn don_cards_difference(g: &Game, don_cards: &Value) -> Option<String> {
+    if let Some(unreadable) = unreadable_don_cards(don_cards) {
+        return Some(unreadable);
+    }
+    let lists = don_cards.as_array()?;
+    for seat in Seat::BOTH {
+        let list = lists[seat.index()].as_array()?;
+        let cost = || list.iter().filter(|d| d["on"].is_null());
+        let count = |rested: bool, held: bool| {
+            cost()
+                .filter(|d| d["rested"].as_bool() == Some(rested) && (!held || d["held"].as_bool() == Some(true)))
+                .count()
+        };
+        let (don, held) = (g.don(seat), g.held_don(seat));
+        let want = [count(false, false), count(true, false), count(false, true), count(true, true)];
+        let have = [
+            usize::from(don.active),
+            usize::from(don.rested),
+            usize::from(held.active),
+            usize::from(held.rested),
+        ];
+        if want != have {
+            return Some(format!(
+                "seat {}: the table has active, rested, held active, held rested {want:?}, the engine {have:?}",
+                seat.index()
+            ));
+        }
+        let mut given = std::collections::BTreeMap::<i64, usize>::new();
+        for d in list.iter().filter(|d| !d["on"].is_null()) {
+            *given.entry(d["on"].as_i64()?).or_default() += 1;
+        }
+        let holders: std::collections::BTreeMap<i64, usize> = [ZoneKind::Leader, ZoneKind::Characters]
+            .into_iter()
+            .flat_map(|z| g.zone(seat, z))
+            .map(|(uid, _)| (i64::from(uid), usize::from(g.card(uid).don)))
+            .filter(|&(_, n)| n > 0)
+            .collect();
+        if given != holders {
+            return Some(format!(
+                "seat {}: DON!! given to cards {given:?} in the table, {holders:?} in the engine",
+                seat.index()
+            ));
+        }
+    }
+    None
+}
+
+/// What is wrong with a recorded `don_cards`, or `None` when every entry reads.
+fn unreadable_don_cards(don_cards: &Value) -> Option<String> {
+    let Some(lists) = don_cards.as_array().filter(|l| l.len() == 2) else {
+        return Some(format!("don_cards is not a list of two lists, one per seat: {don_cards}"));
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for (seat, list) in lists.iter().enumerate() {
+        let Some(list) = list.as_array() else {
+            return Some(format!("don_cards of seat {seat} is not a list: {list}"));
+        };
+        for entry in list {
+            let Some(uid) = entry["uid"].as_i64() else {
+                return Some(format!("seat {seat}: a DON!! entry has no readable number: {entry}"));
+            };
+            let (low, high) = if seat == 0 { (10000, 10009) } else { (-10009, -10000) };
+            if !(low..=high).contains(&uid) {
+                return Some(format!("seat {seat}: DON!! number {uid} is none of its DON!! cards ({low} to {high}): {entry}"));
+            }
+            if !seen.insert(uid) {
+                return Some(format!("seat {seat}: DON!! number {uid} is there twice"));
+            }
+            for key in ["rested", "held"] {
+                if !entry[key].is_boolean() {
+                    return Some(format!("seat {seat}: DON!! {uid} has no readable `{key}`: {entry}"));
+                }
+            }
+            if entry.get("on").is_none_or(|on| !(on.is_null() || on.is_i64())) {
+                return Some(format!("seat {seat}: DON!! {uid} has no readable `on` (null, or the card it is given to): {entry}"));
+            }
+        }
+    }
+    None
 }

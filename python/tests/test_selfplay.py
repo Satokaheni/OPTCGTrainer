@@ -664,3 +664,23 @@ def test_a_follower_that_raises_on_his_move_breaks_following_not_the_game():
         assert [ctx.source for _, ctx in agent.contexts] == [made[0].src, None], method
         assert policy.last_lookahead[0]["follow_error"] == f"{method}: Panic: engine panicked"
         assert made[0].calls == made[0].broke_at
+
+
+def test_a_follower_error_text_never_reaches_the_log_above_debug(caplog):
+    secret = "players[1].hand[0].id (OP17-040)"  # the engine's text can quote Rocks's hidden cards
+    by_seat = {d.actor: d for d in fixture_decisions()}
+    policy, agent, events, _ = lookahead_policy()
+    policy.follower_factory = lambda matchup, decks: RaisingFollower(matchup, decks, events, "apply",
+                                                                      RuntimeError(secret))
+    m = Matchup(game=7, deck_a="rocks", deck_b="buggy_user", agents=("rocks", "human"), mode="human", human_seat=1)
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(_act_once(policy, m, by_seat))
+    shown = [r for r in caplog.records if r.levelno >= logging.INFO]
+    assert any("RuntimeError" in r.getMessage() for r in shown)  # the break itself is still reported
+    assert not any(secret in r.getMessage() or "OP17-040" in r.getMessage() for r in shown)
+    assert any(secret in r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG)
+
+
+async def _act_once(policy, m, by_seat):
+    policy.begin_game(0, m)
+    return await policy.act(0, by_seat[0])

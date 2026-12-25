@@ -6,8 +6,11 @@ Only copies made by `seat_copy` answer `decision()`; `full_decision()` works on 
 from __future__ import annotations
 
 import copy
+import json
 import random
 from collections import Counter
+
+from optcg_ai.lookahead.players import Eval
 
 BASE_POWER = 3
 BASE_DEFENSE = 2
@@ -250,6 +253,42 @@ class ToyPlayers:
     def score(self, items):
         self.score_calls += 1
         self.score_sizes.append(len(items))
+        return [self.value] * len(items)
+
+    def evaluate(self, items):
+        """Every action offered, even priors, `value` for the position."""
+        return [Eval(list(range(len(d["actions"]))), [1.0 / len(d["actions"])] * len(d["actions"]), self.value)
+                for _, d in items]
+
+
+def toy_key(g, d) -> str:
+    """The toy's tree-node key. A toy decision shows no hidden card (only counts), so its state and actions are
+    Rocks's whole view."""
+    return json.dumps([d["state"], d["actions"]], sort_keys=True)
+
+
+class CarelessPlayers:
+    """A play-out policy that plays Rocks badly after the first move: Rocks's play-out picks its last action (it ends
+    its turn, or keeps its counters), Zach's picks his first (he attaches, attacks and counters). `evaluate` puts
+    `lean` of the prior on the last action, the rest spread evenly; every stopping point scores `value`."""
+
+    def __init__(self, value: float = -0.5, lean: float = 0.7, rocks_seat: int = 0):
+        self.value, self.lean, self.rocks_seat = value, lean, rocks_seat
+        self.evaluated: list[int] = []  # items per evaluate call
+
+    def pick(self, items):
+        return [len(d["actions"]) - 1 if d["actor"] == self.rocks_seat else 0 for _, d in items]
+
+    def evaluate(self, items):
+        self.evaluated.append(len(items))
+        out = []
+        for _, d in items:
+            n = len(d["actions"])
+            probs = [1.0] if n == 1 else [(1 - self.lean) / (n - 1)] * (n - 1) + [self.lean]
+            out.append(Eval(list(range(n)), probs, self.value))
+        return out
+
+    def score(self, items):
         return [self.value] * len(items)
 
 
