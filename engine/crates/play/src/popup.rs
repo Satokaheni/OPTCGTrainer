@@ -37,7 +37,8 @@ pub enum SearchStep {
     Order,
 }
 
-/// What I take from the window's cards.
+/// What I take from the window's cards, or from the table when the step offers cards the window
+/// doesn't draw (a "hand or trash" step offers my hand's cards too).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Take {
     /// The cards my options pick, in the engine's order.

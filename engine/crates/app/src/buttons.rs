@@ -41,7 +41,7 @@ pub(crate) struct Buttons {
     /// While the pop-up window is up (ruling R59): the moment's other options, which the window's
     /// button row draws. The banner has none of them.
     pub window: Vec<OptionView>,
-    /// While the window is up: for each card it holds that an option picks, that option's index.
+    /// While the window is up: for each card it holds or offers that an option picks, that option's index.
     /// The window's cards have no buttons of their own: selecting one and confirming plays it.
     pub window_picks: HashMap<Uid, usize>,
 }
@@ -136,6 +136,12 @@ impl Buttons {
         let none = window.and_then(|p| p.take.as_ref()?.none);
         let in_window =
             |uid: Uid| window.is_some_and(|p| p.cards.iter().any(|b| b.uid == Some(uid)));
+        // A card the window's step offers is picked by selecting it, drawn in the window or on the table
+        // (a "hand or trash" step offers a card of my hand, which the table shows). One drawn nowhere
+        // has no card to click, so it keeps its button.
+        let offered = |uid: Uid| {
+            window.and_then(|p| p.take.as_ref()).is_some_and(|t| t.offered.contains(&uid))
+        };
         for o in options {
             // A DON!! the board lights has its click in its pile or badge, and no button (R74).
             if matches!(o.action, Action::PickDon(_)) {
@@ -143,7 +149,7 @@ impl Buttons {
             }
             match o.card {
                 None if o.action == Action::EndTurn => buttons.end_turn = Some(o),
-                Some(uid) if in_window(uid) && matches!(o.action, Action::Pick(_)) => {
+                Some(uid) if (in_window(uid) || (offered(uid) && drawn.contains(&uid))) && matches!(o.action, Action::Pick(_)) => {
                     buttons.window_picks.insert(uid, o.index);
                 }
                 Some(uid) if !in_window(uid) && drawn.contains(&uid) => buttons.moves.entry(uid).or_default().push(o),
@@ -268,5 +274,50 @@ mod tests {
             ..one
         });
         assert!(!activations(&board, &options).contains_key(&uid), "two options, so none");
+    }
+
+    /// A step offers a card the window doesn't draw and the table doesn't show (a Life card, a deck
+    /// card, the other seat's hand): it has no card to click, so its button stays in the window's row.
+    /// Betty, who the table does show in my hand, is picked by clicking her.
+    #[test]
+    fn an_offered_card_nothing_draws_keeps_its_button_in_the_windows_row() {
+        use optcg_core::ZoneKind;
+        use optcg_core::testing::uid;
+        let filler = "OP17-045";
+        let g = Scenario::new(optcg_cards::testing::real_db(), ["OP17-039", "OP09-042"])
+            .turn(3, Seat::P0)
+            .hand(Seat::P0, &["ST35-004", "OP12-090"])
+            .don(Seat::P0, 10, 0, 0)
+            .life(Seat::P0, &[filler; 2])
+            .life(Seat::P1, &[filler; 2])
+            .trash(Seat::P0, &[filler; 4])
+            .deck(Seat::P0, &[filler; 8])
+            .deck(Seat::P1, &[filler; 8])
+            .build();
+        let koala = uid(&g, Seat::P0, ZoneKind::Hand, "ST35-004");
+        let betty = uid(&g, Seat::P0, ZoneKind::Hand, "OP12-090");
+        let mut session = Session::around(g, Seat::P0);
+        for _ in 0..10 {
+            if session.board(false).popup.and_then(|p| p.take).is_some_and(|t| t.offered.contains(&betty)) {
+                break;
+            }
+            let options = session.options();
+            let go = options
+                .iter()
+                .find(|o| o.card == Some(koala))
+                .or_else(|| options.iter().find(|o| !o.label.starts_with("Don't") && !o.label.starts_with("End")))
+                .expect("an option on the way");
+            session.choose(session.serial(), go.index).expect("the option is played");
+        }
+        let picks_betty = session.options().into_iter().find(|o| o.action == Action::Pick(betty)).expect("an option picks Belo Betty");
+
+        let mut board = session.board(false);
+        let drawn = Buttons::new(&board, session.options(), session.serial());
+        assert_eq!(drawn.window_picks.get(&betty), Some(&picks_betty.index), "drawn in my hand, she is picked by her card");
+
+        board.me.hand.retain(|b| b.uid != Some(betty));
+        let undrawn = Buttons::new(&board, session.options(), session.serial());
+        assert!(!undrawn.window_picks.contains_key(&betty), "no card of hers to click");
+        assert!(undrawn.window.iter().any(|o| o.index == picks_betty.index), "her button is in the window's row");
     }
 }

@@ -18,7 +18,7 @@ use crate::board_ui::Draw;
 use crate::buttons::{option_button, send_picks_button};
 use crate::card::{Click, Size, card};
 use crate::driver::BotSpeed;
-use crate::panel::scrollbar;
+use crate::panel::{scrollbar, scrollbar_giving_room_back};
 use crate::style::{self, Look};
 
 /// The buttons in the question: the options that name no card, End turn aside, any option whose
@@ -305,67 +305,79 @@ fn buttons(s: &mut ChildSpawnerCommands, d: &mut Draw) {
     if prompt.is_empty() && picks.is_none() && !next_move && !over && warned.is_none() {
         return;
     }
-    s.spawn((
-        PromptButtons,
-        ScrollArea,
-        Node {
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: px(6),
-            row_gap: px(4),
-            flex_shrink: 0.0,
-            max_height: percent(70),
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-    ))
-    .with_children(|row| {
-        if let Some(warned) = warned {
-            let (serial, index) = (warned.serial, warned.index);
-            row.spawn((
-                PlayAnywayButton,
-                style::small_button("Play it anyway", Look::Chosen),
-                observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-                    out.write(UiCommand::PlayAnyway { serial, index });
-                }),
-            ));
-            row.spawn((
-                DontPlayButton,
-                style::small_button("Don't play", Look::Plain),
-                observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-                    out.write(UiCommand::DontPlay);
-                }),
-            ));
-        }
-        if let Some(picks) = picks {
-            send_picks_button(row, serial, picks);
-        }
-        for o in &prompt {
-            option_button(row, serial, o);
-        }
-        if next_move {
-            row.spawn((
-                style::small_button("Next AI move", Look::Chosen),
-                observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-                    out.write(UiCommand::NextBotMove);
-                }),
-            ));
-        }
-        if over {
-            // A replay has no rematch.
-            if !play.replaying() {
-                row.spawn((
-                    style::small_button("Play again", Look::Chosen),
-                    observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-                        out.write(UiCommand::Rematch);
-                    }),
-                ));
-            }
-            row.spawn((
-                style::small_button("Back to start", Look::Plain),
-                observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
-                    out.write(UiCommand::BackToStart);
-                }),
-            ));
-        }
+    // More buttons than the question holds scroll, beside a scrollbar that shows they do.
+    s.spawn(Node {
+        flex_shrink: 0.0,
+        max_height: percent(70),
+        column_gap: px(4),
+        ..default()
+    })
+    .with_children(|beside| {
+        let buttons = beside
+            .spawn((
+                PromptButtons,
+                ScrollArea,
+                Node {
+                    flex_grow: 1.0,
+                    min_width: px(0),
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(6),
+                    row_gap: px(4),
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+            ))
+            .with_children(|row| {
+                if let Some(warned) = warned {
+                    let (serial, index) = (warned.serial, warned.index);
+                    row.spawn((
+                        PlayAnywayButton,
+                        style::small_button("Play it anyway", Look::Chosen),
+                        observe(move |_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+                            out.write(UiCommand::PlayAnyway { serial, index });
+                        }),
+                    ));
+                    row.spawn((
+                        DontPlayButton,
+                        style::small_button("Don't play", Look::Plain),
+                        observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+                            out.write(UiCommand::DontPlay);
+                        }),
+                    ));
+                }
+                if let Some(picks) = picks {
+                    send_picks_button(row, serial, picks);
+                }
+                for o in &prompt {
+                    option_button(row, serial, o);
+                }
+                if next_move {
+                    row.spawn((
+                        style::small_button("Next AI move", Look::Chosen),
+                        observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+                            out.write(UiCommand::NextBotMove);
+                        }),
+                    ));
+                }
+                if over {
+                    // A replay has no rematch.
+                    if !play.replaying() {
+                        row.spawn((
+                            style::small_button("Play again", Look::Chosen),
+                            observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+                                out.write(UiCommand::Rematch);
+                            }),
+                        ));
+                    }
+                    row.spawn((
+                        style::small_button("Back to start", Look::Plain),
+                        observe(|_: On<Activate>, mut out: MessageWriter<UiCommand>| {
+                            out.write(UiCommand::BackToStart);
+                        }),
+                    ));
+                }
+            })
+            .id();
+        beside.spawn(scrollbar_giving_room_back(buttons));
     });
 }

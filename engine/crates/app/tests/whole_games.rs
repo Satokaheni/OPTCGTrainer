@@ -34,32 +34,84 @@ fn all<C: Component>(app: &mut App) -> Vec<Entity> {
     q.iter(app.world()).collect()
 }
 
-/// A click on `target` at a point the mouse reaches. False when the mouse reaches no point of it.
+/// A click on `target` at a point the mouse reaches, once the wheel has brought it into view when a
+/// scroll area holds it out of sight, as a person scrolls to it. False when the mouse reaches no
+/// point of it.
 fn click_on(app: &mut App, target: Entity) -> bool {
     // A node the page has redrawn since it was found, or one not laid out yet, can't be clicked.
     if app.world().get::<ComputedNode>(target).is_none() || app.world().get::<bevy::ui::UiGlobalTransform>(target).is_none() {
         return false;
     }
-    let r = rect(app, target);
-    let (c, half) = (r.center(), r.half_size());
-    let at = (-4..=4)
-        .flat_map(|y| (-4..=4).map(move |x| Vec2::new(x as f32, y as f32) / 4.5))
-        .map(|f| c + half * f)
-        .find(|&at| reaches(app, at, target));
-    match at {
-        Some(at) => {
+    for _ in 0..4 {
+        let r = rect(app, target);
+        let (c, half) = (r.center(), r.half_size());
+        let at = (-4..=4)
+            .flat_map(|y| (-4..=4).map(move |x| Vec2::new(x as f32, y as f32) / 4.5))
+            .map(|f| c + half * f)
+            .find(|&at| reaches(app, at, target));
+        if let Some(at) = at {
             click_at(app, at);
             updates(app, 3);
-            true
+            return true;
         }
-        None => false,
+        if !wheel_toward(app, target) {
+            break;
+        }
     }
+    false
 }
 
-/// What a click on the card `uid` goes to: its strip in my hand, else its box.
+/// Whether a person sees a scrollbar beside `area`: it is laid out (not `Display::None`), has a width
+/// and is not hidden.
+fn bar_shows(app: &mut App, area: Entity) -> bool {
+    let mut q = app.world_mut().query::<(&bevy::ui_widgets::Scrollbar, &Node, &InheritedVisibility, &ComputedNode)>();
+    q.iter(app.world()).any(|(bar, node, seen, computed)| bar.target == area && node.display != Display::None && seen.get() && computed.size().x > 0.0)
+}
+
+/// Turns the wheel over the scroll area that holds `target`, toward it, when a scrollbar beside the
+/// area shows a person that it scrolls. False when no such area holds it or the wheel moved
+/// nothing.
+fn wheel_toward(app: &mut App, target: Entity) -> bool {
+    use bevy::input::mouse::MouseScrollUnit;
+    use bevy::input::touch::TouchPhase;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::{Pointer, PointerScroll};
+    use bevy::picking::pointer::{Location, PointerId};
+    let mut area = target;
+    loop {
+        let Some(parent) = app.world().get::<ChildOf>(area) else { return false };
+        area = parent.parent();
+        if app.world().get::<bevy::ui_widgets::ScrollArea>(area).is_some() {
+            break;
+        }
+    }
+    if !bar_shows(app, area) {
+        return false;
+    }
+    let down = rect(app, target).center().y - rect(app, area).center().y;
+    let before = app.world().get::<ScrollPosition>(area).map(|s| s.0);
+    let location = Location { target: bevy::camera::NormalizedRenderTarget::None { width: 1280, height: 800 }, position: rect(app, area).center() };
+    app.world_mut().trigger(PointerScroll {
+        entity: area,
+        pointer: Pointer::new(PointerId::Mouse, location),
+        unit: MouseScrollUnit::Pixel,
+        x: 0.0,
+        y: -down,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        phase: TouchPhase::Moved,
+    });
+    updates(app, 2);
+    app.world().get::<ScrollPosition>(area).map(|s| s.0) != before
+}
+
+/// What a click on the card `uid` goes to: its copy in the window's list (the window also shows
+/// the effect's own card beside its title, where a click only reads it), else its strip in my hand,
+/// else its box.
 fn card_place(app: &mut App, uid: Uid) -> Option<Entity> {
     let mut q = app.world_mut().query::<(Entity, &CardNode)>();
-    let nodes: Vec<Entity> = q.iter(app.world()).filter(|(_, n)| n.uid == Some(uid)).map(|(e, _)| e).collect();
+    let mut nodes: Vec<Entity> = q.iter(app.world()).filter(|(_, n)| n.uid == Some(uid)).map(|(e, _)| e).collect();
+    let lists = all::<optcg_app::PopUpCards>(app);
+    nodes.sort_by_key(|&e| !lists.iter().any(|&l| under(app, e, l)));
     let hand = all::<MyHand>(app).first().copied();
     nodes.into_iter().find_map(|e| {
         if hand.is_some_and(|h| under(app, e, h)) {
@@ -313,6 +365,8 @@ fn game(app: &mut App, seed: u64, label: &str) -> Result<usize, String> {
 fn live_app(dir: &Path, size: UVec2) -> App {
     let mut app = layout_app_sized(dir, size);
     pickable(&mut app);
+    // The wheel scrolls a scroll area, as the program's own plugins have it.
+    app.add_plugins(bevy::ui_widgets::ScrollAreaPlugin);
     let live = app.world().resource::<Library>().sets.named("1.46b").expect("the live set loads");
     app.world_mut().resource_mut::<Library>().db = live;
     app
@@ -414,4 +468,244 @@ fn whole_games_with_random_cards_by_the_mouse() {
         let mut r = Rng::new(seed * 7919 + 3);
         [random_deck(app, &mut r), random_deck(app, &mut r)]
     });
+}
+
+const JINBE: &str = "OP11-021";
+const CHOPPER: &str = "OP09-029";
+
+/// Jinbe (OP11-021) leads me with three rested Tony Tony.Chopper (OP09-029): when my turn ends,
+/// their four [End of Your Turn] effects wait, and the question asks which resolves first, with a
+/// button for each (random cards, seed 65, move 209).
+fn four_effects_to_order(app: &mut App) {
+    put_in_position_of(app, [JINBE, LEADERS[1]], |s| s.rested_field(Seat::P0, &[CHOPPER; 3]).don(Seat::P0, 0, 3, 7));
+    let end = play(app).session.options().into_iter().find(|o| o.action == Action::EndTurn).expect("End turn");
+    let now = serial(app);
+    send(app, UiCommand::Choose { serial: now, index: end.index });
+    updates(app, 3);
+    let labels: Vec<String> = play(app).session.options().into_iter().map(|o| o.label).collect();
+    assert!(labels.len() == 4 && labels.iter().all(|l| l.starts_with("Resolve ")), "four effects to order: {labels:?}");
+}
+
+/// Four buttons are more than the question holds at either size. A scrollbar beside them shows
+/// that they scroll, and the mouse plays the last one once the wheel brings it into view.
+#[test]
+fn the_questions_buttons_scroll_beside_a_scrollbar_to_the_last() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("whole-order");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        four_effects_to_order(&mut app);
+        let last = play(&app).session.options().pop().expect("an option");
+        let button = buttons_of(&mut app, &last)[0];
+        let centre = rect(&app, button).center();
+        assert!(!reaches(&mut app, centre, button), "{size}: the last button is out of sight before the wheel");
+        let row = one::<optcg_app::PromptButtons>(&mut app);
+        assert!(bar_shows(&mut app, row), "{size}: a scrollbar shows beside the question's buttons");
+        let narrowed = beside_width(&app, row);
+        assert!(narrowed.0 < narrowed.1 - 1.0, "{size}: the shown bar takes room from the buttons: {narrowed:?}");
+        for _ in 0..6 {
+            updates(&mut app, 1);
+            assert!(bar_shows(&mut app, row), "{size}: the bar stays shown while the buttons overflow");
+            assert_eq!(beside_width(&app, row), narrowed, "{size}: the layout holds still");
+        }
+        let before = serial(&app);
+        assert_eq!(play_by_click(&mut app, &last), Ok(()), "{size}: the mouse plays the last button");
+        assert_eq!(play(&app).session.playtest().saved.choices.get(before as usize).copied(), Some(last.index as u32), "{size}: the last button's option was played");
+    }
+}
+
+/// The width of the question's buttons and of the row they share with their scrollbar.
+fn beside_width(app: &App, buttons: Entity) -> (f32, f32) {
+    let width = |e: Entity| app.world().get::<ComputedNode>(e).expect("laid out").size().x;
+    let beside = app.world().get::<ChildOf>(buttons).expect("the row of buttons and bar").parent();
+    (width(buttons), width(beside))
+}
+
+/// A question whose buttons and words fit has nothing to scroll: no scrollbar shows beside either, however the
+/// frames go on. Seed 2's first question.
+#[test]
+fn a_question_whose_buttons_fit_shows_no_scrollbar_beside_them() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("whole-fit");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let row = one::<optcg_app::PromptButtons>(&mut app);
+        let words = one::<optcg_app::BannerScroll>(&mut app);
+        let own = app.world().get::<ComputedNode>(row).expect("laid out");
+        assert!(own.content_size().y <= own.size().y + 1.0, "{size}: nothing to scroll in the buttons");
+        for _ in 0..4 {
+            assert!(!bar_shows(&mut app, row), "{size}: no scrollbar beside buttons that fit");
+            assert!(!bar_shows(&mut app, words), "{size}: no scrollbar beside words that fit");
+            updates(&mut app, 1);
+        }
+    }
+}
+
+/// With nothing to scroll, the question's buttons get the whole row: the idle scrollbar and its gap (10 pt) give
+/// their room back. Seed 2's first question, where the buttons measured 276 of 286 pt.
+#[test]
+fn the_questions_buttons_get_the_whole_row_when_nothing_scrolls() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("whole-room");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let row = one::<optcg_app::PromptButtons>(&mut app);
+        for _ in 0..4 {
+            let (buttons, whole) = beside_width(&app, row);
+            assert!((buttons - whole).abs() < 0.5, "{size}: the buttons get the whole row: {buttons} of {whole}");
+            updates(&mut app, 1);
+        }
+    }
+}
+
+/// The AI's Leader attacks mine and I use Imperial Flame (OP08-094) from my hand as a [Counter]: it
+/// is in my trash by then, so "place 3 cards from your trash at the bottom of your deck" offers
+/// Imperial Flame itself, and the window shows it twice, beside its title and in its list (random
+/// cards, seed 86, move 110). Returns its uid.
+fn imperial_flame_offers_itself(app: &mut App) -> Uid {
+    use optcg_core::ZoneKind;
+    use optcg_core::actions::ButtonKind;
+    use optcg_core::testing::{Scenario, uid};
+    const FLAME: &str = "OP08-094";
+    let db = app.world().resource::<Library>().db.clone();
+    let mut g = Scenario::new(db, LEADERS)
+        .turn(3, Seat::P1)
+        .field(Seat::P1, &[FILLER])
+        .hand(Seat::P0, &[FLAME])
+        .don(Seat::P0, 3, 0, 7)
+        .life(Seat::P0, &[FILLER, FILLER])
+        .trash(Seat::P0, &[FILLER; 4])
+        .deck(Seat::P0, &[FILLER; 8])
+        .deck(Seat::P1, &[FILLER; 8])
+        .build();
+    let flame = uid(&g, Seat::P0, ZoneKind::Hand, FLAME);
+    let attacker = g.zone(Seat::P1, ZoneKind::Leader)[0].0;
+    let leader = g.zone(Seat::P0, ZoneKind::Leader)[0].0;
+    let button = |kind| Action::Button { kind, choice: -1 };
+    for action in [Action::Attack(attacker), Action::Pick(leader), button(ButtonKind::NoBlocker)] {
+        g.apply(&action).unwrap_or_else(|e| panic!("{action:?} was refused: {e}"));
+    }
+    play_mut(app).session = optcg_play::session::Session::around(g, Seat::P0);
+    play_mut(app).dirty = true;
+    updates(app, 3);
+    for _ in 0..8 {
+        let offered = play(app).session.board(false).popup.and_then(|p| p.take).is_some_and(|t| t.offered.contains(&flame));
+        if offered {
+            return flame;
+        }
+        let options = play(app).session.options();
+        // Imperial Flame is used, and each step that follows is answered yes.
+        let go = options
+            .iter()
+            .find(|o| o.card == Some(flame))
+            .or_else(|| options.iter().find(|o| !o.label.starts_with("Don't") && !matches!(o.action, Action::Button { kind: ButtonKind::Cancel, .. })))
+            .unwrap_or_else(|| panic!("an option on the way: {options:?}"));
+        let now = serial(app);
+        send(app, UiCommand::Choose { serial: now, index: go.index });
+        updates(app, 3);
+    }
+    panic!("the window never offered Imperial Flame: {:?}", play(app).session.options());
+}
+
+/// A person picks the card in the window's list, where it has its green outline, and the mouse
+/// does too: the copy beside the window's title only reads the card.
+#[test]
+fn a_card_its_own_window_offers_is_picked_in_the_windows_list() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("whole-own-card");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let flame = imperial_flame_offers_itself(&mut app);
+        let o = play(&app).session.options().into_iter().find(|o| o.action == Action::Pick(flame)).expect("an option picks Imperial Flame");
+        assert_eq!(play_by_click(&mut app, &o), Ok(()), "{size}: the mouse picks Imperial Flame");
+        // The three cards are then put in their order by the put-back's one button.
+        if play(&app).session.board(false).arrange.is_some() {
+            let put = play(&app).session.options()[0].clone();
+            assert_eq!(play_by_click(&mut app, &put), Ok(()), "{size}: the three cards are put back");
+        }
+        let deck = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Deck);
+        assert!(deck.iter().any(|&(u, _)| u == flame), "{size}: Imperial Flame went to the bottom of my deck");
+    }
+}
+
+const KOALA: &str = "ST35-004";
+const BELO_BETTY: &str = "OP12-090";
+/// A {Revolutionary Army} Character of 2000 power: it fits Koala's "4000 power or less".
+const GINNY: &str = "EB04-045";
+
+/// I play Koala (ST35-004) with Belo Betty (OP12-090) in my hand and `trash` in my trash, and answer each step
+/// until "play up to 1 {Revolutionary Army} type Character card with 4000 power or less from your hand or
+/// trash" is asked: its window shows my trash, and Belo Betty is offered from my hand, where the table shows
+/// her (random cards, seed 92, move 44). Returns her uid.
+fn koala_offers_belo_betty(app: &mut App, trash: &[&str]) -> Uid {
+    use optcg_core::ZoneKind;
+    use optcg_core::testing::{Scenario, uid};
+    let db = app.world().resource::<Library>().db.clone();
+    let g = Scenario::new(db, LEADERS)
+        .turn(3, Seat::P0)
+        .hand(Seat::P0, &[KOALA, BELO_BETTY])
+        .don(Seat::P0, 10, 0, 0)
+        .life(Seat::P0, &[FILLER, FILLER])
+        .life(Seat::P1, &[FILLER, FILLER])
+        .trash(Seat::P0, trash)
+        .deck(Seat::P0, &[FILLER; 8])
+        .deck(Seat::P1, &[FILLER; 8])
+        .build();
+    let koala = uid(&g, Seat::P0, ZoneKind::Hand, KOALA);
+    let betty = uid(&g, Seat::P0, ZoneKind::Hand, BELO_BETTY);
+    play_mut(app).session = optcg_play::session::Session::around(g, Seat::P0);
+    play_mut(app).dirty = true;
+    updates(app, 3);
+    for _ in 0..10 {
+        let offered = play(app).session.board(false).popup.and_then(|p| p.take).is_some_and(|t| t.offered.contains(&betty));
+        if offered {
+            return betty;
+        }
+        let options = play(app).session.options();
+        let go = options
+            .iter()
+            .find(|o| o.card == Some(koala))
+            .or_else(|| options.iter().find(|o| !o.label.starts_with("Don't") && !o.label.starts_with("End")))
+            .unwrap_or_else(|| panic!("an option on the way: {options:?}"));
+        let now = serial(app);
+        send(app, UiCommand::Choose { serial: now, index: go.index });
+        updates(app, 3);
+    }
+    panic!("Koala never offered Belo Betty: {:?}", play(app).session.options());
+}
+
+/// Koala's window shows only my trash, with no card that fits, and Belo Betty is green in my hand: the mouse plays her.
+#[test]
+fn a_card_of_my_hand_the_trash_window_offers_is_played_by_the_mouse() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("whole-hand-or-trash");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let betty = koala_offers_belo_betty(&mut app, &[FILLER; 4]);
+        let o = play(&app).session.options().into_iter().find(|o| o.action == Action::Pick(betty)).expect("an option picks Belo Betty");
+        assert_eq!(play_by_click(&mut app, &o), Ok(()), "{size}: the mouse plays Belo Betty from my hand");
+        let board = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Characters);
+        assert!(board.iter().any(|&(u, _)| u == betty), "{size}: Belo Betty is on my mat");
+    }
+}
+
+/// The same, with a card in the trash that fits: the mouse plays Belo Betty from my hand, and in a second game from
+/// the same position plays the trash card from the window.
+#[test]
+fn a_fitting_trash_card_and_a_hand_card_are_both_played_by_the_mouse() {
+    use optcg_core::ZoneKind;
+    for size in [SMALL, LARGE] {
+        for from_hand in [true, false] {
+            let dir = TempDir::new("whole-hand-and-trash");
+            let mut app = live_app(&dir.0, size);
+            start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+            let betty = koala_offers_belo_betty(&mut app, &[FILLER, GINNY, FILLER]);
+            let ginny = play(&app).session.game().zone(Seat::P0, ZoneKind::Trash).into_iter().map(|(u, _)| u).find(|&u| play(&app).session.board(false).popup.and_then(|p| p.take).is_some_and(|t| t.offered.contains(&u))).expect("Ginny is offered from the trash");
+            let want = if from_hand { betty } else { ginny };
+            let o = play(&app).session.options().into_iter().find(|o| o.action == Action::Pick(want)).expect("an option picks it");
+            assert_eq!(play_by_click(&mut app, &o), Ok(()), "{size}: the mouse plays {}", o.label);
+            let mat = play(&app).session.game().zone(Seat::P0, ZoneKind::Characters);
+            assert!(mat.iter().any(|&(u, _)| u == want), "{size}: {} is on my mat", o.label);
+        }
+    }
 }

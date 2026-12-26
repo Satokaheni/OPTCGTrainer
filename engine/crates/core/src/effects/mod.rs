@@ -554,7 +554,9 @@ impl Game {
             picked: Self::picked_n(a),
             left: self.remaining(&step, a),
             chosen_cards: a.picked.get(a.slot).cloned().unwrap_or_default(),
-            chosen_dons: if step.effect.don_minus > 0 {
+            // A "DON!! -N" and a "return 1 or more" give the DON!! back at once: the table shows them gone, and a mark
+            // would cover the DON!! of that kind that are left.
+            chosen_dons: if step.effect.don_minus > 0 || step.effect.optional_return_don {
                 Vec::new()
             } else {
                 a.dons.get(a.slot).cloned().unwrap_or_default()
