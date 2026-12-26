@@ -5116,3 +5116,112 @@ fn d069_asks_the_ability_the_recorded_effect_belongs_to() {
     }
     assert!(said("OP06-090", 2, None), "Hogback has one ability");
 }
+
+// Rec-fix 8 ------------------------------------------------------------------------------------------
+
+/// OP09-014 Limejuice ("up to 1 [Blocker] Character that has 4000 power or less") in a game where OP10-099 Kid's [End of
+/// Your Turn] gave ST36-001 Cavendish [Blocker] until the end of the opponent's next turn (run 5 game 80 at 72). The table
+/// shows no passive [Blocker] on him, but the engine's own game has the given one: offering him is right, and D068 may not
+/// forbid it. A Character with no [Blocker] at all stays forbidden and its listing by the sim stays excused.
+#[test]
+fn d068_does_not_forbid_a_character_whose_blocker_an_effect_gave() {
+    use optcg_core::actions::ButtonKind;
+    use optcg_core::testing::{Scenario, uid};
+    let deck = ["OP02-060"; 12];
+    let mut g = Scenario::new(optcg_cards::testing::set_db("1.46b"), ["OP17-039", "OP10-099"])
+        .turn(3, Seat::P1)
+        .deck(Seat::P0, &deck)
+        .deck(Seat::P1, &deck)
+        .life(Seat::P0, &["OP02-060"])
+        .life(Seat::P1, &["OP02-060", "OP02-060"])
+        .don(Seat::P0, 10, 0, 0)
+        .don(Seat::P1, 10, 0, 0)
+        .field(Seat::P1, &["ST36-001", "OP02-060"])
+        .build();
+    let (cavendish, mohji) = (uid(&g, Seat::P1, ZoneKind::Characters, "ST36-001"), uid(&g, Seat::P1, ZoneKind::Characters, "OP02-060"));
+    g.apply(&Action::EndTurn).expect("the turn ends");
+    for _ in 0..8 {
+        if g.effect().is_none() && g.decision().actor == Seat::P0 {
+            break;
+        }
+        let o = g.decision().options.clone();
+        let a = o
+            .iter()
+            .copied()
+            .find(|a| matches!(a, Action::Button { kind: ButtonKind::UseV3OnPlay, .. }))
+            .or_else(|| o.contains(&Action::Pick(cavendish)).then_some(Action::Pick(cavendish)))
+            .unwrap_or(o[0]);
+        g.apply(&a).expect("answers");
+    }
+    assert!(optcg_core::keywords::has_blocker(&g, cavendish) && !optcg_core::keywords::has_blocker(&g, mohji), "Kid gave Cavendish [Blocker]");
+    let db = optcg_cards::testing::set_db("1.46b");
+    let mut c = asking("OP09-014", 0, vec![], vec![card_json(i64::from(cavendish), "ST36-001", false), card_json(i64::from(mohji), "OP02-060", false)]);
+    c.game = Some(g);
+    let click = |u: Uid| json!({"kind": "click", "card": i64::from(u)});
+    assert_eq!(c.who_in(&db, Site::Forbidden { action: &click(cavendish) }), None, "the engine offers a Character the print allows");
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &click(cavendish) }), None, "and the sim's list holds nothing the words rule out");
+    assert_eq!(c.who_in(&db, Site::Forbidden { action: &click(mohji) }), Some("D068"), "a Character with no [Blocker] is still forbidden");
+    assert_eq!(c.who_in(&db, Site::RecordedExtra { action: &click(mohji) }), Some("D068"), "and the sim's listing of it still excused");
+    let mut c2 = c.clone();
+    c2.game = None;
+    assert_eq!(c2.who_in(&db, Site::Forbidden { action: &click(cavendish) }), Some("D068"), "with no game, the table's passives are all there is");
+}
+
+/// A printed cost of `n` on a Character of the pool: its id.
+fn id_of_printed_cost(db: &optcg_cards::CardDb, n: i8) -> String {
+    (0..db.len() as u16)
+        .map(|i| db.def(optcg_cards::CardIdx(i)))
+        .find(|d| d.kind == optcg_cards::CardKind::Character && d.cost == n && !d.legacy)
+        .unwrap_or_else(|| panic!("a Character of printed cost {n}"))
+        .id
+        .clone()
+}
+
+/// ST38-013 Mr.5 (Gem) ("your opponent has 2 or more Characters with a base cost of 4 or more": the printed cost, CR 4-9-2):
+/// the sim K.O.s with the Leader's type alone. The game stops at the K.O. question only where the opponent has fewer than 2
+/// Characters of printed cost 4 or more, whatever their cost is now.
+#[test]
+fn d069_stops_at_mr_5s_k_o_by_the_printed_cost_of_the_opponents_characters() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let (four, three, one) = (id_of_printed_cost(&set, 4), id_of_printed_cost(&set, 3), id_of_printed_cost(&set, 1));
+    let stops = |theirs: Vec<Value>| {
+        let c = skipped_step("ST38-013", 0, vec![], theirs);
+        named("D069", &c, &set, Site::WholeDecision, true)
+    };
+    assert!(stops(vec![]), "no such Character");
+    assert!(stops(vec![at_cost(7, &four, 4)]), "1 such Character stops");
+    assert!(stops(vec![at_cost(7, &four, 4), at_cost(8, &one, 1)]), "one beside a printed cost 1 stops");
+    assert!(!stops(vec![at_cost(7, &four, 4), at_cost(8, &four, 4)]), "2 such Characters: the K.O. is allowed");
+    assert!(!stops(vec![at_cost(7, &four, 1), at_cost(8, &four, 2)]), "printed cost 4 cut to 1 and 2 still counts: no stop");
+    assert!(!stops(vec![at_cost(7, &four, 0), at_cost(8, &four, 4)]), "one cut to 0 and one at 4: two of printed cost 4");
+    assert!(stops(vec![at_cost(7, &three, 5), at_cost(8, &three, 5)]), "printed cost 3 raised to 5 twice: still a stop");
+}
+
+/// D068's reading for Limejuice trusts the engine for the [Blocker] an effect gave only (rec-fix 8, M3): a passive [Blocker]
+/// the engine alone holds (Cosette at 7 DON!! against 10 in the engine's game, 10 against 10 in the table) is still read from
+/// the table, so an offer of her is forbidden.
+#[test]
+fn d068_reads_a_passive_blocker_from_the_table_even_when_the_engine_holds_it() {
+    use optcg_core::testing::{Scenario, uid};
+    let deck = ["OP02-060"; 12];
+    let g = Scenario::new(optcg_cards::testing::set_db("1.46b"), ["OP17-039", "OP06-042"])
+        .turn(3, Seat::P0)
+        .deck(Seat::P0, &deck)
+        .deck(Seat::P1, &deck)
+        .life(Seat::P0, &["OP02-060"])
+        .life(Seat::P1, &["OP02-060"])
+        .don(Seat::P0, 10, 0, 0)
+        .don(Seat::P1, 7, 0, 3)
+        .field(Seat::P1, &["OP06-072"])
+        .build();
+    let cosette = uid(&g, Seat::P1, ZoneKind::Characters, "OP06-072");
+    assert!(optcg_core::keywords::has_blocker(&g, cosette), "the engine holds her passive [Blocker]");
+    let db = optcg_cards::testing::set_db("1.46b");
+    let mut c = asking("OP09-014", 0, vec![], vec![card_json(i64::from(cosette), "OP06-072", false)]);
+    c.recorded["players"][1]["leader"]["id"] = json!("OP06-042");
+    c.recorded["players"][1]["don_deck"] = json!(0);
+    c.recorded["players"][0]["don_deck"] = json!(0);
+    c.game = Some(g);
+    let click = json!({"kind": "click", "card": i64::from(cosette)});
+    assert_eq!(c.who_in(&db, Site::Forbidden { action: &click }), Some("D068"), "the table shows 10 against 10: no [Blocker]");
+}

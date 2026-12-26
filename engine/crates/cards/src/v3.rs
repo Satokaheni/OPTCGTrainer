@@ -160,6 +160,10 @@ pub struct Proc {
     /// Ours (`engine/cards/by-text.jsonl`): one of the owner's opponent's Characters has a current
     /// cost of 0, where the card's words say "your opponent has a Character with a cost of 0".
     pub by_text_opp_cost_zero_exists: bool,
+    /// Ours (`engine/cards/by-text.jsonl`): 0, no condition. Otherwise the owner's opponent has at least 2 Characters
+    /// with a printed cost of this or more, where the card's words say "your opponent has 2 or more Characters with a
+    /// base cost of 4 or more" (ST38-013).
+    pub by_text_opp_two_base_cost_or_more: u8,
     /// 0: no condition. Otherwise the owner's DON!! on the field, plus this, may not be more than
     /// the opponent's (sim `CanUseV3Action` 2802, `V3PassiveInEffect` 3570).
     pub don_x_less_than_opp: u8,
@@ -713,6 +717,7 @@ impl Proc {
             cost_zero_or_x_or_more_exists: s.take("CostZeroOrXOrMoreExists"),
             cost_zero_exists: s.take("CostZeroExists"),
             by_text_opp_cost_zero_exists: s.take("ByTextOppCostZeroExists"),
+            by_text_opp_two_base_cost_or_more: s.take("ByTextOppTwoBaseCostOrMore"),
             don_x_less_than_opp: s.take("DonXLessThanOpp"),
             don_x_or_less: s.take("DonXOrLess"),
             on_rest: s.take("OnRest"),

@@ -8,7 +8,7 @@
 use optcg_cards::v3;
 use serde_json::Value;
 
-use crate::differences::{EngineEffect, FIELD, MatchCtx, Site, actor_of, card_uid, cards, find_card, is_button, kind_of, with_recorded_off_field_sick};
+use crate::differences::{EngineEffect, chosen_of, later_table, prompt_span, FIELD, MatchCtx, Site, actor_of, card_uid, cards, find_card, is_button, kind_of, with_recorded_off_field_sick};
 
 /// The sim's actions and ours for the step the engine is resolving, if the card follows its words.
 fn steps_of<'a>(ctx: &'a MatchCtx, e: &EngineEffect) -> Option<(&'a v3::Step, &'a v3::Step)> {
@@ -45,14 +45,22 @@ fn fails_the_words(ctx: &MatchCtx, words: &v3::Target, sim: &v3::Target, uid: i6
         // OP06-103: "with 0 power" (the official answer: a Character below 0 can't be chosen), where the sim's 0 or less lets it be.
         || words.by_text_power_is_zero && !sim.by_text_power_is_zero && card["power"].as_i64().is_some_and(|p| p < 0)
         // OP09-014: "[Blocker] Character", where the sim reads the power only: the card has no [Blocker] passive in force.
-        || words.has_blocker && !sim.has_blocker && !has_blocker_passive_in_force(ctx, card, seat)
+        || words.has_blocker && !sim.has_blocker && !has_blocker_passive_in_force(ctx, card, seat) && !engine_says_blocker(ctx, uid)
+}
+
+/// Whether the engine's own game says an effect gave the card [Blocker] now (OP10-099 Kid's "gains [Blocker] until the end
+/// of your opponent's next turn": run 5 game 80 at 72, ST36-001) and nothing took it away: the table doesn't show a given one.
+/// A passive [Blocker] is read from the table only, as an independent check on the engine's own. Without a game (a unit test
+/// with none) the table's passives are all there is.
+fn engine_says_blocker(ctx: &MatchCtx, uid: i64) -> bool {
+    ctx.game.zip(optcg_core::Uid::try_from(uid).ok()).is_some_and(|(g, u)| g.card(u).blocker_to_opp_end && !g.card(u).lose_blocker)
 }
 
 /// Whether the card has a [Blocker] passive in force on the recorded table, read as the engine reads it: not negated, its
 /// owner's Leader as the passive asks, and the passive's own condition that the table shows (the card's power and given
 /// DON!!, the DON!! on the two fields, the hand, the turn). A [Blocker] an effect gave, and a `LoseBlocker` mark, aren't
-/// shown by the table: the engine, which reads those, offers or refuses the card, and a game where it refuses a card
-/// whose mark the recording never shows stops as unexplained.
+/// shown by the table: the engine, which reads those, offers or refuses the card (`engine_says_blocker` asks it), and a
+/// game where it refuses a card whose mark the recording never shows stops as unexplained.
 pub(crate) fn has_blocker_passive_in_force(ctx: &MatchCtx, card: &Value, seat: usize) -> bool {
     let negated = card["silenced"] == true;
     let t = ctx.recorded_table;
@@ -316,6 +324,16 @@ fn forbidden_here(ctx: &MatchCtx, seat: usize, action: (&v3::Action, &v3::Action
         let any = (0..2).any(|side| cards(table, side, "characters").iter().any(|c| recorded_cost(c).is_some_and(|n| n >= i64::from(s.character_cost_x_or_more))));
         stopped |= !own && any;
     }
+    // "If ... your opponent has 2 or more Characters with a base cost of 4 or more" (ST38-013): the sim checks the Leader only.
+    // The printed cost counts, as the recorded table's card ids give it.
+    if first && words_proc.by_text_opp_two_base_cost_or_more > 0 && sim_proc.by_text_opp_two_base_cost_or_more == 0 {
+        let x = i16::from(words_proc.by_text_opp_two_base_cost_or_more);
+        let dear = cards(table, 1 - seat, "characters")
+            .iter()
+            .filter(|c| c["id"].as_str().and_then(|id| ctx.db.idx(id)).is_some_and(|i| i16::from(ctx.db.def(i).cost) >= x))
+            .count();
+        stopped |= dear < 2;
+    }
     if stopped {
         for step in std::iter::once(sim).chain(rest) {
             found.draws += usize::from(step.effect.draw_cards);
@@ -440,6 +458,7 @@ fn opened_by_a_card_that_follows_its_words(ctx: &MatchCtx) -> bool {
                         for p in [&mut a, &mut b] {
                             p.cost_zero_exists = false;
                             p.by_text_opp_cost_zero_exists = false;
+                            p.by_text_opp_two_base_cost_or_more = 0;
                         }
                         let (o, t) = (&ours.steps[step], &theirs.steps[step]);
                         a != b || o.details != t.details && !is_orochi_side(o, t) || o.targets != t.targets || o.effect != t.effect
@@ -453,6 +472,40 @@ fn is_orochi_side(ours: &v3::Step, sim: &v3::Step) -> bool {
     ours.details.ally_cost_or_more > 0 && sim.details.ally_cost_or_more == 0 && sim.details.character_cost_x_or_more > 0
 }
 
+/// OP10-048 Sai: "Return up to 1 of your opponent's Characters with a cost of 1 or less to the owner's hand", where the
+/// sim's data sends the Character to the bottom of the deck (`SendToDeckBottom`). The decision before is the pick of that
+/// Character at Sai's step 1 (a click on a card of the opponent), and the engine's table is the recorded one but that
+/// card lies in its owner's hand and the recorded table has it first in its owner's deck list (the bottom), with the card as
+/// the sim shows it there.
+fn sai_sent_to_the_deck_bottom(ctx: &MatchCtx) -> bool {
+    let Some(before) = ctx.index.checked_sub(1).and_then(|p| ctx.rec.moves.get(p)) else { return false };
+    let b = &before.state;
+    let (Some(source), Some(1)) = (b["effect"]["card"].as_i64(), b["effect"]["step"].as_u64()) else { return false };
+    if find_card(b, source, &FIELD).is_none_or(|(_, _, c)| c["id"] != "OP10-048") {
+        return false;
+    }
+    let Some(x) = crate::differences::chosen_of(before).filter(|a| kind_of(a) == "click").and_then(|a| a["card"].as_i64()) else {
+        return false;
+    };
+    let (rec, eng) = (ctx.recorded_table, ctx.engine_table);
+    let owner = usize::from(x < 0);
+    if owner == usize::from(source < 0) {
+        return false;
+    }
+    let (rec_deck, eng_hand) = (cards(rec, owner, "deck"), cards(eng, owner, "hand"));
+    let (Some(card), true) = (rec_deck.first().filter(|c| card_uid(c) == Some(x)), eng_hand.iter().any(|c| card_uid(c) == Some(x))) else {
+        return false;
+    };
+    let mut adjusted = eng.clone();
+    if let Value::Array(hand) = &mut adjusted["players"][owner]["hand"] {
+        hand.retain(|c| card_uid(c) != Some(x));
+    }
+    if let Value::Array(deck) = &mut adjusted["players"][owner]["deck"] {
+        deck.insert(0, (*card).clone());
+    }
+    with_recorded_off_field_sick(rec, &adjusted) == *rec
+}
+
 /// D069: the sim does something the words don't allow, and the game stops there. It stops only if
 /// the sim's own line for the cards of this entry, played from the same table with the same pick
 /// (`ctx.sim_line`), gives the recorded decision, the words stop a step of a card on the table (the
@@ -462,7 +515,7 @@ pub(crate) fn d069(ctx: &MatchCtx) -> bool {
     if !matches!(ctx.site, Site::WholeDecision) || !ctx.sim_line {
         return false;
     }
-    if opened_by_a_card_that_follows_its_words(ctx) {
+    if opened_by_a_card_that_follows_its_words(ctx) || sai_sent_to_the_deck_bottom(ctx) {
         return true;
     }
     for seat in 0..2 {
@@ -531,4 +584,38 @@ pub fn reads_a_name(db: &optcg_cards::CardDb, table: &Value, any_power: bool) ->
         }
     }
     false
+}
+
+/// D086: the K.O. question of ST38-013 Mr.5 (Gem) that the print doesn't allow (the opponent has fewer than 2 Characters of
+/// printed cost 4 or more, D069) and the sim asks all the same. Where the player picked nothing (Select with no target), the
+/// K.O. never happened, and the sim's next table is the one the engine has: the question is skipped with the decisions of the
+/// effect, and the game goes on. Where something was picked the sim K.O.'d a Character the print forbids: D069 stops the game.
+/// What `d086` reads before the decisions after the question: how many decisions the effect lasts.
+pub(crate) fn d086_asked(ctx: &MatchCtx) -> Option<usize> {
+    let t = ctx.recorded_table;
+    if !matches!(ctx.site, Site::RecordedOnly) || ctx.engine_effect.is_some() {
+        return None;
+    }
+    let (Some(uid), Some(0)) = (t["effect"]["card"].as_i64(), t["effect"]["step"].as_u64()) else { return None };
+    if t["effect"]["targets"].as_array().is_none_or(|x| !x.is_empty()) {
+        return None;
+    }
+    let (seat, _, card) = find_card(t, uid, &FIELD)?;
+    if card["id"] != "ST38-013" || actor_of(t) != seat {
+        return None;
+    }
+    let def = ctx.db.def(ctx.db.idx("ST38-013")?);
+    let (ours, sim) = (def.actions.first()?, def.sim_actions.as_ref()?.first()?);
+    forbidden_here(ctx, seat, (ours, sim), 0, &mut Forbidden::default()).then(|| prompt_span(ctx, uid))
+}
+
+/// D086's skip: every decision of the effect chose nothing (a Select or Cancel button, the step's targets empty), and the
+/// table after it has the players the engine's table has now.
+pub(crate) fn d086(ctx: &MatchCtx) -> bool {
+    let Some(span) = d086_asked(ctx) else { return false };
+    let nothing_picked = ctx.rec.moves[ctx.index..ctx.index + span].iter().all(|m| {
+        m.state["effect"]["targets"].as_array().is_some_and(Vec::is_empty)
+            && chosen_of(m).is_some_and(|a| is_button(a, "Cancel") || a["button"].as_str().is_some_and(|b| b.starts_with("Select")))
+    });
+    nothing_picked && later_table(ctx, span).is_some_and(|after| after["players"] == ctx.engine_table["players"])
 }

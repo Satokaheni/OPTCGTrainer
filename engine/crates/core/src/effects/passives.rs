@@ -52,6 +52,8 @@ impl Game {
                     || self.any_character_costs(p.cost_zero_or_x_or_more_exists))
             || p.cost_zero_exists && !self.any_character_cost_zero(Seat::BOTH)
             || p.by_text_opp_cost_zero_exists && !self.any_character_cost_zero([owner.other()])
+            || p.by_text_opp_two_base_cost_or_more > 0
+                && self.base_cost_count(owner.other(), p.by_text_opp_two_base_cost_or_more) < 2
             || p.don_x_less_than_opp > 0
                 && u16::from(self.don_on_field(owner)) + u16::from(p.don_x_less_than_opp)
                     > u16::from(self.don_on_field(owner.other()))

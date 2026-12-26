@@ -117,6 +117,15 @@ fn a_triggers_k_o_d_character_on_the_sims_field_beside_d010() {
 #[test]
 fn a_later_step_that_lists_the_k_o_d_character_is_excused() {
     let r = replays_with_d083("ko-hollow-2-159.json.gz");
+    // The one D068 use of the whole game is the [Counter] of EB05-048 Hedgehog Stinger at 34 ("Your Leader gains": the
+    // sim also offers "Done choosing", rec-fix 8), not the listing of the K.O.'d card at 31: the game cut before 34 uses none.
+    assert_eq!(r.excused.get("D068").copied(), Some(1), "{:?}", r.excused);
+    let mut early = fixture("ko-hollow-2-159.json.gz");
+    early.moves.truncate(34);
+    (early.winner, early.reason) = (None, String::new());
+    let r = run(&early);
+    assert!(r.failure.is_none(), "{:?}", r.failure.map(|f| (f.decision, f.cause, f.detail)));
+    assert!(r.excused.get("D083").copied().unwrap_or(0) > 0, "{:?}", r.excused);
     assert_eq!(r.excused.get("D068"), None, "{:?}", r.excused);
 }
 

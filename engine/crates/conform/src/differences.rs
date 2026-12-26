@@ -265,6 +265,7 @@ pub const MATCHERS: &[(&str, Matcher)] = &[
     ("D084", d084),
     ("D068", crate::by_text::d068),
     ("D069", crate::by_text::d069),
+    ("D086", crate::by_text::d086),
     ("D075", d075),
     ("D076", d076),
     ("D077", d077),
@@ -458,6 +459,15 @@ impl Differences {
     pub fn skip_recorded_needs(&self, ctx: &MatchCtx) -> Option<usize> {
         if d041(ctx) || d071(ctx) || matches!(ctx.site, Site::RecordedOnly) && d025_unpaid_event(ctx) {
             return Some(ctx.index + 1);
+        }
+        if d044_prompt_asked(ctx) {
+            return Some(ctx.index + 2);
+        }
+        if let Some(uid) = d049_asked(ctx) {
+            return Some(ctx.index + prompt_span(ctx, uid) + 1);
+        }
+        if let Some(span) = crate::by_text::d086_asked(ctx) {
+            return Some(ctx.index + span + 1);
         }
         match d081_run(ctx) {
             D081Run::End(end) => return Some(end + 1),
@@ -684,7 +694,7 @@ fn mv<'a>(ctx: &'a MatchCtx) -> &'a crate::load::RecordedMove {
 }
 
 /// The recorded table `n` decisions on, if the recording has it.
-fn later_table(ctx: &MatchCtx, n: usize) -> Option<Value> {
+pub(crate) fn later_table(ctx: &MatchCtx, n: usize) -> Option<Value> {
     ctx.rec.moves.get(ctx.index + n).map(|m| normalize(&m.state, ctx.rec.version))
 }
 
@@ -1307,8 +1317,50 @@ fn d043(_: &MatchCtx) -> bool {
 fn d044(ctx: &MatchCtx) -> bool {
     match &ctx.site {
         Site::RecordedExtra { action } | Site::Forbidden { action } => d044_situation(ctx, action),
+        Site::RecordedOnly => d044_prompt(ctx),
         _ => false,
     }
+}
+
+/// The "use this?" question of an [On Your Opponent's Attack] whose next step rests its own card (OP05-099 Amazon: "You may
+/// rest this Character:"), asked in the Block Step while the card can't be rested (run 2 game 164 at 100 and 104, after
+/// OP18-068 Senor Pink's [On Play]). `CanUseV3Action` reads only the first step, so the sim asks; the next step is
+/// `Required` and can't be used (`CanUseV3ActionStep` 3779), so the effect ends and the press changes nothing: the table
+/// after it is the table now. The engine holds the mark on that copy (by uid) and never queues the ability (D044). Only that
+/// prompt, of an active Character of the player asked, with Cancel and "use" as its only buttons, the decision after it
+/// having the same players, and a recorded line that says "can't be rested" for the card's id this turn or the turn before.
+fn d044_prompt(ctx: &MatchCtx) -> bool {
+    // The decision after the press is not the same effect's (a later step is a decision the skip would pass unchecked).
+    let same_effect = ctx.rec.moves.get(ctx.index + 1).is_some_and(|m| m.state["effect"]["card"] == ctx.recorded_table["effect"]["card"]);
+    d044_prompt_asked(ctx) && !same_effect && later_table(ctx, 1).is_some_and(|next| next["players"] == ctx.recorded_table["players"])
+}
+
+/// What `d044_prompt` reads before the decision after the question: the replay waits for that decision where this holds.
+fn d044_prompt_asked(ctx: &MatchCtx) -> bool {
+    let t = ctx.recorded_table;
+    if !matches!(ctx.site, Site::RecordedOnly) || ctx.engine_effect.is_some() {
+        return false;
+    }
+    let (Some(uid), Some(0)) = (t["effect"]["card"].as_i64(), t["effect"]["step"].as_u64()) else { return false };
+    if t["effect"]["targets"].as_array().is_none_or(|x| !x.is_empty()) || phase_of(t) != "Attack_WaitOnBlocker" {
+        return false;
+    }
+    let Some((seat, "characters", card)) = find_card(t, uid, &["characters"]) else { return false };
+    let options = &mv(ctx).actions;
+    let only_asking = options.len() == 2 && options.iter().all(|a| is_button(a, "Cancel") || is_button(a, "UseV3OnPlay"));
+    let Some(id) = card["id"].as_str() else { return false };
+    let rests_itself = actions_of(ctx.db, id).iter().any(|a| {
+        a.proc.on_opponent_attack
+            && a.steps.first().is_some_and(|s| s.details.confirm_action)
+            && a.steps.iter().skip(1).any(|s| s.effect.rest_self && s.details.required)
+    });
+    let marked = ctx.game.zip(Uid::try_from(uid).ok()).is_some_and(|(g, u)| g.cant_rest(u));
+    let turn = t["turn"].as_i64().unwrap_or(0);
+    let link = format!("link=\"{id}\"");
+    let said = ctx.rec.moves[..=ctx.index].iter().any(|m| {
+        m.state["turn"].as_i64().is_some_and(|n| n >= turn - 1) && m.log.iter().any(|l| l.contains("can't be rested") && l.contains(&link))
+    });
+    only_asking && actor_of(t) == seat && card["rested"] == false && rests_itself && marked && said
 }
 
 fn d044_situation(ctx: &MatchCtx, action: &Value) -> bool {
@@ -1343,9 +1395,114 @@ fn d046(_: &MatchCtx) -> bool {
     false
 }
 
-/// No recording has two flips of one top card, so nothing is excused yet (D049).
-fn d049(_: &MatchCtx) -> bool {
-    false
+/// How many Life cards of `seat` lie face down from the top (the recorded list is bottom first, the top card is the last).
+fn top_facedown(table: &Value, seat: usize) -> usize {
+    list(table, seat, "life").iter().rev().take_while(|c| c["face_up"] != true).count()
+}
+
+/// D049: the "use this?" question of an ability whose first step turns Life cards from the top face up (OP10-099 Kid's
+/// [End of Your Turn], run 1 game 150 at decisions 28 and 166), asked after a flip of another ability turned the top card up.
+/// `FacedownLife` is read when the ability is queued (`CanUseV3Action` 2944), so the sim still asks, and goes on if the
+/// player uses it: `FlipLifeUp_Internal` turns the top cards up whether or not they are (12559), and the target step that
+/// follows may be left with nothing chosen. The engine reads the price again when the effect starts (`flip_price_short`)
+/// and never asks. Skipped: the effect's decisions in the recording, from its prompt (step 0 of a card of the player asked,
+/// with Cancel and "use" as its only buttons, no card picked yet), when the Life of that player had fewer face-down cards on
+/// top than the flip needs now and enough at a decision of the same turn before, and the player's cards and DON!! counts in
+/// the table after the effect are those of the table now: the sim's run changed nothing.
+fn d049(ctx: &MatchCtx) -> bool {
+    let Some(uid) = d049_asked(ctx) else { return false };
+    let seat = find_card(ctx.recorded_table, uid, &FIELD).map_or(0, |(seat, _, _)| seat);
+    let span = prompt_span(ctx, uid);
+    // Every decision of the effect after its prompt chose nothing (a Select or Cancel button, the step's targets empty): a
+    // real pick at the later step (a target that gains [Blocker], say) changes what the table after it doesn't show.
+    let nothing_picked = ctx.rec.moves[ctx.index + 1..ctx.index + span].iter().all(|m| {
+        m.state["effect"]["targets"].as_array().is_some_and(Vec::is_empty)
+            && chosen_of(m).is_some_and(|a| is_button(a, "Cancel") || a["button"].as_str().is_some_and(|b| b.starts_with("Select")))
+    });
+    nothing_picked
+        && later_table(ctx, span)
+            .is_some_and(|after| {
+                let other = 1 - seat;
+                same_cards_of(ctx.recorded_table, &after, seat) && same_other_seat(ctx.recorded_table, &after, other)
+            })
+}
+
+/// Whether `seat`'s own turn in `table` is past its Refresh Phase (Untap and DON!! phase done: the phase is not Start,
+/// StartWait or Untap) and past its draw (not DrawCard either). A table of the other seat's turn has neither.
+fn turn_passed(table: &Value, seat: usize) -> (bool, bool) {
+    if table["turn_player"].as_u64() != Some(seat as u64) {
+        return (false, false);
+    }
+    let phase = table["phase"].as_str();
+    let refreshed = !matches!(phase, Some("PlayerTurn_Start" | "PlayerTurn_StartWait" | "PlayerTurn_Untap"));
+    (refreshed, refreshed && phase != Some("PlayerTurn_DrawCard"))
+}
+
+/// Whether the other seat is the same in the two tables, except for what its own turn changes between them: its Refresh
+/// (Untap) and DON!! phase change the rested marks and the DON!! counts, its draw the hand and deck. Each is compared unless
+/// that step lies between (the table after is the seat's own turn past it: the span at 28 is past both, the span at 166 is
+/// before both). Leader, Characters, Stage, Life and trash are compared always.
+fn same_other_seat(a: &Value, b: &Value, seat: usize) -> bool {
+    let (refreshed, drawn) = turn_passed(b, seat);
+    let marks = |z: &str, t: &Value| cards(t, seat, z).into_iter().map(|c| (c["uid"].as_i64(), c["rested"].clone())).collect::<Vec<_>>();
+    let places = |z: &str, t: &Value| {
+        cards(t, seat, z).into_iter().map(|c| (c["uid"].as_i64(), c["id"].clone(), c["face_up"].clone(), c["rested"].clone())).collect::<Vec<_>>()
+    };
+    same_board_of(a, b, seat)
+        && (refreshed
+            || (["leader", "characters", "stage", "life", "trash"].iter().all(|z| marks(z, a) == marks(z, b))
+                && ["don_active", "don_rested", "don_deck"].iter().all(|k| a["players"][seat][k] == b["players"][seat][k])))
+        && (drawn || ["hand", "deck"].iter().all(|z| places(z, a) == places(z, b)))
+}
+
+/// Whether `seat` has the same cards in the same places, turned the same way, and the same DON!! counts in both tables: not
+/// the power, cost, DON!! given or sick marks, which the turn passing (the next table is the next turn's) changes.
+fn same_cards_of(a: &Value, b: &Value, seat: usize) -> bool {
+    let key = |c: &Value| (c["uid"].as_i64(), c["id"].clone(), c["face_up"].clone(), c["rested"].clone());
+    ["leader", "characters", "stage", "hand", "life", "trash", "deck"]
+        .iter()
+        .all(|z| cards(a, seat, z).into_iter().map(key).collect::<Vec<_>>() == cards(b, seat, z).into_iter().map(key).collect::<Vec<_>>())
+        && ["don_active", "don_rested", "don_deck"].iter().all(|k| a["players"][seat][k] == b["players"][seat][k])
+}
+
+/// Whether the other seat has the same Leader, Characters, Stage, Life and trash in both tables, face up or down as they
+/// were. What its Refresh and draw change is `same_other_seat`'s.
+fn same_board_of(a: &Value, b: &Value, seat: usize) -> bool {
+    let key = |c: &Value| (c["uid"].as_i64(), c["id"].clone(), c["face_up"].clone());
+    ["leader", "characters", "stage", "life", "trash"]
+        .iter()
+        .all(|z| cards(a, seat, z).into_iter().map(key).collect::<Vec<_>>() == cards(b, seat, z).into_iter().map(key).collect::<Vec<_>>())
+}
+
+/// What `d049` reads before the decisions after the effect: the uid of the card whose question this is.
+fn d049_asked(ctx: &MatchCtx) -> Option<i64> {
+    let t = ctx.recorded_table;
+    if !matches!(ctx.site, Site::RecordedOnly) || ctx.engine_effect.is_some() {
+        return None;
+    }
+    let (Some(uid), Some(0)) = (t["effect"]["card"].as_i64(), t["effect"]["step"].as_u64()) else { return None };
+    if t["effect"]["targets"].as_array().is_none_or(|x| !x.is_empty()) {
+        return None;
+    }
+    let (seat, _, card) = find_card(t, uid, &FIELD)?;
+    let options = &mv(ctx).actions;
+    let only_asking = options.len() == 2 && options.iter().all(|a| is_button(a, "Cancel") || is_button(a, "UseV3OnPlay"));
+    let needs: Vec<usize> = actions_of(ctx.db, card["id"].as_str()?)
+        .iter()
+        .filter(|a| a.steps.first().is_some_and(|s| s.details.confirm_action && s.effect.flip_top_life_up > 0))
+        .map(|a| usize::from(a.steps[0].effect.flip_top_life_up))
+        .collect();
+    let turn = t["turn"].as_i64();
+    let had_enough = |need: usize| {
+        ctx.rec.moves[..ctx.index]
+            .iter()
+            .rev()
+            .take(8)
+            .map(|m| normalize(&m.state, ctx.rec.version))
+            .any(|before| before["turn"].as_i64() == turn && top_facedown(&before, seat) >= need)
+    };
+    (only_asking && actor_of(t) == seat && !needs.is_empty() && needs.iter().all(|&need| top_facedown(t, seat) < need && had_enough(need)))
+        .then_some(uid)
 }
 
 /// D060 to D063 are applied inside an old-format span, by `old_format`, which counts each use. No
@@ -2288,14 +2445,14 @@ pub fn without_battle_boosts(engine: &Value, boosts: &[(Uid, i32)]) -> Value {
 // that is already saved, and D020 that second replacement carried out
 
 /// How many recorded decisions from this one run the effect of `saver`.
-fn prompt_span(ctx: &MatchCtx, saver: i64) -> usize {
+pub(crate) fn prompt_span(ctx: &MatchCtx, saver: i64) -> usize {
     ctx.rec.moves[ctx.index..]
         .iter()
         .take_while(|m| m.state["effect"]["card"].as_i64() == Some(saver))
         .count()
 }
 
-fn chosen_of(m: &crate::load::RecordedMove) -> Option<&Value> {
+pub(crate) fn chosen_of(m: &crate::load::RecordedMove) -> Option<&Value> {
     m.actions.get(m.chosen)
 }
 

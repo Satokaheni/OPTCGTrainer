@@ -148,10 +148,15 @@ fn an_ability_that_rests_its_card_is_listed_while_the_card_cannot_be_rested() {
 
 /// Run 8 game 93 at 60: ST29-008 Nami turns the top Life card face up, and the sim asks which of two Namis goes
 /// first with the top card already face up. The table lists the Life cards bottom first (D039).
+///
+/// Since rec-fix 8 the game no longer gets there: at 59 the sim's ST38-013 Mr.5 (Gem) K.O.s the Nami (its data lacks "and
+/// your opponent has 2 or more Characters with a base cost of 4 or more"; the opponent has none), which the print forbids,
+/// so the game stops at 59 as left the rules (D069). The Nami case of D039 is held by the unit test
+/// `d039_wave7_also_skips_the_order_question_of_laboon_with_too_few_active_cards_and_nami_with_the_top_card_up`
+/// (`crates/conform/tests/differences.rs`).
 #[test]
 fn nami_with_the_top_life_card_face_up_is_not_in_the_order_question() {
-    let r = replays("rec7-nami-8-93.json.gz", None);
-    assert_eq!(used(&r, "D039"), 1, "{:?}", r.excused);
+    replays("rec7-nami-8-93.json.gz", Some((59, "D069")));
 }
 
 /// Run 2 game 270 at 253: after the defender's effect the sim shows the attacker the Block Step's button for a frame

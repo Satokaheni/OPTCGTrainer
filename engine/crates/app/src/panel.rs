@@ -68,8 +68,25 @@ pub(crate) fn hidden_lists() -> impl Bundle {
 /// A thin vertical scrollbar for `target`. `hide_idle_scrollbars` hides it while nothing
 /// overflows.
 pub(crate) fn scrollbar(target: Entity) -> impl Bundle {
+    bar(target, Display::Flex)
+}
+
+/// Marks a scrollbar that gives its room back while idle: `hide_idle_scrollbars` takes it out of the
+/// layout (`Display::None`) instead of only hiding it.
+#[derive(Component)]
+pub(crate) struct GivesRoomBack;
+
+/// A scrollbar for `target` that takes no room while nothing overflows. It starts out of the layout,
+/// so the first layout measures the area at its full width: the bar comes only if the content
+/// overflows there, and the narrower area it then has overflows still, so it doesn't flip back.
+pub(crate) fn scrollbar_giving_room_back(target: Entity) -> impl Bundle {
+    (bar(target, Display::None), GivesRoomBack)
+}
+
+fn bar(target: Entity, display: Display) -> impl Bundle {
     (
         Node {
+            display,
             width: px(6),
             flex_shrink: 0.0,
             ..default()
@@ -129,13 +146,20 @@ pub(crate) fn remember_scroll<L: KeepsScroll>(
 /// After layout: a scrollbar shows only while its area overflows. Otherwise its thumb would fill
 /// the whole track and look like a stray line.
 pub(crate) fn hide_idle_scrollbars(
-    mut bars: Query<(&Scrollbar, &mut Visibility)>,
+    mut bars: Query<(&Scrollbar, &mut Visibility, &mut Node, Has<GivesRoomBack>)>,
     areas: Query<&ComputedNode>,
 ) {
-    for (bar, mut visibility) in &mut bars {
+    for (bar, mut visibility, mut node, gives_room) in &mut bars {
         let overflows = areas
             .get(bar.target)
             .is_ok_and(|n| n.content_size().y > n.size().y + 1.0);
+        if gives_room {
+            let want = if overflows { Display::Flex } else { Display::None };
+            if node.display != want {
+                node.display = want;
+            }
+            continue;
+        }
         let want = if overflows {
             Visibility::Inherited
         } else {

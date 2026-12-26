@@ -86,3 +86,10 @@
 {"id": "OP05-089", "data": "252e7af00bd46473", "set": [{"at": "0.steps.1.target.0.CostOrMore", "to": 1, "words": "black Character card with a cost of 1"}], "source": "card text 1.46b"}
 {"id": "OP06-111", "data": "b3bfc172d9fd9169", "set": [{"at": "0.steps.0.target.0.CostOrMore", "to": 1, "words": "1 Stage with a cost of 1"}], "source": "card text 1.46b"}
 {"id": "P-115", "data": "8aa2f39bb7161f60", "set": [{"at": "1.steps.1.target.0.OnlyColors", "to": [5], "words": "Play up to 1 yellow Character card with 5000 power or less and a [Trigger] from your hand."}], "source": "card text 1.46b"}
+{"id": "EB05-048", "data": "e2177576714287b3", "set": [{"at": "1.steps.1.details.FullTargetsRequired", "to": [0], "words": "Your Leader gains +3000 power during this battle."}], "source": "card text 1.46b"}
+{"id": "OP10-048", "data": "3ac55b851d5d4061", "set": [{"at": "0.steps.1.effect.SendToDeckBottom", "to": false, "words": "to the owner's hand"}, {"at": "0.steps.1.effect.SendToHand", "to": true, "words": "to the owner's hand"}], "source": "card text 1.46b"}
+{"id": "OP10-118", "data": "3e97d49171881c3b", "set": [{"at": "0.proc.OnlyOppActions", "to": true, "words": "cannot be K.O.'d by your opponent's effects"}], "source": "card text 1.46b"}
+{"id": "OP12-117", "data": "54c3fedfa2e5761f", "set": [{"at": "1.steps.1.details.FullTargetsRequired", "to": [0], "words": "Your Leader gains +3000 power during this battle."}], "source": "card text 1.46b"}
+{"id": "OP15-095", "data": "002f6213365333e0", "set": [{"at": "0.steps.2.target.0.Leader", "to": true, "words": "type Leader or Character cards gains +3000 power during this turn"}], "source": "card text 1.46b"}
+{"id": "ST38-013", "data": "6c101916ec16545b", "set": [{"at": "0.proc.ByTextOppTwoBaseCostOrMore", "to": 4, "words": "your opponent has 2 or more Characters with a base cost of 4 or more"}], "source": "card text 1.46b"}
+{"id": "EB05-048", "data": "15dd8e7ec0625d6c", "set": [{"at": "1.steps.1.details.FullTargetsRequired", "to": [0], "words": "Your Leader gains +3000 power during this battle."}], "source": "card text 1.46b"}

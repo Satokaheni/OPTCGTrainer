@@ -94,6 +94,7 @@ impl Plugin for BoardPlugin {
                 crate::arrow::place_arrows,
                 crate::replay::place_bar,
                 crate::card_grid::fit_labels,
+                panel::hide_idle_scrollbars,
             )
                 .after(UiSystems::Layout),
         )
@@ -149,7 +150,7 @@ impl Plugin for UiPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (panel::follow_log, panel::hide_idle_scrollbars).after(UiSystems::Layout),
+                panel::follow_log.after(UiSystems::Layout),
             );
     }
 }

@@ -1,8 +1,26 @@
 # Your decks on the board: what works, what needs you
 
-Written 2026-12-20, ninth update on 2026-12-25, early morning. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update9.tgz`, the older ones in `.engine-before-update8.tgz` and before.
+Written 2026-12-20, tenth update on 2026-12-26, early morning. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update10.tgz`, the older ones in `.engine-before-update9.tgz` and before.
 
 ## What's new
+
+**In the tenth update (2026-12-26):**
+- **1,381 cards with effects,** 59 more. They come from the 2,400 sim games you allowed on 2026-12-25, which were aimed at 82 cards. 59 of the 82 are unlocked. Every one was read against its printed card and the official answers first.
+- **23 of the 82 are still locked:** they were used, but in fewer than the 3 games a card needs, or one of their abilities never went off. Among them are Hedgehog Stinger (EB05-048), Sai (OP10-048) and Luffy (OP10-118).
+- **Four cards now play as printed, as you asked before they unlock:**
+  - **Mr.5(Gem) (ST38-013)** K.O.s only when your opponent has 2 or more Characters with a base cost of 4 or more. He is unlocked.
+  - **Gum-Gum Storm (OP15-095)** can give its +3000 to a {Straw Hat Crew} Leader too. It is unlocked.
+  - **Sai (OP10-048)** returns the Character to its owner's hand, not to the bottom of the deck. Still locked: the sim sends it to the deck, so every game with his effect stops there.
+  - **Luffy (OP10-118)** is protected only from your opponent's effects, as Thatch is. Still locked: 2 of the 3 games he needs.
+- **Hedgehog Stinger (EB05-048) and Slam Gibson (OP12-117), [Counter]:** the +3000 must go to your Leader, as printed. There is no "Done choosing" any more. Slam Gibson is unlocked.
+- **Hedgehog Stinger's [Main], as you ruled on 2026-12-25:** it stops only the Characters that are cost 0 at the moment it's played (D085).
+- **Where the sim asks Mr.5's K.O. though the print gives none:** in 29 games the player picked nothing and the table stayed as our engine has it, so those games count on (D086, provisional). The other games with that question count only up to it.
+- **Engine repair:** after Zoro (OP09-076) returned one DON!!, the board showed the last DON!! of that kind as already chosen, so you couldn't return it. Fixed.
+- **Board repairs:**
+  - A question with 4 buttons (for example, choosing which of four [End of Your Turn] effects goes first) hid the last one. The buttons now have a scrollbar beside them, shown only when they don't fit.
+  - "Play a card from your hand or trash" (Koala ST35-004): when the fitting card was in your hand, the Play button did nothing. It plays now.
+- **Three sim games our replay test couldn't explain** are explained. In each one, our engine follows the print and the official answers (D044 and D049 widened, and one wrong check of ours on Limejuice). D049 rests on one game, so it is marked provisional.
+- **Checked before it went in:** every test (2,087 engine, 471 board, 50 and 180 Python). All 9,826 recorded sim games and 2,074 older ones (two older sim versions and the 24 human games), with nothing unexplained. 3,000 games checked for a hidden card being shown. 1,200 random games (600 with the 59 new cards, 600 with the 64 Events that can warn), with nothing stuck. 800 whole games played by clicks on the page, with the new list and the old one, with nothing stuck. Your 8 saved games and 150 older saves. A redraw still takes 2 to 4 ms on your Mac (a smooth screen needs under 33).
 
 **In the ninth update (2026-12-25):**
 - **1,322 cards with effects,** 170 more. These come from the 2,400 sim games you allowed, together with the games we already had.
@@ -182,10 +200,15 @@ X Calibur (OP11-020) plays exactly as printed. Only our text file held the words
 ## What nobody could check for you
 
 - A game with a real mouse, on the new page too. Everything was tested by programs and looked at in pictures.
+- Gum-Gum Storm (OP15-095) giving its +3000 to a {Straw Hat Crew} Leader: no sim game had such a Leader, so only the engine's tests show it.
 - Quitting with Cmd+Q while a deck has unsaved changes. A crash was tested, and a closed window should behave the same.
 - On the board, a Character that gained [Banish] or [Double Attack] has no sign for it. Only Blocker has one. Do you want signs for those too?
 
 ## What comes next
 
-- **The cards still locked** (44 of wave 7's 131, and the Standard cards that are built but not proven): the ones no game can reach stay locked for now, as you said. More sim games need your word.
+- **The board's next round, from your answers of 2026-12-25:**
+  - The question "which effect goes first" shows one picture of each waiting card instead of buttons. Pointing at a picture lights that card on the table.
+  - A "hand or trash" window shows the fitting cards of your hand too, each marked Hand or Trash.
+  - When the board redraws, a scrolled list of buttons jumps back to the top, and its scrollbar can vanish for one frame. This happens only with 4 or more buttons. It is fixed with the same round.
+- **The cards still locked** (23 of the 82 the last sim games aimed at, and the Standard cards that are built but not proven): the ones no game can reach stay locked for now, as you said. More sim games need your word.
 - **Your alternate card pictures,** one per card, Leaders included, come after the cards.

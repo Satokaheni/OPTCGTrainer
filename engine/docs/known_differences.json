@@ -714,9 +714,10 @@
       "OP11-025",
       "OP15-059",
       "OP18-031",
-      "OP05-082"
+      "OP05-082",
+      "OP05-099"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3779, CardLogicScript 411; reports/wave4-check.md 1.1",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-3-1-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3779, CardLogicScript 411; reports/wave4-check.md 1.1; second recording (a prompt): reports/rec-fix8.md part A (run 2 game 164)",
     "date": "2026-12-20",
     "status": "provisional"
   },
@@ -790,7 +791,7 @@
       "OP13-114",
       "ST20-001"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-5 and 8-3-1-3; official Q&A OP08-058 (OP08.txt:89) and P-106 (P.txt:193); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:2944, 12559; reports/wave5-check.md 1.6",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 8-1-3-4-5 and 8-3-1-3; official Q&A OP08-058 (OP08.txt:89) and P-106 (P.txt:193); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:2944, 12559; reports/wave5-check.md 1.6; first recording: reports/rec-fix8.md part A (run 1 game 150, decisions 28 and 166)",
     "date": "2026-12-21",
     "status": "provisional"
   },
@@ -1033,7 +1034,9 @@
       "OP11-019",
       "OP09-014",
       "OP06-103",
-      "P-115"
+      "P-115",
+      "EB05-048",
+      "OP12-117"
     ],
     "source": "Zach, 2026-12-21: these cards follow their printed text. The order of sources in docs/differences.md: the printed card (data/card_text_checks.jsonl, data/card_text_1.46b.jsonl) before the sim; the sim's data from data/1.46b/cards.jsonl; engine/cards/by-text.jsonl",
     "date": "2026-12-21",
@@ -1057,7 +1060,10 @@
       "OP08-086",
       "P-065",
       "OP17-066",
-      "OP06-090"
+      "OP06-090",
+      "ST38-013",
+      "OP10-048",
+      "OP10-118"
     ],
     "source": "Zach, 2026-12-21: these cards follow their printed text. The order of sources in docs/differences.md: the printed card (data/card_text_1.46b.jsonl, data/card_text_checks.jsonl) before the sim; Comprehensive Rules v1.2.1, CR 8-4-1-3 and 8-3-3 for a condition after the price; engine/cards/by-text.jsonl",
     "date": "2026-12-21",
@@ -1186,7 +1192,8 @@
       "EB03-056",
       "ST14-014",
       "OP05-089",
-      "OP06-111"
+      "OP06-111",
+      "OP15-095"
     ],
     "source": "Zach, 2026-12-21: these cards follow their printed text (the order of sources in docs/differences.md); data/card_text_checks.jsonl, data/card_text_1.46b.jsonl; the official Q&A for OP03-054 and OP10-058; reports/bytext2-list.md; engine/cards/by-text.jsonl",
     "date": "2026-12-23",
@@ -1322,5 +1329,27 @@
     "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-2-1-2 (as an instruction, K.O. places the Character in its owner's trash) and 2-8-3 (text is carried out in order), so a Character the effect already K.O.'d can't be chosen by its later step; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs 14815 (ResolvePendingKOs) and 14891 (ResolveAction), where the K.O.'d card stays on the field until the effect ends; recorded games old 3386 at 77 and rec6 run 2 game 72 at 66; reports/ko-timing-fix2.md; confirmed by Zach on 2026-12-25 (\"That ruling is correct it should be a character still on the board or the leader who gets the +4000\")",
     "date": "2026-12-25",
     "status": "approved"
+  },
+  {
+    "id": "D085",
+    "kind": "reading",
+    "title": "EB05-048 Hedgehog Stinger stops the Blockers that are at cost 0 when the Event resolves, and no others",
+    "cards": [
+      "EB05-048"
+    ],
+    "source": "Zach's ruling of 2026-12-25 (asked whether \"All of your opponent's Characters with a cost of 0 cannot activate [Blocker] during this turn\" reaches a Character whose cost becomes 0 later in the turn: \"No it's only cards that are cost 0 at the moment it's played\"); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs (AutoAllMatchingTargets with LoseBlocker: the targets are taken once, when the step runs); tests in crates/core/src/effects/by_text_tests.rs (eb05_048_*)",
+    "date": "2026-12-25",
+    "status": "approved"
+  },
+  {
+    "id": "D086",
+    "kind": "rule_fix",
+    "title": "ST38-013 Mr.5(Gem): the sim's K.O. question where the print gives none, left with nothing picked",
+    "cards": [
+      "ST38-013"
+    ],
+    "source": "Printed card text of ST38-013 (\"If your Leader's type includes \\\"Baroque Works\\\" and your opponent has 2 or more Characters with a base cost of 4 or more, K.O. up to 1 of your opponent's Characters with a cost of 5 or less\"), CR 4-9-2 (the base cost is the printed cost), CR 4-10-1 (a following clause can't be resolved when the preceding \"if\" clause can't); D069 (the sim's data lacks the second condition); sim behaviour from the 9,826 recorded games of 1.46b: 54 of the 119 games D069 stops had the player press Select with no target; reports/rec-fix8.md fix round 4 (M4); reports/rec-fix8-review.md M4",
+    "date": "2026-12-25",
+    "status": "provisional"
   }
 ]
