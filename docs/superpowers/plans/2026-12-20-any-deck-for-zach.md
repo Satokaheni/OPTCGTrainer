@@ -1,8 +1,32 @@
 # Your decks on the board: what works, what needs you
 
-Written 2026-12-20, tenth update on 2026-12-26, early morning. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update10.tgz`, the older ones in `.engine-before-update9.tgz` and before.
+Written 2026-12-20, eleventh update on 2026-12-27. It is in your app now: start it with `engine/play.sh`, as always. Your saved games still open and replay. The code from before this update is kept beside this page in `.engine-before-update11.tgz`, the older ones in `.engine-before-update10.tgz` and before.
 
 ## What's new
+
+**In the eleventh update (2026-12-27):**
+- **1,410 cards with effects,** 29 more. They come from the 1,500 sim games you allowed on 2026-12-26, aimed at 43 cards: the 23 the tenth update left locked and the ones this update builds. 28 of the 43 are unlocked, and Onigashima Island (ST04-017) reached its third game as well. Every one was read against its printed card and the official answers first.
+- **The Luffy and Robin decks play in full** (`decks/luffy_rg.txt` and `decks/robin_gy.txt`, 17 of 17 cards each). New among them: Luffy (OP13-001), Nami (OP14-031), Kin'emon (ST32-001) and Vander Decken IX (OP06-033); Robin (EB05-010 and EB03-055), Gloriosa (EB05-052), Nami (EB05-055), Rayleigh (OP14-108) and Marshall.D.Teach (OP16-119).
+- **15 of the 43 are still locked.** None failed a game: each needs more games, or one of its steps never acted. Among them are Hedgehog Stinger (EB05-048), Luffy (OP10-118) and Sai (OP10-048). The sim sends Sai's Character to the deck, not to the hand as printed, so every game with his effect stops there.
+- **Silvers Rayleigh (OP13-066), as you ruled on 2026-12-26:** the DON!! comes at the end of the turn, active. He is unlocked.
+- **Ratchet (OP06-014) plays by his print:** {FILM} cards only.
+- **A [Trigger] revealed by effect damage, as you ruled on 2026-12-26** ("It should happen like the sim does"):
+  - The Life card goes to your hand, and the effect that dealt the damage finishes.
+  - Then you're asked about the [Trigger]. If other effects are waiting, you choose the order; the [Trigger] doesn't jump ahead.
+  - The tray says "Life card now in your hand".
+  - Damage in battle is unchanged: you're asked at once, with the card still in your Life.
+- **The AI's lines never name a card you can't see.** Two leaks are fixed:
+  - When the AI answered its own [Trigger], your log named its Life card. This was on the battle path too, since before this update.
+  - When the AI ordered its waiting questions, the line named the card in its hand. It now reads "Bot: Resolve the [Trigger] question of a card in its hand first".
+- **An effect's price is judged when it goes off, not while it waits** (rule 8-4-1, and the official answer for OP06-086). For example, if Kuzan's [On Play] goes first, it can pay Sakazuki's "DON!! −1". Before, the engine refused Sakazuki's effect as soon as it was queued.
+- **Gloriosa (EB05-052) follows the rules on effect damage** (rules 8-1-3-4-1 and 8-1-3-4-3). Where the sim does otherwise, the replay test allows for it, marked provisional.
+- **Engine repair:** with a Leader that watches for K.O.s (Robin EB05-010, or OP18-041), the engine kept the attacker after the battle had ended. 129 of the new games showed it. Fixed.
+- **Board:** "Play a card from your hand or trash" now shows the fitting cards of your hand too, each marked Hand or Trash, as you chose ("Show them too"). The line under the title names both places. A window that offers only one place looks as before.
+- **Checked before it went in:**
+  - Every test: 2,217 engine, 461 board, 50 Python.
+  - All 11,326 recorded sim games of the current version (the 1,500 new ones included) and 2,074 older ones (two older sim versions and the 24 human games), with nothing unexplained.
+  - 600 random games and 400 whole games played by clicks on the page, with nothing stuck. 450 games with the Luffy and Robin decks, with every table check kept.
+  - Your 8 saved games. A redraw still takes 2 to 4 ms on your Mac (a smooth screen needs under 33).
 
 **In the tenth update (2026-12-26):**
 - **1,381 cards with effects,** 59 more. They come from the 2,400 sim games you allowed on 2026-12-25, which were aimed at 82 cards. 59 of the 82 are unlocked. Every one was read against its printed card and the official answers first.
@@ -194,6 +218,11 @@ X Calibur (OP11-020) plays exactly as printed. Only our text file held the words
 
 ## Known, not fixed yet
 
+- **Four questions wait for you** (sent through the ai training session). Until you answer, the engine stays as it is:
+  - A Life card from effect damage leaves your hand before its [Trigger] question comes. The engine skips the question; the sim still asks. My pick: skip.
+  - Whether an effect's condition is checked when it goes off or when it starts waiting. The engine and the sim check when it starts waiting; the rules say when it goes off. For a later update.
+  - A [Trigger] whose price can't be paid. The sim offers it, and so does the engine; the rules say it can't be used. My pick: don't offer it.
+  - Two rare moments no recorded game shows: an order question between a [Trigger]'s use and its first step (the sim's card is still in the hand, ours is in no place), and, with the sim's "skip [Trigger]" setting off, the sim asks about Life cards that have no [Trigger] (ours asks nothing).
 - **The page's memory grows by about 10 MB for each new game** you play in one sitting (Play again), so 100 games would add about 1 GB. Closing the app frees it. The cause isn't found yet.
 - **Small slips in the words we show** (the cards play right): Kalgara (OP08-098) and Jewelry Bonney (EB05-001) say "1" where the card says "up to 1"; Issho (OP14-021) says "Character or Stages"; Spandine (EB01-043) lists four types where the card says "a type including CP"; Namule says "the owner's deck" for your own deck; Fire Fist (OP05-019, OP15-020) says "1 of your Leaders"; Curly Dadan (OP02-005) still says "a cost of 1 or less" where the card says "a cost of 1"; Miyagi (OP08-031) says "your rested {Minks} Characters" where the card says "your {Minks} Characters". They come with the next round of cards.
 
@@ -206,9 +235,8 @@ X Calibur (OP11-020) plays exactly as printed. Only our text file held the words
 
 ## What comes next
 
-- **The board's next round, from your answers of 2026-12-25:**
+- **The board's next round, from your answers of 2026-12-25** (the hand-or-trash window is done):
   - The question "which effect goes first" shows one picture of each waiting card instead of buttons. Pointing at a picture lights that card on the table.
-  - A "hand or trash" window shows the fitting cards of your hand too, each marked Hand or Trash.
   - When the board redraws, a scrolled list of buttons jumps back to the top, and its scrollbar can vanish for one frame. This happens only with 4 or more buttons. It is fixed with the same round.
-- **The cards still locked** (23 of the 82 the last sim games aimed at, and the Standard cards that are built but not proven): the ones no game can reach stay locked for now, as you said. More sim games need your word.
+- **The cards still locked** (15 of the 43 the last sim games aimed at, and the cards that are built but not proven): the ones no game can reach stay locked for now, as you said. More sim games need your word.
 - **Your alternate card pictures,** one per card, Leaders included, come after the cards.

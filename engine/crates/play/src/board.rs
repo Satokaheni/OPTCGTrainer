@@ -406,7 +406,10 @@ fn tray(
     on_table: &[Uid],
 ) -> Option<Tray> {
     if let Some(card) = view.trigger {
-        let title = if boxes.game.trigger_question().is_some() {
+        let title = if boxes.game.trigger_chance().is_some() {
+            // After effect damage the card is in the hand by then (review M6).
+            "Life card now in your hand: use its [Trigger]?"
+        } else if boxes.game.trigger_question().is_some() {
             "Life card: use its [Trigger]?"
         } else {
             "Life card: [Trigger] resolving"

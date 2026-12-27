@@ -279,6 +279,19 @@ pub(crate) fn card(
     spawn_card(p, b, size, d, click, None, None)
 }
 
+/// One card box of the pop-up window, with `tag` in words at its top left: where it comes from,
+/// in a window that offers cards of two zones.
+pub(crate) fn card_tagged(
+    p: &mut ChildSpawnerCommands,
+    b: &CardBox,
+    size: Size,
+    d: &mut Draw,
+    click: Click,
+    tag: Option<&str>,
+) -> Entity {
+    spawn_card(p, b, size, d, click, tag, None)
+}
+
 /// Where a hand card lies in its row: the width of its strip, which the next card covers the rest
 /// of, how far it leans and how far it sinks.
 #[derive(Clone, Copy)]
@@ -842,7 +855,10 @@ fn plain_face(e: &mut ChildSpawnerCommands, b: &CardBox, stripe: Color) {
 /// stay clear of the symbols and show on a fanned hand card. The counter only counts from the
 /// hand, so other boxes don't show it. A chip wraps to the box's width.
 fn chips(e: &mut ChildSpawnerCommands, b: &CardBox, size: Size, tag: Option<&str>, share: f32, compact: bool) {
+    // A window's zone mark is its own chip at the foot; a hand card's tag stays at the top.
+    let zone_mark = tag.filter(|_| size == Size::PopUp);
     let tags: Vec<&str> = tag
+        .filter(|_| size != Size::PopUp)
         .into_iter()
         .chain(b.sick.then_some("just played"))
         .collect();
@@ -881,12 +897,28 @@ fn chips(e: &mut ChildSpawnerCommands, b: &CardBox, size: Size, tag: Option<&str
                 chip(top, tag, style::TEXT, share, false);
             }
         });
-        o.spawn(column()).with_children(|bottom| {
-            if let Some(counter) = &counter {
-                chip(bottom, counter, style::DON, share, compact);
-            }
-            if fighter {
-                chip(bottom, &if compact { thousands(b.power) } else { b.power.to_string() }, style::TEXT, share, compact);
+        // A window's zone mark sits at the bottom right, clear of the printed cost at the top left and the
+        // printed power at the top right.
+        o.spawn((
+            Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::FlexEnd,
+                column_gap: px(2),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|row| {
+            row.spawn(column()).with_children(|bottom| {
+                if let Some(counter) = &counter {
+                    chip(bottom, counter, style::DON, share, compact);
+                }
+                if fighter {
+                    chip(bottom, &if compact { thousands(b.power) } else { b.power.to_string() }, style::TEXT, share, compact);
+                }
+            });
+            if let Some(mark) = zone_mark {
+                chip(row, mark, style::TEXT, share, false);
             }
         });
     });

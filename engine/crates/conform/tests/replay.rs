@@ -621,11 +621,16 @@ fn panic_in_engine_is_caught_per_game() {
 fn a_deck_the_engine_refuses_is_a_failure_unless_development_allows_it() {
     let mut game = saved(1000000);
     game.decks = ["luffy_rg".to_owned(), "rocks".to_owned()];
-    // luffy_rg is refused by the card data itself, whatever the engine supports.
-    let deck = load_deck(&optcg_cards::repo_path("decks/luffy_rg.txt"), &db()).expect("deck loads");
-    let missing = optcg_cards::check_pieces(&deck, &db()).expect_err("E1 does not cover this deck");
+    // Luffy's list with a card whose piece isn't built (EB01-014 Sanji, `Passive1KPerXRestedDon`, for OP10-040): wave 8a
+    // built every piece of the list itself.
+    let decks = temp_dir("refused-deck");
+    let luffy = std::fs::read_to_string(optcg_cards::repo_path("decks/luffy_rg.txt")).expect("luffy_rg");
+    std::fs::write(decks.join("luffy_rg.txt"), luffy.replace("1xOP10-040", "1xEB01-014")).expect("a scratch deck");
+    std::fs::copy(optcg_cards::repo_path("decks/rocks.txt"), decks.join("rocks.txt")).expect("rocks");
+    let deck = load_deck(&decks.join("luffy_rg.txt"), &db()).expect("deck loads");
+    let missing = optcg_cards::check_pieces(&deck, &db()).expect_err("a card of the deck lacks a piece");
 
-    let strict = replay(db(), &game, &diffs(), &ReplayOptions::default());
+    let strict = replay(db(), &game, &diffs(), &ReplayOptions { decks_dir: decks.clone(), ..ReplayOptions::default() });
     let f = strict.failure.expect("refused");
     assert_eq!(f.what, MismatchKind::Unsupported);
     assert_eq!(strict.decisions, 0, "nothing was played");
@@ -634,7 +639,7 @@ fn a_deck_the_engine_refuses_is_a_failure_unless_development_allows_it() {
     }
     assert!(!strict.unsupported.is_empty());
 
-    let lenient = replay(db(), &game, &diffs(), &opts());
+    let lenient = replay(db(), &game, &diffs(), &ReplayOptions { decks_dir: decks, ..opts() });
     assert!(
         lenient
             .failure

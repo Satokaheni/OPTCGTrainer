@@ -24,17 +24,20 @@ impl Game {
         let mut deal = Rng::new(seed ^ DEAL);
         let mut to: Vec<Uid> = self.cards.iter().map(|c| c.uid).collect();
         // At a Trigger prompt the phase says the hit Life card has a [Trigger], so a seat that
-        // can't see it gets one there.
-        let trigger_place = match self.step {
-            Step::LifeTrigger { card, .. } if !self.card(card).known[seat.index()].identity => {
-                Some(card)
-            }
-            _ => None,
+        // can't see it gets one there. So does a card in the hand whose [Trigger] question waits or is
+        // asked after effect damage: the question tells that much and no more.
+        let mut trigger_places: Vec<Uid> = match self.step {
+            Step::LifeTrigger { card, .. } => vec![card],
+            _ => Vec::new(),
         };
+        trigger_places.extend(self.chance_cards());
+        trigger_places.retain(|&card| !self.card(card).known[seat.index()].identity);
         // A card whose effect is resolving or waiting stays where it is: the effect names its card
         // by place, so a card that moved to a secret area (OP08-094 puts itself at the bottom of its
-        // deck with the others it takes from the trash) must not be traded for another card.
-        let fixed = self.effect_sources();
+        // deck with the others it takes from the trash) must not be traded for another card. A
+        // question's card is dealt as above instead.
+        let mut fixed = self.effect_sources();
+        fixed.retain(|u| !trigger_places.contains(u));
         for owner in Seat::BOTH {
             let unknown = |c: &CardState| {
                 c.owner == owner && !c.known[seat.index()].identity && !fixed.contains(&c.uid)
@@ -57,13 +60,13 @@ impl Game {
                 places.len(),
                 "{owner:?} has a card unknown to {seat:?} in an open area"
             );
-            if let Some(card) = trigger_place.filter(|&c| self.card(c).owner == owner) {
+            for &card in trigger_places.iter().filter(|&&c| self.card(c).owner == owner) {
                 let triggers: Vec<usize> = (0..pool.len())
                     .filter(|&i| has_trigger(self, pool[i]))
                     .collect();
                 assert!(
                     !triggers.is_empty(),
-                    "the hit Life card itself has a [Trigger]"
+                    "the card asked about itself has a [Trigger]"
                 );
                 let pick = triggers[deal.below(triggers.len() as u32) as usize];
                 to[self.slot(card)] = pool.remove(pick);
@@ -95,6 +98,7 @@ impl Game {
         }
         let mut copy = self.clone();
         copy.relabel(&to);
+        copy.renumber_chances();
         copy.rng = Rng::new(seed ^ RESEED);
         copy.forget_picks(seat);
         copy

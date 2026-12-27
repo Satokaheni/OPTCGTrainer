@@ -558,6 +558,7 @@ fn simple_log_collapses_repeats() {
         kind: LogKind::Event,
         key: true,
         opens: false,
+        hidden: None,
     };
     let log = [line("A."), line("B."), line("B."), line("B."), line("A.")];
     let shown: Vec<String> = collapse_repeats(log.iter().collect())

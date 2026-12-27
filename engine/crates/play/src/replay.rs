@@ -12,7 +12,7 @@ use std::sync::Arc;
 use optcg_cards::{CardDb, CardIdx, DeckError, Unsupported};
 use optcg_core::save::{ReplayError, SavedGame};
 
-use crate::log::LogKind;
+use crate::log::{LogKind, LogLine};
 use crate::playtest::{CopiedFrom, Playtest, PlaytestError};
 use crate::rewordings::reworded;
 use crate::session::Session;
@@ -93,9 +93,9 @@ impl Replay {
                 if at_reveal_of(saved_log, at, shown) && !is_reveal_of(&line.text, shown) {
                     at = skip_flags(saved_log, at + 1);
                 }
-                let ok = saved_log
-                    .get(at)
-                    .is_some_and(|text| names.same(text, &line.text, line.kind) || old && only_a_name_apart(text, &line.text));
+                let ok = saved_log.get(at).is_some_and(|text| {
+                    names.same(text, &line.text, line.kind) || names.old_answer(text, line) || old && only_a_name_apart(text, &line.text)
+                });
                 if !ok && is_reveal_of(&line.text, shown) {
                     return true;
                 }
@@ -437,6 +437,22 @@ impl Printed {
     fn same(&self, saved: &str, replayed: &str, kind: LogKind) -> bool {
         same_line(saved, replayed, kind) || same_line(&self.apply(saved), &self.apply(replayed), kind)
     }
+
+    /// [`old_trigger_answer`], with the names of both sides also put under their printed forms.
+    fn old_answer(&self, saved: &str, line: &LogLine) -> bool {
+        let Some(hidden) = line.hidden.as_deref() else { return false };
+        old_trigger_answer(saved, &line.text, hidden) || old_trigger_answer(&self.apply(saved), &line.text, &self.apply(hidden))
+    }
+}
+
+/// A game saved on update 10 named the bot's [Trigger] card in its answer where Zach didn't know it (review C1 of wave
+/// 8a); today's line names no card. Exactly those two old lines, each against its own line of today, and only when the
+/// card it names is the one the bot really kept or used (`hidden`): a rewording rule can't drop a named card
+/// (`rewordings`), and nothing else may.
+fn old_trigger_answer(saved: &str, replayed: &str, hidden: &str) -> bool {
+    let names = |before: &str, after: &str| saved.strip_prefix(before).and_then(|rest| rest.strip_suffix(after)) == Some(hidden);
+    replayed == "Bot: Add the card to its hand" && names("Bot: Add ", " to its hand")
+        || replayed == "Bot: Activate the card's [Trigger]" && names("Bot: Activate the [Trigger] of ", "")
 }
 
 /// Whether the saved line is the one the replay made: the same words, a line of mine with the

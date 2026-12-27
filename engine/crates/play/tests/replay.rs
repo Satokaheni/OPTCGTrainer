@@ -893,3 +893,45 @@ fn an_old_game_replays_whole_when_only_a_hidden_card_is_named() {
     old.log[i] = "Your opponent trashed Gecko Moria.".to_owned();
     assert!(open(old).fits() < game.saved.choices.len());
 }
+
+/// Review M4 of wave 8a fix round 1 (taken over from the review of fix round 2, `rv_each_old_line_alone_and_never_shown`,
+/// with N3): a game saved on update 10 named the bot's hidden [Trigger] card in its answer ("Bot: Add X to its hand",
+/// "Bot: Activate the [Trigger] of X"); today's line names no card. Each old line stands for its own new line only, and
+/// only with the card the bot really kept or used: it replays, it never shows (the replay at the end and a game cut from
+/// it carry today's words), and the other old line in its place, or another card's name, stops the replay.
+#[test]
+fn each_old_line_alone_and_never_shown() {
+    let pairs = [
+        ("Bot: Add the card to its hand", "Bot: Add {} to its hand", "Bot: Activate the [Trigger] of {}"),
+        ("Bot: Activate the card's [Trigger]", "Bot: Activate the [Trigger] of {}", "Bot: Add {} to its hand"),
+    ];
+    for (new, old, cross) in pairs {
+        let (playtest, at, card) = (1..=200)
+            .find_map(|seed| {
+                let p = whole_game(Seat::P0, seed);
+                let at = p.log.iter().position(|l| l == new)?;
+                let card = open(p.clone()).at(p.saved.choices.len()).log()[at].hidden.clone()?;
+                Some((p, at, card))
+            })
+            .unwrap_or_else(|| panic!("a game with {new}"));
+        let moves = playtest.saved.choices.len();
+        let old = old.replace("{}", &card);
+        let mut saved = playtest.clone();
+        saved.log[at] = old.clone();
+        let replay = open(saved);
+        assert_eq!(replay.fits(), moves, "{old} stands for {new}");
+        let shown = texts(&replay.at(moves));
+        assert!(!shown.contains(&old), "the old line shows in the replay");
+        assert!(shown.iter().any(|l| l == new), "today's words show: {shown:?}");
+        let cut = Session::resume(common::db(), replay.cut(moves, 1, false)).expect("the cut resumes");
+        assert!(!texts(&cut).contains(&old), "the old line is carried into the copy");
+        let mut crossed = playtest.clone();
+        crossed.log[at] = cross.replace("{}", &card);
+        assert!(open(crossed).fits() < moves, "{cross} accepted for {new}");
+        // N3: another card's name in the old line stops the replay there.
+        let other = if card == "Marshall.D.Teach" { "Gordon" } else { "Marshall.D.Teach" };
+        let mut renamed = playtest.clone();
+        renamed.log[at] = old.replace(&card, other);
+        assert!(open(renamed).fits() < moves, "{other} accepted for {card}");
+    }
+}

@@ -328,6 +328,7 @@ fn a_step_it_cant_word_says_choose_and_shows_the_text() {
     let step = EffectStep {
         effect: Effect { trash_card: true, ..Effect::default() },
         target,
+        target_overrides: Vec::new(),
         exact: false,
         make_room: false,
         number: 1,

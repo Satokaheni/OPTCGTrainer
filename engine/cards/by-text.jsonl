@@ -93,3 +93,4 @@
 {"id": "OP15-095", "data": "002f6213365333e0", "set": [{"at": "0.steps.2.target.0.Leader", "to": true, "words": "type Leader or Character cards gains +3000 power during this turn"}], "source": "card text 1.46b"}
 {"id": "ST38-013", "data": "6c101916ec16545b", "set": [{"at": "0.proc.ByTextOppTwoBaseCostOrMore", "to": 4, "words": "your opponent has 2 or more Characters with a base cost of 4 or more"}], "source": "card text 1.46b"}
 {"id": "EB05-048", "data": "15dd8e7ec0625d6c", "set": [{"at": "1.steps.1.details.FullTargetsRequired", "to": [0], "words": "Your Leader gains +3000 power during this battle."}], "source": "card text 1.46b"}
+{"id": "OP06-014", "data": "6d55a0bc8bbb865f", "set": [{"at": "0.steps.0.target.0.OnlyCategories", "to": [31], "words": "{FILM} type cards from your hand"}], "source": "card text 1.46b"}

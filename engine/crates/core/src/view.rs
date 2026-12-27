@@ -91,7 +91,12 @@ impl Game {
                 {
                     Some(self.card(card).card)
                 }
-                _ => None,
+                // The question effect damage left, or its [Trigger] resolving.
+                _ => self
+                    .trigger_chance()
+                    .or_else(|| self.resolving_trigger())
+                    .filter(|&card| self.card(card).known[seat.index()].identity)
+                    .map(|card| self.card(card).card),
             },
         }
     }

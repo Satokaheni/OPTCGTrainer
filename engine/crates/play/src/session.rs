@@ -1004,6 +1004,25 @@ impl Session {
         self.bot.choose(&view, &self.game.decision().options)
     }
 
+    /// The bot's line where its label would name a [Trigger] card of its that I don't know, and that card. The label is
+    /// the bot's own: its answer to a [Trigger] question names the card it looks at (review C1), and its pick of an
+    /// effect damage's question at an order question names the card in its hand (review of fix round 3, C1).
+    fn bot_hidden_words(&self, action: &Action) -> Option<(String, Uid)> {
+        let unknown = |card: Uid| !self.game.card(card).known[self.me.index()].identity;
+        if let Some(card) = self.game.ordered_question(action) {
+            return unknown(card).then(|| ("Resolve the [Trigger] question of a card in its hand first".to_owned(), card));
+        }
+        let card = self.game.trigger_question().or(self.game.trigger_chance()).filter(|&c| unknown(c))?;
+        let words = match action {
+            Action::Button { kind: ButtonKind::NoTrigger, .. } => "Add the card to its hand",
+            // After effect damage the card is in the hand already (the sim's order).
+            Action::Button { kind: ButtonKind::NoTriggerOutOfOrder, .. } => "Keep the card in its hand",
+            Action::Button { kind: ButtonKind::Trigger | ButtonKind::TriggerOutOfOrder, .. } => "Activate the card's [Trigger]",
+            _ => return None,
+        };
+        Some((words.to_owned(), card))
+    }
+
     /// Applies option `index` and logs it: its choice line, then the events. Nothing changes
     /// when the game refuses.
     fn apply_move(&mut self, index: usize, mover: Mover) -> Result<(), Illegal> {
@@ -1023,6 +1042,7 @@ impl Session {
         });
         let asked = self.game.optional_use(self.me);
         let turn = self.game.turn();
+        let hidden_words = (mover == Mover::Bot).then(|| self.bot_hidden_words(&action)).flatten();
         let (kind, line, key) = match (mover, why) {
             (Mover::Me | Mover::MeOnly, Some(why)) => {
                 (LogKind::MyChoice, self.at_once_line(why), true)
@@ -1033,8 +1053,13 @@ impl Session {
                 format!("You: {label} (only choice)"),
                 false,
             ),
-            (Mover::Bot, _) => (LogKind::BotChoice, format!("Bot: {}", step::bot_side(&label)), false),
+            (Mover::Bot, _) => {
+                let words = hidden_words.as_ref().map_or_else(|| step::bot_side(&label), |(words, _)| words.clone());
+                (LogKind::BotChoice, format!("Bot: {words}"), false)
+            }
         };
+        // The card such a line leaves out, for a replay's check of an old line that named it.
+        let hidden = hidden_words.map(|(_, card)| self.game.db().def(self.game.card(card).card).name.clone());
         // The line of a price in DON!! is the result of each pick, "You returned 1 active DON!!
         // to your DON!! deck.": the choice before it says the same, so it has no line.
         let price_pick = matches!(action, Action::PickDon(_))
@@ -1060,6 +1085,9 @@ impl Session {
         }
         if !price_pick {
             self.push(kind, line, key, true);
+            if let Some(last) = self.log.last_mut() {
+                last.hidden = hidden;
+            }
         }
         // The first line of a price's DON!! is its result, which opens the move.
         self.log_events(&events, price_pick);
@@ -1093,7 +1121,7 @@ impl Session {
             self.playtest.opens.push(self.playtest.log.len());
         }
         self.playtest.log.push(text.clone());
-        self.log.push(LogLine { text, kind, key, opens });
+        self.log.push(LogLine { text, kind, key, opens, hidden: None });
     }
 
     /// The lines of what happened. The game's end has one line, the result `finish_if_over`
@@ -1458,6 +1486,7 @@ fn restore_log(replayed: Vec<LogLine>, saved: &[String]) -> Vec<LogLine> {
                 kind: LogKind::Flag,
                 key: true,
                 opens: false,
+                hidden: None,
             });
         } else if let Some(line) = replayed.next() {
             log.push(line);

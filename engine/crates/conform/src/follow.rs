@@ -26,7 +26,7 @@ use optcg_simfmt::{
 use serde_json::{Value, json};
 
 use crate::differences::{
-    Differences, EngineEffect, LeftOut, MatchCtx, Ordering, Site, TriggerTrash, d013_answer, note_trigger_trash,
+    Differences, EngineEffect, LeftOut, MatchCtx, Ordering, Site, TriggerTrash, d013_answer, d067_answer, note_trigger_trash,
     attackers_counter_window, block_window_leftover, counter_step_after_a_declined_prompt, dead_button,
     needs_recorded_order, order_click, order_question,
 };
@@ -1420,8 +1420,12 @@ impl Follow {
             }
             let legal = self.s.g.decision().options.clone();
             if let Some(id) = self.engine_only(i) {
-                // D013 orders the cards; every other entry of the engine's own question answers its only option.
-                let answer = if id == "D013" || legal.len() != 1 {
+                // D013 orders the cards, D067 adds the DON!!; every other entry of the engine's own question answers its
+                // only option.
+                let d067 = (id == "D067").then(|| d067_answer(&legal)).flatten();
+                let answer = if let Some(yes) = d067 {
+                    yes
+                } else if id == "D013" || legal.len() != 1 {
                     d013_answer(&legal, &normalize(&self.rec.moves[i].state, self.rec.version))
                 } else {
                     legal[0]
@@ -1556,10 +1560,12 @@ impl Follow {
         let source = (*a == FINALIZE)
             .then(|| self.engine_effect().map(|e| e.card_id))
             .flatten();
-        let asked = self.s.g.trigger_question();
+        // A [Trigger] used after a hit or after effect damage: the sim trashes it at its own first step, TrashSelf (D010).
+        let asked = self.s.g.trigger_question().or(self.s.g.trigger_chance());
         let s = &mut self.s;
         let events = s.g.apply(a)?;
-        note_trigger_trash(&mut s.trigger_trash, asked.filter(|_| matches!(a, Action::Button { kind: ButtonKind::Trigger, .. })), &events);
+        let used = matches!(a, Action::Button { kind: ButtonKind::Trigger | ButtonKind::TriggerOutOfOrder, .. });
+        note_trigger_trash(&mut s.trigger_trash, asked.filter(|_| used), &events);
         tested::note_move(&mut s.g, a, &events, &mut s.pending);
         let lines = log_lines_tracked(&s.g, &events, &mut s.seq, &mut s.memory);
         s.eng_tracker.feed(&lines);

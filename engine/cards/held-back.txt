@@ -29,7 +29,7 @@ EB03-026 it puts a hand card back in the deck face down: README, Hidden informat
 EB04-022 it puts a hand card back in the deck face down: README, Hidden information
 OP06-047 it puts a hand card back in the deck face down: README, Hidden information
 OP17-047 it puts a hand card back in the deck face down: README, Hidden information
-ST07-001 it puts a hand card back in the deck face down: README, Hidden information
+ST07-001 it puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
 OP10-058 its data doesn't say the Characters it reveals from the hand are revealed, and no setting can say it: a revealed Character that isn't played is never shown to the other player
 EB03-034 it puts a hand card face down on top of the deck: README, Hidden information
 OP07-053 it puts a hand card face down on top of the deck: README, Hidden information
@@ -50,3 +50,7 @@ OP05-059 the old data ties the return to a multicolored Leader, the text only th
 OP05-060 the old data can't take the Life card for nothing with 1 or 2 DON!!, the text can: text or data, waits for Zach
 EB01-030 it puts a hand card face down at the bottom of the deck, in the order the player picks: README, Hidden information
 OP08-050 it puts two hand cards face down on top of the deck or at the bottom of it: README, Hidden information
+OP06-106 it puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
+OP14-103 it puts a hand card face down on top of the Life cards with no reveal: README, Hidden information
+OP11-054 it puts two hand cards face down on top of the deck or at the bottom of it: README, Hidden information
+OP06-116 its data does more than its print and the official answer: the damage mode deals damage at any Life and adds the own Life card where the print needs the opponent at 1 Life; the correction needs details.OppLifeXOrMore, which isn't built: waits for Zach

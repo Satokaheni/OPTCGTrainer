@@ -266,6 +266,11 @@ pub const MATCHERS: &[(&str, Matcher)] = &[
     ("D068", crate::by_text::d068),
     ("D069", crate::by_text::d069),
     ("D086", crate::by_text::d086),
+    ("D087", d087),
+    ("D088", d088),
+    ("D089", d089),
+    ("D092", d092),
+    ("D093", d093),
     ("D075", d075),
     ("D076", d076),
     ("D077", d077),
@@ -969,9 +974,60 @@ fn d008(ctx: &MatchCtx) -> bool {
     if let Some(hand) = adjusted["players"][seat]["hand"].as_array_mut() {
         hand.push(in_hand.clone());
     }
-    // A passive that counts Life sees one card fewer in the sim.
+    // A passive that counts Life sees one card fewer in the sim, and one that counts the hand one card more.
     let engine_life = list(et, seat, "life").len();
+    let engine_hand = list(et, seat, "hand").len();
+    with_hand_passives(ctx, &mut adjusted, seat, engine_hand);
     with_life_gifts(ctx, &mut adjusted, seat, engine_life, engine_life - 1) && adjusted == *rt
+}
+
+/// A passive "if you have N or less cards in your hand" of `seat`'s field that gives power to `seat`'s Characters
+/// (`FieldPowerBuff`) is on at the engine's `hand` cards and off at the sim's one more (rec11 run 3 game 240 at 198:
+/// EB01-024 Hamlet's +1000 for {SMILE} Characters, 4 cards in the engine's hand and 5 in the sim's). Each Character
+/// loses only the buffs whose target covers it (its type and color, read from the card's data; a passive whose target
+/// asks anything else is left out), and only where the recorded power is the engine's less exactly that.
+fn with_hand_passives(ctx: &MatchCtx, adjusted: &mut Value, seat: usize, hand: usize) {
+    let leader = adjusted["players"][seat]["leader"]["id"].as_str().unwrap_or_default().to_owned();
+    let buffs: Vec<(optcg_cards::v3::Target, i64)> = FIELD
+        .iter()
+        .flat_map(|&zone| cards(adjusted, seat, zone))
+        .filter_map(|c| Some((c["id"].as_str()?.to_owned(), c["silenced"] == true)))
+        .flat_map(|(id, negated)| {
+            actions_of(ctx.db, &id)
+                .iter()
+                .filter(|a| a.proc.passive && usize::from(a.proc.hand_x_or_less) == hand && passive_in_force(ctx.db, a, negated, &leader))
+                .flat_map(|a| &a.steps)
+                .filter(|s| s.effect.field_power_buff > 0)
+                .filter_map(|s| Some((s.targets.first()?.clone(), i64::from(s.effect.field_power_buff))))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    // What a target may ask that this reads: its own seat's Characters on the field, a type, a color.
+    let readable = |t: &optcg_cards::v3::Target| {
+        let mut plain = t.clone();
+        plain.deployed_character = false;
+        plain.friendly_only = false;
+        plain.only_categories.clear();
+        plain.only_colors.clear();
+        plain == optcg_cards::v3::Target::default()
+    };
+    let covers = |t: &optcg_cards::v3::Target, id: &str| {
+        let Some(def) = ctx.db.idx(id).map(|i| ctx.db.def(i)) else { return false };
+        (t.only_categories.is_empty() || t.only_categories.iter().any(|c| def.categories.contains(c)))
+            && (t.only_colors.is_empty() || t.only_colors.iter().any(|&c| def.colors.iter().any(|d| *d as u8 == c)))
+    };
+    if buffs.is_empty() || !buffs.iter().all(|(t, _)| readable(t)) {
+        return;
+    }
+    let Some(slots) = adjusted["players"][seat]["characters"].as_array_mut() else { return };
+    for c in slots {
+        let (Some(uid), Some(power), Some(id)) = (card_uid(c), c["power"].as_i64(), c["id"].as_str().map(str::to_owned)) else { continue };
+        let off: i64 = buffs.iter().filter(|(t, _)| covers(t, &id)).map(|(_, n)| n).sum();
+        let recorded = find_card(ctx.recorded_table, uid, &FIELD).and_then(|(_, _, r)| r["power"].as_i64());
+        if off != 0 && recorded == Some(power - off) {
+            c["power"] = (power - off).into();
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1058,12 +1114,25 @@ pub fn with_trigger_cards_placed(engine: &Value, used: &[TriggerTrash]) -> Value
 
 /// While the effect runs.
 fn d010_during_the_effect(ctx: &MatchCtx) -> bool {
+    // A [Trigger] used from the hand after effect damage runs outside the [Trigger] phase (`TriggerEffect` with
+    // `bOutOfOrder`; fix round 3, which retired D090): only while that card's effect runs in the engine, as the engine
+    // reads it before it trashes the card, or the recorded effect is the card's (review of fix round 3, I1).
+    let from_the_hand = resolving_trigger(ctx).is_some_and(|t| {
+        ctx.game.is_some_and(|g| {
+            g.hand_trigger_runs(t.card)
+                || g.used_from_the_hand(t.card) && ctx.recorded_table["effect"]["card"].as_i64() == Some(i64::from(t.card))
+        })
+    });
+    (in_trigger_phase(ctx.recorded_table) || from_the_hand) && trigger_card_in_the_trash(ctx)
+}
+
+/// The engine's table with the [Trigger] card it is using, in no area, put in the trash where the recording has it,
+/// equals the recorded table.
+fn trigger_card_in_the_trash(ctx: &MatchCtx) -> bool {
     let (rt, et) = (ctx.recorded_table, ctx.engine_table);
     let mut adjusted = et.clone();
     let mut changed = false;
-    if in_trigger_phase(rt)
-        && let Some(trigger) = resolving_trigger(ctx)
-    {
+    if let Some(trigger) = resolving_trigger(ctx) {
         // The card is in no area for the engine and last in the trash, or before the cards its
         // effect trashed since, for the sim; with it the trash count is one more.
         let owner = seat_of_uid(trigger.card);
@@ -1561,8 +1630,24 @@ fn d066(_: &MatchCtx) -> bool {
     false
 }
 
-fn d067(_: &MatchCtx) -> bool {
-    false
+/// D067 where no recorded decision shows the old effect: the sim ran it at once (a [Trigger] answered "yes", rec11 run 5
+/// game 97 at 64; a [When Attacking] with no DON!! left in the DON!! deck, run 2 game 3 at 107), so the engine's own
+/// "add up to 1 DON!!" question of an old-format card is one the recording never has. It is answered "yes"
+/// ([`d067_answer`]), and the next recorded table must agree.
+fn d067(ctx: &MatchCtx) -> bool {
+    let (Site::EngineOnlyDecision, Some(e)) = (&ctx.site, ctx.engine_effect) else { return false };
+    let Some(def) = ctx.db.idx(&e.card_id).map(|i| ctx.db.def(i)) else { return false };
+    let step = def.actions.get(usize::from(e.action)).and_then(|a| a.steps.get(usize::from(e.step)));
+    def.legacy
+        && step.is_some_and(|s| {
+            let texts: Vec<&str> = s.effect.choices.iter().map(|c| c.button_text.as_str()).collect();
+            matches!(texts.as_slice(), ["Choice.0ActiveDon", "Choice.1ActiveDon"] | ["Choice.0RestedDon", "Choice.1RestedDon"])
+        })
+}
+
+/// D067's answer: the old sim adds the DON!! at once, so "1".
+pub fn d067_answer(options: &[Action]) -> Option<Action> {
+    options.iter().copied().find(|a| matches!(a, Action::Button { kind: optcg_core::ButtonKind::V3Choice, choice: 1 }))
 }
 
 /// D072 stops the game inside an old-format span, in the follow (`left_rules`).
@@ -1660,7 +1745,9 @@ fn d071(ctx: &MatchCtx) -> bool {
     if t["effect"]["targets"].as_array().is_none_or(|x| !x.is_empty()) {
         return false;
     }
-    let Some((seat, _, card)) = find_card(t, uid, &FIELD) else { return false };
+    // A Character K.O.'d in battle asks its [On K.O.] from the trash (rec11 run 4 game 59 at 106: OP10-062).
+    let Some((seat, zone, card)) = find_card(t, uid, &["leader", "characters", "stage", "trash"]) else { return false };
+    let in_trash = zone == "trash";
     let options = &mv(ctx).actions;
     let only_asking = options.len() == 2 && options.iter().all(|a| is_button(a, "Cancel") || is_button(a, "UseV3OnPlay"));
     let on_field = cards(t, seat, "characters")
@@ -1688,7 +1775,7 @@ fn d071(ctx: &MatchCtx) -> bool {
                 && mv(ctx).log.iter().any(|l| l.split_once(": Deploy ").is_some_and(|(_, after)| after.contains(&link)));
             let asked = |a: &&optcg_cards::v3::Action| {
                 let p = &a.proc;
-                (if main { p.on_play || p.on_ko } else { p.on_attack || just_played && p.on_play })
+                (if in_trash { main && p.on_ko } else if main { p.on_play || p.on_ko } else { p.on_attack || just_played && p.on_play })
                     && a.steps.first().is_some_and(|s| s.details.confirm_action)
             };
             // The step after the question can't run (`CanUseV3ActionStep` 3739): its "DON!! -N" is more than the
@@ -1705,6 +1792,116 @@ fn d071(ctx: &MatchCtx) -> bool {
             let kind: Vec<_> = actions_of(ctx.db, id).iter().filter(asked).collect();
             !kind.is_empty() && kind.iter().all(|a| unpayable(a))
         })
+}
+
+// ---------------------------------------------------------------------------------------------
+// D092 and D093 A Leader's effect for a K.O. of its owner's Character, which the sim misses or holds back
+
+/// The engine's resolving effect is a Leader's effect for a K.O. of one of its owner's Characters (EB05-010, OP18-041:
+/// `YourCharacterMatchingTargetKOd`) at its first steps, and the recording has no effect of that Leader.
+fn engine_runs_a_ko_watcher(ctx: &MatchCtx) -> Option<usize> {
+    let e = ctx.engine_effect?;
+    let watcher = actions_of(ctx.db, &e.card_id).get(usize::from(e.action)).is_some_and(|a| a.proc.your_character_matching_target_k_od);
+    let (seat, zone, _) = find_card(ctx.engine_table, i64::from(e.card), &["leader"])?;
+    (watcher && zone == "leader" && ctx.recorded_table["effect"]["card"].as_i64() != Some(i64::from(e.card))).then_some(seat)
+}
+
+/// D092: rec11 run 3 game 75 at 178. A Character whose own "would be removed" replacement its owner declines is K.O.'d in
+/// the sim's Cancel (25321-25333), which takes it off the field before it asks the Leaders (`QueueUpCharacterKOdEffects`);
+/// the watcher's "Character" filter (`TempCheckCardIsViableTargetV3`) no longer finds it there, so OP18-041's effect for
+/// that K.O. never starts. By the card's words the Character was K.O.'d, so the effect starts. The engine reads
+/// the filter on the field on every path (ruling 11's note). Here the engine runs the watcher and the recording doesn't,
+/// within three decisions of a Cancel at the replacement of a card now in the watcher's owner's trash. The game stops.
+fn d092(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::WholeDecision) {
+        return false;
+    }
+    let Some(seat) = engine_runs_a_ko_watcher(ctx) else { return false };
+    (1..=3).filter_map(|k| ctx.index.checked_sub(k)).filter_map(|i| ctx.rec.moves.get(i)).any(|m| {
+        let t = &m.state;
+        let card = t["effect"]["card"].as_i64();
+        chosen_of(m).is_some_and(|a| is_button(a, "Cancel"))
+            && card.is_some_and(|u| {
+                is_replacement_card(ctx.db, find_card(t, u, &AREAS).and_then(|(_, _, c)| c["id"].as_str()).unwrap_or_default())
+                    && list(ctx.recorded_table, seat, "trash").iter().any(|c| card_uid(c) == Some(u))
+            })
+    })
+}
+
+/// D093: rec11 run 3 game 28 at 152. In the Counter Step a [Counter] Event of the attacked player K.O.s a Character of the
+/// turn player's. The sim holds every effect that K.O. queued, the K.O.'d card's own [On K.O.] and both players' Leader
+/// effects, until `ResolveAttack` (`ResolvePendingKOs` 14815 queues them; `ResolveAction` then calls
+/// `NoBlocker(bQueueAdditionalActions: false)` 30340 in `Attack_WaitOnCounters`, which asks no `CheckPendingActions`):
+/// EB05-010's effect is asked at 153, in the main phase. CR 8-6-3 resolves it once the Event is done, in the Counter Step,
+/// as the engine does. The matcher stays as narrow as the games show: the engine resolves the turn player's Leader
+/// K.O.-watcher effect in the Counter Step, the recording is in the same Counter Step with no effect, a [Counter] Event
+/// was used in that Counter Step, a Character of the watcher's owner that was on the field at its start and that the
+/// watcher's own filter covers lies in the trash now, and a [Once Per Turn] watcher wasn't asked earlier in the turn. The
+/// game stops.
+fn d093(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::WholeDecision) {
+        return false;
+    }
+    let (rt, et) = (ctx.recorded_table, ctx.engine_table);
+    let Some(seat) = engine_runs_a_ko_watcher(ctx) else { return false };
+    if !(rt["turn_player"].as_u64() == Some(seat as u64)
+        && phase_of(et) == "Attack_WaitOnCounters"
+        && phase_of(rt) == "Attack_WaitOnCounters"
+        && rt["effect"].is_null())
+    {
+        return false;
+    }
+    // This Counter Step: the decisions before this one, back to its start, all in it with the same attacker.
+    let attacker = &rt["attacker"];
+    let in_it = |i: usize| {
+        let t = &ctx.rec.moves[i].state;
+        phase_of(t) == "Attack_WaitOnCounters" && t["attacker"] == *attacker
+    };
+    let Some(start) = (0..ctx.index).rev().take_while(|&i| in_it(i)).last() else { return false };
+    let step = &ctx.rec.moves[start..ctx.index];
+    let countered = step.iter().any(|m| {
+        let t = &m.state;
+        t["effect"]["card"]
+            .as_i64()
+            .and_then(|u| find_card(t, u, &AREAS))
+            .and_then(|(_, _, c)| c["id"].as_str())
+            .is_some_and(|id| actions_of(ctx.db, id).iter().any(|a| a.proc.counter))
+    });
+    // The K.O.'d Character is one the watcher's own filter covers (review of fix round 2, N5).
+    let Some(e) = ctx.engine_effect else { return false };
+    let Some(watcher) = actions_of(ctx.db, &e.card_id).get(usize::from(e.action)) else { return false };
+    let Some(filter) = watcher.steps.first().and_then(|s| s.targets.first()) else { return false };
+    let trash = list(rt, seat, "trash");
+    let kod = list(&ctx.rec.moves[start].state, seat, "characters").iter().any(|c| {
+        card_uid(c).is_some_and(|u| trash.iter().any(|t| card_uid(t) == Some(u)))
+            && c["id"].as_str().is_some_and(|id| watcher_covers(ctx.db, filter, id))
+    });
+    // A [Once Per Turn] watcher wasn't used before in this turn: no decision of the same turn asked it.
+    let used_this_turn = watcher.proc.once_per_turn
+        && ctx.rec.moves[..ctx.index].iter().any(|m| {
+            let t = &m.state;
+            t["turn"] == rt["turn"] && t["turn_player"] == rt["turn_player"] && t["effect"]["card"].as_i64() == Some(i64::from(e.card))
+        });
+    countered && kod && !used_this_turn
+}
+
+/// Whether a K.O.-watcher Leader's filter covers the Character `id`, read from the card's data: its types, attributes,
+/// base power and printed [Blocker]. A filter that asks anything else covers nothing here.
+fn watcher_covers(db: &CardDb, filter: &optcg_cards::v3::Target, id: &str) -> bool {
+    let mut rest = filter.clone();
+    rest.deployed_character = false;
+    rest.friendly_only = false;
+    rest.only_categories.clear();
+    rest.only_strike_types.clear();
+    rest.original_power_x_or_more = 0;
+    rest.not_blocker = false;
+    let Some(def) = db.idx(id).map(|i| db.def(i)) else { return false };
+    let blocker = def.actions.iter().any(|a| a.proc.passive && a.steps.first().is_some_and(|s| s.effect.blocker));
+    rest == optcg_cards::v3::Target::default()
+        && (filter.only_categories.is_empty() || filter.only_categories.iter().any(|c| def.categories.contains(c)))
+        && (filter.only_strike_types.is_empty() || filter.only_strike_types.iter().any(|a| def.attributes.contains(a)))
+        && def.power >= filter.original_power_x_or_more
+        && !(filter.not_blocker && blocker)
 }
 
 /// No recording has a Slam Gibson against a replacement that is declined, so nothing is excused yet (D051).
@@ -2037,6 +2234,122 @@ fn d084(ctx: &MatchCtx) -> bool {
     let Some(u) = action["card"].as_i64().filter(|_| kind_of(action) == "click") else { return false };
     chosen_of(mv(ctx)) == Some(*action) && d083_held(ctx).iter().any(|h| h.0 == u) && picked_at_an_earlier_ko_step(ctx, u)
 }
+
+// ---------------------------------------------------------------------------------------------
+// D087 to D089 A "would take damage" replacement (EB05-052 Gloriosa). No recording holds one yet: each matcher is
+// written from the sim's code (reports/wave8a-check.md 1.6, 1.7).
+
+fn is_damage_replacement(db: &CardDb, id: &str) -> bool {
+    actions_of(db, id).iter().any(|a| a.proc.pre_take_damage)
+}
+
+/// The decision before this one pressed `button` at the first step of a "would take damage" replacement: the table of
+/// that decision, and the seat of the replacement's owner.
+fn damage_replacement_before<'a>(ctx: &'a MatchCtx, button: &str) -> Option<(&'a Value, usize)> {
+    let prev = ctx.rec.moves.get(ctx.index.checked_sub(1)?)?;
+    let before = &prev.state;
+    if !chosen_of(prev).is_some_and(|a| is_button(a, button)) || before["effect"]["step"].as_u64() != Some(0) {
+        return None;
+    }
+    let (seat, _, card) = find_card(before, before["effect"]["card"].as_i64()?, &FIELD)?;
+    card["id"].as_str().is_some_and(|id| is_damage_replacement(ctx.db, id)).then_some((before, seat))
+}
+
+/// Whether the damage the replacement at decision `index - 1` was asked about is an attack's: the nearest decision
+/// before it that pressed `ResolveAttack` or resolved an effect of a card that deals damage is the former. Neither found
+/// counts as an attack's, which no entry excuses.
+fn an_attacks_damage(ctx: &MatchCtx) -> bool {
+    for i in (ctx.index.saturating_sub(6)..ctx.index.saturating_sub(1)).rev() {
+        let m = &ctx.rec.moves[i];
+        if chosen_of(m).is_some_and(|a| is_button(a, "ResolveAttack")) {
+            return true;
+        }
+        let dealer = m.state["effect"]["card"].as_i64().and_then(|u| find_card(&m.state, u, &AREAS));
+        if dealer.is_some_and(|(_, _, c)| {
+            c["id"].as_str().is_some_and(|id| actions_of(ctx.db, id).iter().any(|a| a.steps.iter().any(|s| s.effect.deal_damage)))
+        }) {
+            return false;
+        }
+    }
+    true
+}
+
+/// D087: the decision before refused (Cancel) a "would take damage" replacement against an effect's damage (in
+/// `Attack_WaitOnCounters` too, unless the damage is the attack's: [`an_attacks_damage`]); here the sim's Life of the
+/// replacement's owner is what it was, and the engine dealt the damage: one Life card fewer, or the game won by the other
+/// player. `Cancel` in the action states (25610, 25668-25711) ends the action and nothing deals the damage again;
+/// CR 8-1-3-4-1 says the damage happens. The game stops there.
+fn d087(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::WholeDecision) {
+        return false;
+    }
+    let Some((before, seat)) = damage_replacement_before(ctx, "Cancel") else { return false };
+    if phase_of(before) == "Attack_WaitOnCounters" && an_attacks_damage(ctx) {
+        return false;
+    }
+    let life = |t: &Value| list(t, seat, "life").len();
+    let dealt = match ctx.outcome {
+        Some(o) => life(before) == 0 && o.winner.map(Seat::index) == Some(1 - seat),
+        None => life(ctx.engine_table) + 1 == life(before),
+    };
+    life(ctx.recorded_table) == life(before) && dealt
+}
+
+/// D088: the recording asks the first step of a "would take damage" replacement the engine isn't asking, and one of the
+/// four decisions before used another such replacement of the same player. The sim keeps the second one waiting after the
+/// first replaced the damage (`ClearInvalidV3` 34546 has no clause for it; in a battle it is asked after `ResolveNoAttack`),
+/// and using it trashes its card for nothing; CR 8-1-3-4-3: once replaced, nothing is left to replace, and the engine
+/// drops it. Only the same damage: no other card's effect started between the use and this question, and the engine's
+/// Life of that player is the recorded one (both replaced it). The game stops there.
+fn d088(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::WholeDecision) {
+        return false;
+    }
+    let rt = ctx.recorded_table;
+    let Some(uid) = rt["effect"]["card"].as_i64().filter(|_| rt["effect"]["step"].as_u64() == Some(0)) else { return false };
+    let Some((seat, _, card)) = find_card(rt, uid, &FIELD) else { return false };
+    if !card["id"].as_str().is_some_and(|id| is_damage_replacement(ctx.db, id)) || ctx.engine_effect.is_some_and(|e| i64::from(e.card) == uid) {
+        return false;
+    }
+    let used = (1..=4).filter_map(|k| ctx.index.checked_sub(k)).find_map(|i| {
+        let m = ctx.rec.moves.get(i)?;
+        let t = &m.state;
+        let first = t["effect"]["card"].as_i64().filter(|&u| u != uid)?;
+        let (s, _, c) = find_card(t, first, &FIELD)?;
+        (chosen_of(m).is_some_and(|a| is_button(a, "UseV3OnPlay"))
+            && t["effect"]["step"].as_u64() == Some(0)
+            && s == seat
+            && c["id"].as_str().is_some_and(|id| is_damage_replacement(ctx.db, id)))
+        .then_some((i, first))
+    });
+    let Some((at, first)) = used else { return false };
+    let only_these = ctx.rec.moves[at + 1..ctx.index]
+        .iter()
+        .all(|m| m.state["effect"]["card"].as_i64().is_none_or(|u| u == uid || u == first));
+    let life = |t: &Value| list(t, seat, "life").len();
+    only_these && life(ctx.engine_table) == life(rt)
+}
+
+/// D089: the decision before used a "would take damage" replacement against an effect's damage while an attack is on
+/// (in the Block Step, or in the Counter Step unless the damage is the attack's: [`an_attacks_damage`]), and the sim's
+/// attack is over here while the engine's goes on. `EndCombat` ends whatever attack is on in `Attack_BeforeBlocker`,
+/// `Attack_WaitOnBlocker` and `Attack_WaitOnCounters` (`ResolveActionAndEndCombat` 14597,
+/// `ResolveNoAttackFromAttackerSide`); the card's words end nothing. The game stops there.
+fn d089(ctx: &MatchCtx) -> bool {
+    if !matches!(ctx.site, Site::WholeDecision) {
+        return false;
+    }
+    let Some((before, _)) = damage_replacement_before(ctx, "UseV3OnPlay") else { return false };
+    let counter_step = phase_of(before) == "Attack_WaitOnCounters" && !an_attacks_damage(ctx);
+    (counter_step || matches!(phase_of(before), "Attack_WaitOnBlocker" | "Attack_BeforeBlocker"))
+        && !before["attacker"].is_null()
+        && ctx.recorded_table["attacker"].is_null()
+        && !ctx.engine_table["attacker"].is_null()
+}
+
+// ---------------------------------------------------------------------------------------------
+// D090 is retired (fix round 3): since Zach's ruling of 2026-12-26 the engine asks the [Trigger] of effect damage as the
+// sim does, after the dealing effect, of the card in the hand; the used card's place while its [Trigger] runs is D010's.
 
 // ---------------------------------------------------------------------------------------------
 // D075 [DON!! xN] is read again after the "DON!! -N" step returned the DON!! it needed
@@ -3210,9 +3523,18 @@ const DEAD_BUTTON_PHASES: [&str; 5] =
 /// button, a choice's buttons, and the "use this?" question's two. `SelectEnemyCharacters` is the
 /// one OP16-073's [End of Your Turn] leaves (game 182 of the 1,200 of 2026-12-20, 201 to 205).
 /// `SelectOptionalReturnDon` is the Select button of "return 1 or more DON!!" (OP09-068
-/// Tony Tony.Chopper's [End of Your Turn], run 2 game 5 of 2026-12-24, 95 to 98).
-const DEAD_BUTTONS: [&str; 6] =
-    ["SelectFriendlyTargets", "SelectEnemyCharacters", "V3Choice", "Cancel", "UseV3OnPlay", "SelectOptionalReturnDon"];
+/// Tony Tony.Chopper's [End of Your Turn], run 2 game 5 of 2026-12-24, 95 to 98). `SelectTrashTargets` is the one
+/// OP06-006 Saga's queued "trash 1 of your {FILM} type Characters at the end of this turn" leaves (rec11 run 1 game 9,
+/// 127 to 129; run 5 game 45, 124 to 127).
+const DEAD_BUTTONS: [&str; 7] = [
+    "SelectFriendlyTargets",
+    "SelectEnemyCharacters",
+    "V3Choice",
+    "Cancel",
+    "UseV3OnPlay",
+    "SelectOptionalReturnDon",
+    "SelectTrashTargets",
+];
 
 /// Whether recorded decision `i` is a left-over button: no effect and no waiting effect, in one of
 /// the phases above, and every option a button the decision before listed too.
@@ -3267,10 +3589,17 @@ fn d033(ctx: &MatchCtx) -> bool {
     // and that an effect K.O.'d in the Attack Step with the attacked card (OP08-119 Kaido and Linlin's "K.O. all other
     // Characters"). In the Counter Step: the [On K.O.] of the attacker or the attacked card that a Counter Event just
     // K.O.'d, which lies in the trash.
-    let asks = (before_counters && (has(&FIELD, |p| p.on_opponent_attack) || has(&["trash"], |p| p.on_ko)))
+    // Wave 8a: a Leader's effect for a K.O. of its owner's Character (EB05-010, OP18-041), set off by the K.O. of the
+    // attacker or the attacked card, before the Block Step or in the Counter Step (rec11 run 4 game 289 at 45: OP07-030
+    // Pappag, the attacker, K.O.'d by EB01-037 Mr. 9's [On Your Opponent's Attack]).
+    let watcher = (before_counters || phase_of(et) == "Attack_WaitOnCounters") && has(&["leader"], |p| p.your_character_matching_target_k_od);
+    // An [On Your Opponent's Attack] card may have trashed itself as its price by then (rec11 run 5 game 159 at 75:
+    // OP11-049 Carrot's step after "You may trash this Character").
+    let asks = (before_counters && (has(&["leader", "characters", "stage", "trash"], |p| p.on_opponent_attack) || has(&["trash"], |p| p.on_ko)))
         || (phase_of(et) == "Attack_WaitOnCounters"
             && same_effect.is_some_and(|uid| uid == attacker || uid == target)
-            && has(&["trash"], |p| p.on_ko));
+            && has(&["trash"], |p| p.on_ko))
+        || watcher;
     if !(battle_over && card_left && asks) {
         return false;
     }

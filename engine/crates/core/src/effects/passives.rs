@@ -59,7 +59,10 @@ impl Game {
                     > u16::from(self.don_on_field(owner.other()))
             || p.don_x_or_less > 0 && self.don_on_field(owner) > p.don_x_or_less
             || p.hand_x_or_more > 0 && hand < usize::from(p.hand_x_or_more)
-            || p.power_x_or_more > 0 && self.power(source) < p.power_x_or_more)
+            || p.power_x_or_more > 0 && self.power(source) < p.power_x_or_more
+            || p.leader_color_count_or_more > 0 && self.leader_color_count(owner) < usize::from(p.leader_color_count_or_more)
+            || !p.leader_strike_type_required.is_empty()
+                && !self.db.def(self.card(leader).card).attributes.iter().any(|a| p.leader_strike_type_required.contains(a)))
     }
 
     /// How many Characters of `owner` are rested (sim `CanUseV3Action` 3212). A Leader, a Stage and

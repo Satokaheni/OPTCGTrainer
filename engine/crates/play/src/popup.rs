@@ -74,6 +74,9 @@ pub struct PopUp {
     pub cards: Vec<CardBox>,
     pub take: Option<Take>,
     pub trigger: Option<TriggerChoice>,
+    /// Where each card comes from, in words ("Hand", "Trash"), only when the window also offers
+    /// cards of my hand. A window whose cards all come from one zone has none.
+    pub marks: Vec<(Uid, &'static str)>,
 }
 
 /// What `build_board` has built before the window: the seat's view of the moment.
@@ -189,7 +192,61 @@ impl Moment<'_> {
             cards: Vec::new(),
             take: None,
             trigger: None,
+            marks: Vec::new(),
         }
+    }
+
+    /// The cards of my own hand that `picks` offers and the window doesn't draw. Only the viewer's
+    /// own hand: the AI's hand is never drawn in my window.
+    fn hand_offers(&self, picks: &[Uid], drawn: &[CardBox]) -> Vec<Uid> {
+        if self.seen.me != self.seen.viewer {
+            return Vec::new();
+        }
+        let hand: Vec<Uid> = self.game.zone(self.seen.me, ZoneKind::Hand).into_iter().map(|(u, _)| u).collect();
+        let drawn: Vec<Uid> = drawn.iter().filter_map(|b| b.uid).collect();
+        hand_cards(picks, &hand, &drawn)
+    }
+
+    /// Where a card of the window lies, in a word.
+    fn zone_word(&self, u: Uid) -> Option<&'static str> {
+        let owner = self.game.card(u).owner;
+        let mine = owner == self.seen.viewer;
+        [ZoneKind::Hand, ZoneKind::Trash, ZoneKind::Deck, ZoneKind::Life].into_iter().find_map(|z| {
+            self.game.zone(owner, z).iter().any(|(x, _)| *x == u).then_some(match (z, mine) {
+                (ZoneKind::Hand, true) => "Hand",
+                (ZoneKind::Hand, false) => "AI's hand",
+                (ZoneKind::Trash, true) => "Trash",
+                (ZoneKind::Trash, false) => "AI's trash",
+                (ZoneKind::Deck, true) => "Deck",
+                (ZoneKind::Deck, false) => "AI's deck",
+                (_, true) => "Life",
+                (_, false) => "AI's Life",
+            })
+        })
+    }
+
+    /// `window` with my hand's offered cards drawn first, each card marked with its zone. A window
+    /// with no hand card to add is returned as it is.
+    fn with_hand(&self, mut window: PopUp) -> PopUp {
+        let Some(take) = &window.take else { return window };
+        let extra = self.hand_offers(&take.offered, &window.cards);
+        if extra.is_empty() {
+            return window;
+        }
+        let mut cards: Vec<CardBox> = extra.iter().map(|&u| self.boxes.by_uid(u)).collect();
+        cards.append(&mut window.cards);
+        window.marks = cards.iter().filter_map(|b| b.uid).filter_map(|u| Some((u, self.zone_word(u)?))).collect();
+        window.cards = cards;
+        // "Trash → Field up to 1" now names both zones the cards come from.
+        if let Some(flow) = &window.flow {
+            for (from, both) in [("Trash", "Hand or trash"), ("Deck", "Hand or deck")] {
+                if let Some(rest) = flow.strip_prefix(from) {
+                    window.flow = Some(format!("{both}{rest}"));
+                    break;
+                }
+            }
+        }
+        window
     }
 
     /// "your deck" when the deciding seat is the viewer, else "the AI's deck".
@@ -217,25 +274,33 @@ impl Moment<'_> {
 
     /// The Life card I'm asked to use the [Trigger] of.
     fn trigger(&self) -> Option<PopUp> {
-        let card = self.seen.trigger.filter(|_| self.game.trigger_question().is_some())?;
+        let asked = self.game.trigger_question().is_some() || self.game.trigger_chance().is_some();
+        let card = self.seen.trigger.filter(|_| asked)?;
         let button = |want: ButtonKind| {
             self.seen.options.iter().find_map(|o| {
                 matches!(o.action, Action::Button { kind, .. } if kind == want).then_some(o.index)
             })
         };
+        // A hit Life card's question at an attack, or the question of the Life card effect damage put in the hand.
         let choice = TriggerChoice {
-            use_it: button(ButtonKind::Trigger)?,
-            dont: button(ButtonKind::NoTrigger)?,
+            use_it: button(ButtonKind::Trigger).or_else(|| button(ButtonKind::TriggerOutOfOrder))?,
+            dont: button(ButtonKind::NoTrigger).or_else(|| button(ButtonKind::NoTriggerOutOfOrder))?,
         };
         Some(PopUp {
             kind: PopUpKind::Trigger,
-            title: "Life card: use its [Trigger]?".to_owned(),
+            title: if self.game.trigger_chance().is_some() {
+                // The card is in the hand by then (review M6).
+                "Life card now in your hand: use its [Trigger]?".to_owned()
+            } else {
+                "Life card: use its [Trigger]?".to_owned()
+            },
             source: None,
             flow: None,
             step: None,
             cards: vec![self.boxes.printed(card)],
             take: None,
             trigger: Some(choice),
+            marks: Vec::new(),
         })
     }
 
@@ -300,9 +365,13 @@ impl Moment<'_> {
         if seats.is_empty() {
             seats.push(if t.enemy_only { me.other() } else { me });
         }
-        let what = match seats[..] {
-            [seat] if seat == self.seen.viewer => "your trash",
-            [_] => "the AI's trash",
+        let hand = !self.hand_offers(&picks, &[]).is_empty();
+        let what = match (&seats[..], hand) {
+            ([seat], true) if *seat == self.seen.viewer => "your hand and trash",
+            ([_], true) => "your hand and the AI's trash",
+            ([seat], false) if *seat == self.seen.viewer => "your trash",
+            ([_], false) => "the AI's trash",
+            (_, true) => "your hand and both trashes",
             _ => "both trashes",
         };
         let cards = seats
@@ -310,12 +379,12 @@ impl Moment<'_> {
             .flat_map(|&s| self.game.zone(s, ZoneKind::Trash))
             .map(|(u, _)| self.boxes.by_uid(u))
             .collect();
-        Some(PopUp {
+        Some(self.with_hand(PopUp {
             flow: flow_words(self.steps, true),
             cards,
             take: Some(self.take(picks)),
             ..self.window(PopUpKind::TrashPick, what)
-        })
+        }))
     }
 
     /// Cards I look at, with a step that picks from them or an option that picks one.
@@ -330,24 +399,44 @@ impl Moment<'_> {
         if look.is_empty() || !(asked || picks.iter().any(|u| look.contains(u))) {
             return None;
         }
-        Some(PopUp {
+        let hand = !self.hand_offers(&picks, &[]).is_empty();
+        let words = self.look_words();
+        let words = if hand { format!("{words} and your hand") } else { words };
+        Some(self.with_hand(PopUp {
             flow: flow_words(self.steps, from_trash(self.steps)),
             step: puts_the_rest_back(self.steps).then_some(SearchStep::Choose),
             cards: look.into_iter().map(|u| self.boxes.by_uid(u)).collect(),
             take: Some(self.take(picks)),
-            ..self.window(PopUpKind::Search, &self.look_words())
-        })
+            ..self.window(PopUpKind::Search, &words)
+        }))
     }
 
     /// Cards my options name that nothing on the table shows.
     fn pick(&self) -> Option<PopUp> {
         let tray = self.seen.tray.filter(|t| t.title == TRAY_CHOOSE)?;
-        Some(PopUp {
+        let picks = offered(self.seen.options);
+        let what = if self.hand_offers(&picks, &tray.cards).is_empty() {
+            "cards to choose from"
+        } else {
+            "cards to choose from, and your hand"
+        };
+        Some(self.with_hand(PopUp {
             cards: tray.cards.clone(),
-            take: Some(self.take(offered(self.seen.options))),
-            ..self.window(PopUpKind::Pick, "cards to choose from")
-        })
+            take: Some(self.take(picks)),
+            ..self.window(PopUpKind::Pick, what)
+        }))
     }
+}
+
+/// The cards of `picks` that lie in `hand` and not in `drawn`, each once, in the order offered.
+fn hand_cards(picks: &[Uid], hand: &[Uid], drawn: &[Uid]) -> Vec<Uid> {
+    let mut found: Vec<Uid> = Vec::new();
+    for &u in picks {
+        if hand.contains(&u) && !drawn.contains(&u) && !found.contains(&u) {
+            found.push(u);
+        }
+    }
+    found
 }
 
 /// The action puts the cards it looked at and didn't take back on a deck, so a search has a
@@ -413,7 +502,7 @@ pub(crate) fn flow_words(steps: &[Step], from_trash: bool) -> Option<String> {
 mod tests {
     use optcg_cards::v3::{Details, Effect, Step, Target};
 
-    use super::flow_words;
+    use super::{flow_words, hand_cards};
 
     /// A step that picks `count` cards of the look list (or a trash) and does `effect` to them.
     fn pick(effect: Effect, count: u8, exact: bool) -> Step {
@@ -423,11 +512,12 @@ mod tests {
                 ..Details::default()
             },
             targets: vec![Target {
-                target_count: count,
+                target_count: u16::from(count),
                 top_deck_card: true,
                 ..Target::default()
             }],
             effect,
+            ..Step::default()
         }
     }
 
@@ -498,5 +588,13 @@ mod tests {
             ..Effect::default()
         };
         assert_eq!(flow_words(&[look(3), pick(power, 1, false)], false), None);
+    }
+
+    #[test]
+    fn a_card_offered_twice_is_taken_from_the_hand_once() {
+        // Uids: 1 and 2 in hand, 3 on the table; 1 offered twice; 2 is already drawn.
+        assert_eq!(hand_cards(&[1, 3, 1, 2, 1], &[1, 2], &[2]), vec![1]);
+        assert_eq!(hand_cards(&[2, 1, 2], &[1, 2], &[]), vec![2, 1]);
+        assert!(hand_cards(&[3, 3], &[1, 2], &[]).is_empty());
     }
 }

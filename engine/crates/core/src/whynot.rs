@@ -61,7 +61,12 @@ impl Game {
     fn explain(&self, a: &Action) -> Option<WhyNot> {
         let actor = self.decision.actor;
         let wrong_phase = || why("wrong_phase", "That can't be done right now.");
-        if self.effects.active.is_some() {
+        if let Some(e) = &self.effects.active {
+            if let Action::Pick(uid) = *a
+                && let Some(w) = self.explain_override_leader(e, uid)
+            {
+                return Some(w);
+            }
             return match a {
                 Action::Pick(_) => why("bad_target", "That card can't be chosen for this effect."),
                 Action::PickDon(_) => why("bad_target", "That DON!! can't be chosen for this effect."),
@@ -255,6 +260,26 @@ impl Game {
                 })
             }
         }
+    }
+
+    /// A Leader that another description of the step's cards names (ST32-001: "your <Slash> attribute Leader or 1 of
+    /// your DON!! cards") but can't be taken now: rested where it must be active, or without the attribute.
+    fn explain_override_leader(&self, e: &crate::effects::ActiveEffect, uid: Uid) -> Option<WhyNot> {
+        if e.chance || self.find(uid).is_none() || !self.in_zone(uid, ZoneKind::Leader) || self.card(uid).owner != e.seat {
+            return None;
+        }
+        let step = self.step_of(e);
+        let o = step.target_overrides.iter().find(|o| o.leader && o.friendly_only)?;
+        let def = self.db.def(self.card(uid).card);
+        if o.active_only && self.card(uid).rested {
+            return why("rested", format!("{} is rested, so it can't be chosen for this.", def.name));
+        }
+        if !o.only_strike_types.is_empty() && !def.attributes.iter().any(|a| o.only_strike_types.contains(a)) {
+            let names = ["Strike", "Slash", "Ranged", "Special", "Wisdom", "None"];
+            let wanted: Vec<String> = o.only_strike_types.iter().map(|&a| format!("<{}>", names.get(usize::from(a)).copied().unwrap_or("None"))).collect();
+            return why("bad_target", format!("{} doesn't have the {} attribute.", def.name, wanted.join(" or ")));
+        }
+        None
     }
 
     fn explain_target(&self, uid: Uid) -> Option<WhyNot> {

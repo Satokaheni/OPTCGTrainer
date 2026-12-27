@@ -25,6 +25,8 @@ pub(crate) enum Prompt {
     },
     /// Put cards in order in a deck (D003), asked of their owner.
     Arrange,
+    /// Whether to use the [Trigger] of a card effect damage put in the hand (a `chance`).
+    Chance,
 }
 
 const CANCEL: Action = Action::Button {
@@ -104,6 +106,9 @@ impl Game {
     pub(crate) fn prompt(&self, a: &ActiveEffect) -> Option<Prompt> {
         if a.arrange.is_some() {
             return Some(Prompt::Arrange);
+        }
+        if a.chance {
+            return Some(Prompt::Chance);
         }
         if !self.can_use_step(a) {
             return None;
@@ -223,7 +228,8 @@ impl Game {
         match prompt {
             Prompt::Confirm { cancel } => {
                 if cancel {
-                    d.offer(CANCEL, "Don't use it");
+                    let damage = self.action_of(a.source, a.action).proc.pre_take_damage;
+                    d.offer(CANCEL, if damage { "Take the damage" } else { "Don't use it" });
                 }
                 d.offer(CONFIRM, format!("Use {name}'s effect"));
             }
@@ -247,6 +253,14 @@ impl Game {
             Prompt::Arrange => {
                 let arrange = a.arrange.as_ref().expect("the prompt is an arrangement");
                 self.arrange_decision(arrange, &mut d);
+            }
+            Prompt::Chance => {
+                d.offer(Action::Button { kind: ButtonKind::NoTriggerOutOfOrder, choice: -1 }, format!("Keep {name} in your hand"));
+                // As at a hit (`trigger_decision`): an old card whose price is hand cards isn't asked about with too few.
+                let askable = self.db.def(self.card(a.source).card).actions.iter().any(|x| x.proc.trigger && !self.old_hand_price_short(a.source, x));
+                if askable {
+                    d.offer(Action::Button { kind: ButtonKind::TriggerOutOfOrder, choice: -1 }, format!("Activate the [Trigger] of {name}"));
+                }
             }
             Prompt::Targets { cancel, select } => {
                 if cancel {
@@ -293,6 +307,17 @@ impl Game {
     /// Runs the player's answer to the current prompt; it is one of the decision's options.
     pub(crate) fn answer_prompt(&mut self, act: Action, ev: &mut Vec<Event>) {
         let flow = match act {
+            Action::Button { kind: ButtonKind::NoTriggerOutOfOrder, .. } => {
+                // `NoTrigger(bOutOfOrder)` 30122: the card stays in the hand, unrevealed.
+                self.effects.active = None;
+                return;
+            }
+            Action::Button { kind: ButtonKind::TriggerOutOfOrder, .. } => {
+                let card = self.active().source;
+                self.effects.active = None;
+                self.use_trigger_from_hand(card, ev);
+                return;
+            }
             Action::Button {
                 kind: ButtonKind::Cancel,
                 ..

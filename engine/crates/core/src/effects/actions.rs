@@ -33,6 +33,17 @@ impl Game {
         }
     }
 
+    /// Sim 798 (`EndCombat`): nothing here. Its card ends a battle only by replacing that battle's damage,
+    /// and the battle ends where the damage waited (`Step::DamageWaits`); outside a battle it is nothing.
+    pub(super) fn end_combat(
+        &mut self,
+        _a: &ActiveEffect,
+        _step: &v3::Step,
+        _ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        None
+    }
+
     pub(super) fn draw_cards(
         &mut self,
         a: &ActiveEffect,
@@ -164,6 +175,55 @@ impl Game {
         None
     }
 
+    /// Sim 1130: 1 damage to the resolving player's opponent. The opponent's "would take damage"
+    /// replacements are offered first, and the damage then waits for them ([`Game::offer_damage_save`]).
+    pub(super) fn deal_damage(
+        &mut self,
+        a: &ActiveEffect,
+        step: &v3::Step,
+        ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        if step.effect.deal_damage {
+            let victim = a.seat.other();
+            if !self.offer_damage_save(a, victim) {
+                self.effect_damage(victim, a.seat, ev);
+            }
+        }
+        None
+    }
+
+    /// The damage of an effect of `dealer`'s to `victim`'s Leader (sim `DealDamage` 1133-1150): with no Life, `dealer`
+    /// wins at once; else the top Life card goes to the hand (`DrawFromLife`), and a [Trigger] on it is a question that
+    /// waits among the effects ([`Game::queue_trigger_chance`]): the dealing effect ends first (Zach's ruling of
+    /// 2026-12-26, "like the sim does"). An attack's [Banish] and [Double Attack] have no part in it (Q&A EB03-055).
+    pub(crate) fn effect_damage(&mut self, victim: Seat, dealer: Seat, ev: &mut Vec<Event>) {
+        ev.push(Event::Damaged { seat: victim });
+        let Some(&top) = self.zone_uids(victim, ZoneKind::Life).first() else {
+            let outcome = crate::rules::checks::Outcome { winner: Some(dealer), reason: crate::rules::checks::EndReason::LifeOut };
+            self.finish(outcome, ev);
+            return;
+        };
+        self.move_noted(top, ZoneKind::Hand, Place::Last, ev);
+        if crate::keywords::has_trigger(self, top) {
+            self.queue_trigger_chance(top);
+        }
+    }
+
+    /// The owner of `card`, a Life card in the hand that effect damage put there, uses its [Trigger] (sim `TriggerEffect`
+    /// with `bOutOfOrder`): the card is revealed and leaves the hand, and resolves in no area (CR 10-1-5-3), queued one
+    /// below the current number as the sim queues it (`iActionChoicesStack--`), to be trashed once its effect is done.
+    /// The sim leaves it in the hand until its [Trigger]'s first step, TrashSelf (30283-30300 don't move it; D010).
+    pub(super) fn use_trigger_from_hand(&mut self, card: Uid, ev: &mut Vec<Event>) {
+        self.show_hand_cards(&[card], ev);
+        let before = self.pool_before_leave(card);
+        self.lift(card);
+        if let Some(before) = before {
+            self.pool_after_leave_shown(card, before, ZoneKind::Trash);
+        }
+        self.effects.loose_triggers.push(card);
+        self.queue_trigger(card);
+    }
+
     fn take_life(&mut self, a: &ActiveEffect, top: bool, ev: &mut Vec<Event>) {
         let life = self.zone_uids(a.seat, ZoneKind::Life);
         let Some(&uid) = (if top { life.first() } else { life.last() }) else {
@@ -229,6 +289,11 @@ impl Game {
                 }
             } else if mine && (self.in_zone(uid, ZoneKind::Hand) || top && self.in_zone(uid, ZoneKind::Trash)) {
                 self.add_to_life(uid, face_up, revealed, top, ev);
+            } else if mine && top && self.in_zone(uid, ZoneKind::Deck) {
+                // Sim 2468, `MoveDeckCardToLife`: a card of the look list (OP16-119). It leaves the list, and
+                // whoever looked at it keeps knowing it (check 1.8).
+                self.active_mut().shown.retain(|&s| s != uid);
+                self.add_to_life(uid, face_up, false, top, ev);
             }
         }
     }
@@ -455,6 +520,22 @@ impl Game {
         None
     }
 
+    /// Sim 1832: each first-slot card still on the field gets this much for each pick of the step before,
+    /// cards and DON!! alike, until the battle ends. No pick, no power.
+    pub(super) fn buff_combat_x_per_prev_targets(
+        &mut self,
+        a: &ActiveEffect,
+        step: &v3::Step,
+        _ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        let count = a.prev.len() + a.prev_dons;
+        let n = step.effect.buff_combat_x_per_prev_targets * count as i32;
+        if n != 0 {
+            self.each_on_field(a, |c| c.power_this_battle += n);
+        }
+        None
+    }
+
     pub(super) fn gain_unblockable(
         &mut self,
         a: &ActiveEffect,
@@ -670,10 +751,29 @@ impl Game {
         e.forced = e.seat == owner;
         e.seat = e.seat.other();
         e.prev.truncate(1);
+        // Only the first of the step before's picks is remembered: a DON!! when no card was.
+        e.prev_dons = e.prev_dons.min(1 - e.prev.len());
         e.prev_names.clear();
         e.picked.clear();
         e.dons.clear();
         e.shown.clear();
         Some(Flow::EnterForced(a.step + 1))
+    }
+
+    /// Sim 2748: in its owner's turn only, the card's action of that number waits for the end of the turn
+    /// (`QueueUpThenAtEndOfTurnActions`), once for each time the step runs. Outside its owner's turn the
+    /// step does nothing, so "at the end of this turn" printed on a card an effect plays in the opponent's
+    /// turn would be lost; no built card can.
+    pub(super) fn queue_up_end_of_turn_action(
+        &mut self,
+        a: &ActiveEffect,
+        step: &v3::Step,
+        _ev: &mut Vec<Event>,
+    ) -> Option<Flow> {
+        let action = step.effect.queue_up_end_of_turn_action;
+        if action > 0 && self.card(a.source).owner == self.turn_player {
+            self.effects.end_of_turn.push(super::EndOfTurn { seat: a.seat, source: a.source, action });
+        }
+        None
     }
 }

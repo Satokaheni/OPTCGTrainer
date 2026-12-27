@@ -13,7 +13,8 @@ use crate::state::Game;
 pub(crate) type Run = fn(&mut Game, &ActiveEffect, &v3::Step, &mut Vec<Event>) -> Option<Flow>;
 
 /// Each implemented setting, by its sim name, in `DoV3ActionStep` order.
-pub(crate) const FLAGS: [(&str, Run); 54] = [
+pub(crate) const FLAGS: [(&str, Run); 58] = [
+    ("EndCombat", Game::end_combat),
     ("StartTopDeck", Game::start_top_deck),
     ("StartTopDeckFromTrash", Game::start_top_deck_from_trash),
     ("DonTap", Game::rest_don_cost),
@@ -28,6 +29,7 @@ pub(crate) const FLAGS: [(&str, Run); 54] = [
     ("GainActiveDon", Game::gain_active_don),
     ("GainRestedDon", Game::gain_rested_don),
     ("TakeTopLife", Game::take_top_life),
+    ("DealDamage", Game::deal_damage),
     ("TakeBottomLife", Game::take_bottom_life),
     ("TrashTopDeck", Game::trash_top_deck),
     ("CantPlayAnyCharactersToField", Game::lock_character_plays),
@@ -48,6 +50,7 @@ pub(crate) const FLAGS: [(&str, Run); 54] = [
     ("BuffPowerToOwnersEnd", Game::buff_power_to_owners_end),
     ("BuffPowerToOppEnd", Game::buff_power_to_opp_end),
     ("BuffCombatPower", Game::buff_combat_power),
+    ("BuffCombatXPerPrevTargets", Game::buff_combat_x_per_prev_targets),
     ("SetBasePower", Game::set_base_power),
     ("GainBanish", Game::gain_banish),
     ("GainBlockerToOppEnd", Game::gain_blocker_to_opp_end),
@@ -68,6 +71,7 @@ pub(crate) const FLAGS: [(&str, Run); 54] = [
     ("SendToDeckBottom", Game::send_to_deck_bottom),
     ("SendToDeckTop", Game::send_to_deck_top),
     ("ForceOpponent", Game::force_opponent),
+    ("QueueUpEndOfTurnAction", Game::queue_up_end_of_turn_action),
 ];
 
 /// The names in [`FLAGS`], in order.
@@ -89,6 +93,11 @@ const fn names() -> [&'static str; FLAGS.len()] {
 /// [`FLAGS`]; the rest are settings no flag runs by itself.
 pub const NEVER_ACTS: &[Never] = &[
     Never { name: "DonTap", reason: "rests DON!!, which is the price of the effect", clear: |e| e.don_tap = 0 },
+    Never {
+        name: "EndCombat",
+        reason: "the battle whose damage a replacement kept ends where the damage waited; the replacement is what acted",
+        clear: |e| e.end_combat = false,
+    },
     Never {
         name: "OptionalReturnDon",
         reason: "returns DON!! to the DON!! deck as the player picks them, which is the price of the effect",
@@ -120,6 +129,16 @@ pub const NEVER_ACTS: &[Never] = &[
         name: "ForcedFaceUp",
         reason: "only changes how SendToTopLife adds a card, and is dead on a card that deploys",
         clear: |e| e.forced_face_up = false,
+    },
+    Never {
+        name: "AddToLifeIsHidden",
+        reason: "only keeps the card's name out of the log line of SendToTopLife",
+        clear: |e| e.add_to_life_is_hidden = false,
+    },
+    Never {
+        name: "QueueUpEndOfTurnAction",
+        reason: "queues an action of the card for the end of the turn; that action is what acts",
+        clear: |e| e.queue_up_end_of_turn_action = 0,
     },
     Never {
         name: "ForceOpponent",
@@ -163,6 +182,7 @@ pub const ACTS: &[&str] = &[
     "GainActiveDon",
     "GainRestedDon",
     "TakeTopLife",
+    "DealDamage",
     "TakeBottomLife",
     "TrashTopDeck",
     "CantPlayAnyCharactersToField",
@@ -180,6 +200,7 @@ pub const ACTS: &[&str] = &[
     "BuffPowerToOwnersEnd",
     "BuffPowerToOppEnd",
     "BuffCombatPower",
+    "BuffCombatXPerPrevTargets",
     "SetBasePower",
     "GainBanish",
     "GainBlockerToOppEnd",

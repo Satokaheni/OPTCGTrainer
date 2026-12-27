@@ -23,6 +23,10 @@ pub struct LogLine {
     /// The line opens a move: it is the choice's own line, or, for a DON!! of a price, the line of
     /// its result. A replay finds the moves of a file by it.
     pub opens: bool,
+    /// The name of the card a bot's line leaves out because Zach doesn't know it: its answer to a [Trigger] question, or its
+    /// pick of such a question at an order question. Never shown or saved: a replay compares it with the card an old
+    /// answer of update 10 named (`replay::old_trigger_answer`).
+    pub hidden: Option<String>,
 }
 
 /// The lines the screen may show: the bot's choices only with show-everything on.

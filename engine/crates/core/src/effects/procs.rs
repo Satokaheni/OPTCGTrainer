@@ -24,11 +24,32 @@ impl Game {
     /// trashed, and when its effect's price can't be paid nothing happens (the official answers to
     /// OP01-055, OP01-089 and OP18-117; D025). Its [Trigger] is an ability.
     pub(crate) fn can_use_action(&self, source: Uid, action: u8) -> bool {
+        self.can_queue_auto(source, action) && !self.price_short(source, action)
+    }
+
+    /// Ruling 14 (CR 8-4-1, 8-3-1-3; Q&A OP06-086): an auto effect ([On Play], [When Attacking], [On K.O.], the
+    /// Leaders' K.O. effects, [End of Your Turn] and the rest) is queued when it triggers whatever its price, and its
+    /// price is judged when it comes to be activated ([`Game::price_short`] in `start_effect`). So does the sim: it
+    /// reads the conditions here (`CanUseV3Action` 2760) and the price when the step starts (`CanUseV3ActionStep` 3903).
+    pub(crate) fn can_queue_auto(&self, source: Uid, action: u8) -> bool {
         let act = self.action_of(source, action);
         let proc = &act.proc;
         let owner = self.card(source).owner;
         let used = !act.temp && self.card(source).used & (1 << action) != 0;
         let queued = !proc.is_replacement() && self.is_queued(source, action);
+        let event_use = self.is_event_use(source, act);
+        !(proc.once_per_turn && (used || queued)
+            || proc.available_don > 0 && self.don(owner).active < proc.available_don
+            || proc.first_turn_only && !self.card(source).first_turn)
+            && (if event_use { self.turn_conditions_hold(source, act) } else { self.conditions_hold(source, act) })
+    }
+
+    /// The action's price can't be paid now (CR 8-3-1-3, D025): a card that rests itself and is rested, and DON!! to
+    /// return, a hand or a deck too short, when the owner is the one who runs that step (what a forced opponent returns or
+    /// trashes is no price of the owner); the trash's or the old hand's price. An Event's [Main] and [Counter] have none.
+    pub(crate) fn price_short(&self, source: Uid, action: u8) -> bool {
+        let act = self.action_of(source, action);
+        let owner = self.card(source).owner;
         let event_use = self.is_event_use(source, act);
         let priced = !event_use && act.steps.iter().any(|s| s.effect.don_minus > 0 || s.effect.mill_deck > 0);
         let seats = if priced { super::order::step_seats(act) } else { Vec::new() };
@@ -37,15 +58,11 @@ impl Game {
                     || self.don_price_short(act, i, owner)
                     || self.hand_price_short(act, i, owner, source))
         };
-        !(proc.once_per_turn && (used || queued)
-            || proc.available_don > 0 && self.don(owner).active < proc.available_don
-            || proc.first_turn_only && !self.card(source).first_turn
-            || self.rest_self_price_short(source, act)
+        self.rest_self_price_short(source, act)
             || self.rest_price_refused(source, act)
             || !event_use && self.trash_price_short(source, action, act)
             || self.old_hand_price_short(source, act)
-            || (0..act.steps.len()).any(own_price_short))
-            && (if event_use { self.turn_conditions_hold(source, act) } else { self.conditions_hold(source, act) })
+            || (0..act.steps.len()).any(own_price_short)
     }
 
     /// A card of the sim's older format whose price is cards from the hand ("You may trash 1 card from your
@@ -185,6 +202,27 @@ impl Game {
             seat,
             stack,
             resume: None,
+            chance: false,
+        });
+    }
+
+    /// Sim `QueueUpV3Trigger` 11523 (from `DealDamage` 1147): the question whether to use the [Trigger] of `card`, a Life
+    /// card effect damage just put in its owner's hand, waits among the effects at the current number and is asked of
+    /// the owner when its turn comes (Zach's ruling of 2026-12-26). The sim queues one for every card the damage takes
+    /// (1147 checks nothing), and offers "no" alone for a card with no [Trigger], which it presses by itself only with
+    /// its SkipTrigger setting (`bAutoNoTrigger`, 32884, 5497). The engine asks nothing about such a card.
+    pub(crate) fn queue_trigger_chance(&mut self, card: Uid) {
+        let Some(i) = self.db.def(self.card(card).card).actions.iter().position(|a| a.proc.trigger) else {
+            return;
+        };
+        let stack = self.effects.stack;
+        self.effects.pending.push(PendingEffect {
+            source: card,
+            action: i as u8,
+            seat: self.card(card).owner,
+            stack,
+            resume: None,
+            chance: true,
         });
     }
 
@@ -195,7 +233,7 @@ impl Game {
         let owner = self.card(source).owner;
         for (i, a) in db.def(self.card(source).card).actions.iter().enumerate() {
             let i = i as u8;
-            if when(&a.proc) && self.can_use_action(source, i) {
+            if when(&a.proc) && self.can_queue_auto(source, i) {
                 self.queue_effect(source, i, owner);
             }
         }
@@ -232,13 +270,28 @@ impl Game {
         for uid in std::iter::once(leader).chain(characters).chain(stage) {
             for (i, a) in db.def(self.card(uid).card).actions.iter().enumerate() {
                 let bit = 1 << i;
-                if a.proc.end_of_turn && self.card(uid).end_queued & bit == 0 && self.can_use_action(uid, i as u8) {
+                if a.proc.end_of_turn && self.card(uid).end_queued & bit == 0 && self.can_queue_auto(uid, i as u8) {
                     self.card_mut(uid).end_queued |= bit;
                     self.queue_effect(uid, i as u8, seat);
                 }
             }
         }
         self.effects.pending.len() > queued
+    }
+
+    /// Sim `QueueUpThenAtEndOfTurnActions` 24686: the actions the turn player's effects queued "at the end
+    /// of this turn", in the order queued, each for its card's owner. They are all numbered alike, so the
+    /// player orders two of them. Their conditions aren't read again (`QueueUpV3Action` 11593). Returns
+    /// whether anything was queued.
+    pub(crate) fn queue_then_at_end_of_turn(&mut self) -> bool {
+        // An entry never outlives its turn: one of the other player's is dropped, as ruling 11 skips the queueing outside
+        // its owner's turn (review M4; no built card makes one).
+        let seat = self.turn_player;
+        let now: Vec<_> = std::mem::take(&mut self.effects.end_of_turn).into_iter().filter(|e| e.seat == seat).collect();
+        for e in &now {
+            self.queue_effect(e.source, e.action, self.card(e.source).owner);
+        }
+        !now.is_empty()
     }
 
     /// Sim `QueueUpV3CardDeployActions` 17257, behind the `CanUseOnPlayAbilities` 32773 check that
@@ -308,6 +361,27 @@ impl Game {
     pub(crate) fn queue_on_ko(&mut self, uid: Uid, by_effect: Option<Seat>) {
         let by_other = by_effect.is_some_and(|remover| remover != self.card(uid).owner);
         self.queue_matching(uid, |p| p.on_ko || p.on_ko_effect_only && by_other);
+    }
+
+    /// Sim `QueueUpCharacterKOdEffects` 28567 for the effects typed so far: `uid`, a Character being K.O.'d
+    /// and still on the field with its DON!!, is looked at by each player's Leader, the first player's
+    /// first. An ability that waits for "your Character ... is K.O.'d" is queued when it can be used and its
+    /// first step's first target accepts the card, read for the Leader's owner and not for where the card
+    /// lies (sim `TempCheckCardIsViableTargetV3` 17437). The engine reads it here on every path of a K.O.,
+    /// where the sim reads it after the discard when the card's own replacement was declined (check 1.9).
+    pub(crate) fn queue_ko_watchers(&mut self, uid: Uid) {
+        for seat in Seat::BOTH {
+            let leader = self.zone_uids(seat, ZoneKind::Leader)[0];
+            let n = self.db.def(self.card(leader).card).actions.len() as u8;
+            for i in 0..n {
+                if self.action_of(leader, i).proc.your_character_matching_target_k_od
+                    && self.can_queue_auto(leader, i)
+                    && self.viable_fresh(&self.fresh_effect(leader, i), uid)
+                {
+                    self.queue_effect(leader, i, seat);
+                }
+            }
+        }
     }
 
     /// Sim `QueueUpV3CounterActions` 17246, from the Counter Step click (`HandleMouseClickCardWaitOnCounters`

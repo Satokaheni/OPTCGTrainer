@@ -26,6 +26,16 @@ mod replace;
 mod steps;
 mod targets;
 mod topdeck;
+#[cfg(test)]
+mod wave8a_fix1_tests;
+#[cfg(test)]
+mod wave8a_fix2_tests;
+#[cfg(test)]
+mod wave8a_fix3_tests;
+#[cfg(test)]
+mod wave8a_fix4_tests;
+#[cfg(test)]
+mod wave8a_tests;
 
 pub use self::nothing::{EventNothing, EventWarning};
 use optcg_cards::{CardIdx, v3};
@@ -72,6 +82,10 @@ pub(crate) struct PendingEffect {
     /// An effect that had already started and stepped aside for a replacement effect, to go on
     /// where it left off.
     pub resume: Option<Box<Suspended>>,
+    /// Not an effect but the question whether to use the [Trigger] of `source`, a Life card that effect damage put in
+    /// the hand (sim `QueueUpV3Trigger` 11523, `bIsTriggerChance`): it waits with the other effects by its number, and is
+    /// asked of the owner once its turn comes (Zach's ruling of 2026-12-26). `action` is the card's first [Trigger].
+    pub chance: bool,
 }
 
 /// A resolving effect set aside for a replacement effect (sim `V3ActionSwitchedToReplacementEffect`
@@ -99,6 +113,9 @@ pub(crate) struct ActiveEffect {
     pub dons: Vec<Vec<DonSpot>>,
     /// The first slot's cards of the step before (`lPrevTargets`).
     pub prev: Vec<Uid>,
+    /// How many DON!! the first slot of the step before chose: the sim keeps them in `lPrevTargets`
+    /// beside the cards (17409), and a count needs no card.
+    pub prev_dons: usize,
     /// Cards whose names `no_duplicate_names` still rules out (`lPrevNames`). A uid always holds
     /// its card wherever it moves, and a seat copy renames them with the rest, so a copy rules out
     /// the names of its own cards, never a hidden real one.
@@ -111,6 +128,8 @@ pub(crate) struct ActiveEffect {
     pub forced: bool,
     /// Cards being put in order in a deck, waiting for the next pick (D003).
     pub arrange: Option<Arrange>,
+    /// The question of a [`PendingEffect::chance`], asked now (`OfferTriggerOutOfOrder` 32863): nothing resolves.
+    pub chance: bool,
 }
 
 /// Cards a player is putting in order in a deck: the look list going to the bottom or back on top
@@ -144,6 +163,15 @@ impl Arrange {
     }
 }
 
+/// An action a card queued "at the end of this turn" (sim `tEndOfTurnActions`, kept on the Leader of
+/// `seat`, the player whose effect queued it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EndOfTurn {
+    pub seat: Seat,
+    pub source: Uid,
+    pub action: u8,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Effects {
     pub pending: Vec<PendingEffect>,
@@ -161,6 +189,11 @@ pub(crate) struct Effects {
     /// Set on a copy by [`Game::end_effect_after`]: the resolving effect ends when it would enter a
     /// step numbered this or more.
     pub stop_after: Option<usize>,
+    /// The actions queued for the end of the turn, in the order queued.
+    pub end_of_turn: Vec<EndOfTurn>,
+    /// [Trigger] cards used against effect damage, whose [Trigger] resolves with the card in no area; each is trashed
+    /// once its own effect no longer waits, before the dealing effect goes on (CR 10-1-5-3).
+    pub loose_triggers: Vec<Uid>,
 }
 
 impl Effects {
@@ -173,6 +206,8 @@ impl Effects {
             ko_queue: Vec::new(),
             kod: Vec::new(),
             stop_after: None,
+            end_of_turn: Vec::new(),
+            loose_triggers: Vec::new(),
         }
     }
 
@@ -186,6 +221,8 @@ impl Effects {
             ko_queue,
             kod,
             stop_after: _,
+            end_of_turn,
+            loose_triggers,
         } = self;
         for p in pending.iter_mut() {
             let PendingEffect {
@@ -194,6 +231,7 @@ impl Effects {
                 seat: _,
                 stack: _,
                 resume,
+                chance: _,
             } = p;
             *source = f(*source);
             if let Some(s) = resume {
@@ -222,6 +260,13 @@ impl Effects {
             s.card = f(s.card);
             s.source = f(s.source);
         }
+        for uid in loose_triggers.iter_mut() {
+            *uid = f(*uid);
+        }
+        for e in end_of_turn {
+            let EndOfTurn { seat: _, source, action: _ } = e;
+            *source = f(*source);
+        }
     }
 }
 
@@ -237,10 +282,12 @@ impl ActiveEffect {
             picked,
             dons,
             prev,
+            prev_dons: _,
             prev_names,
             shown,
             forced: _,
             arrange,
+            chance: _,
         } = self;
         *source = f(*source);
         for uid in picked
@@ -298,6 +345,9 @@ pub struct EffectState {
     /// This step's chosen cards, then the previous step's, then the Characters waiting for a
     /// replacement to save them, each once.
     pub targets: Vec<Uid>,
+    /// The [Trigger] question of effect damage about `card`, which the sim's table writes with no card and the card as
+    /// its target.
+    pub question: bool,
 }
 
 /// The first question of an effect the game raised, which may be answered with no: [`Game::optional_use`].
@@ -320,6 +370,8 @@ pub struct EffectStep {
     pub effect: v3::Effect,
     /// Where they are chosen from, how many, and which ones may be.
     pub target: v3::Target,
+    /// The step's other descriptions of the cards it may take (`targetOverrides`).
+    pub target_overrides: Vec<v3::Target>,
     /// No "Done choosing": the player chooses until the count is met.
     pub exact: bool,
     /// The card to play is chosen and the Character area is full, so one of the player's
@@ -354,6 +406,7 @@ impl Game {
             }
         }
         Some(EffectState {
+            question: a.chance,
             card: a.source,
             action: a.action,
             step: a.step as u8,
@@ -370,6 +423,26 @@ impl Game {
         }
     }
 
+    /// The card whose [Trigger] its owner is being asked about after effect damage put it in the hand (the sim's
+    /// out-of-order question, `OfferTriggerOutOfOrder` 32863).
+    pub fn trigger_chance(&self) -> Option<Uid> {
+        self.effects.active.as_ref().filter(|a| a.chance).map(|a| a.source)
+    }
+
+    /// Whether `card` is a [Trigger] its owner used from the hand after effect damage, not yet trashed.
+    pub fn used_from_the_hand(&self, card: Uid) -> bool {
+        self.effects.loose_triggers.contains(&card)
+    }
+
+    /// Whether `card` is a [Trigger] used from the hand after effect damage whose effect still runs: the active effect, or
+    /// waiting (queued, or stepped aside for a replacement). Once neither holds, the card is trashed
+    /// (`trash_finished_loose_triggers`, which runs with no effect active).
+    pub fn hand_trigger_runs(&self, card: Uid) -> bool {
+        self.used_from_the_hand(card)
+            && (self.effects.active.as_ref().is_some_and(|a| a.source == card)
+                || self.effects.pending.iter().any(|p| p.source == card))
+    }
+
     /// The [Trigger] card whose effect is being used, which is in no area until it ends
     /// (CR 10-1-5-3), whatever effect is asking now.
     pub fn resolving_trigger(&self) -> Option<Uid> {
@@ -379,7 +452,7 @@ impl Game {
             {
                 Some(card)
             }
-            _ => None,
+            _ => self.effects.loose_triggers.iter().copied().find(|&card| self.zone_of_opt(card).is_none()),
         }
     }
 
@@ -547,6 +620,7 @@ impl Game {
             || self.needs_deploy_swap(&step, a) && a.picked[a.slot].len() == 1;
         Some(EffectStep {
             target: step.targets.get(a.slot).cloned().or_else(|| make_room.then(Default::default))?,
+            target_overrides: step.target_overrides.clone(),
             make_room,
             exact: select.is_none(),
             number: a.step + 1,
@@ -577,7 +651,34 @@ impl Game {
         }
         out.extend(self.effects.saves.iter().map(|s| s.source));
         out.extend(self.effects.ko_queue.iter().map(|s| s.source));
+        out.extend(self.effects.end_of_turn.iter().map(|e| e.source));
+        out.extend(self.effects.loose_triggers.iter().copied());
         out
+    }
+
+    /// After a seat copy dealt another card with a [Trigger] into the place of a question's card: each question names
+    /// that card's first [Trigger].
+    pub(crate) fn renumber_chances(&mut self) {
+        let first = |g: &Game, card: Uid| {
+            g.db.def(g.card(card).card).actions.iter().position(|a| a.proc.trigger).map(|i| i as u8)
+        };
+        for i in 0..self.effects.pending.len() {
+            let p = &self.effects.pending[i];
+            if let Some(n) = p.chance.then(|| first(self, p.source)).flatten() {
+                self.effects.pending[i].action = n;
+            }
+        }
+        if let Some(n) = self.effects.active.as_ref().filter(|a| a.chance).and_then(|a| first(self, a.source)) {
+            self.effects.active.as_mut().expect("asked").action = n;
+        }
+        self.decision = self.decide();
+    }
+
+    /// The cards in the hand whose [Trigger] question waits or is asked after effect damage.
+    pub(crate) fn chance_cards(&self) -> Vec<Uid> {
+        let pending = self.effects.pending.iter().filter(|p| p.chance).map(|p| p.source);
+        let active = self.effects.active.iter().filter(|a| a.chance).map(|a| a.source);
+        pending.chain(active).collect()
     }
 
     pub(crate) fn action_of(&self, source: Uid, action: u8) -> &v3::Action {
