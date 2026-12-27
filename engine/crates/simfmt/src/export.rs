@@ -19,11 +19,15 @@ pub fn sim_turn_player(g: &Game) -> Seat {
 pub fn export_state(g: &Game) -> Value {
     let shown = g.shown();
     let effect = g.effect().map(|e| {
-        json!({
-            "card": e.card,
-            "step": e.step,
-            "targets": e.targets,
-        })
+        if e.question {
+            json!({ "card": null, "step": 0, "targets": [e.card] })
+        } else {
+            json!({
+                "card": e.card,
+                "step": e.step,
+                "targets": e.targets,
+            })
+        }
     });
     let mut table = json!({
         "turn": sim_turn(g.turn()),

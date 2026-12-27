@@ -315,7 +315,11 @@ mod tests {
         let drawn = Buttons::new(&board, session.options(), session.serial());
         assert_eq!(drawn.window_picks.get(&betty), Some(&picks_betty.index), "drawn in my hand, she is picked by her card");
 
+        // The window now draws her too (board-hand): take her out of it as well, so nothing draws her.
         board.me.hand.retain(|b| b.uid != Some(betty));
+        if let Some(window) = board.popup.as_mut() {
+            window.cards.retain(|b| b.uid != Some(betty));
+        }
         let undrawn = Buttons::new(&board, session.options(), session.serial());
         assert!(!undrawn.window_picks.contains_key(&betty), "no card of hers to click");
         assert!(undrawn.window.iter().any(|o| o.index == picks_betty.index), "her button is in the window's row");

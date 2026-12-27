@@ -12,7 +12,7 @@ use crate::state::Game;
 
 /// How far below its own number an effect that steps aside is renumbered (sim 15973), so it goes
 /// on right after the replacement effects, which are 20 below (sim 10545).
-const ASIDE_STACK: u32 = 10;
+pub(super) const ASIDE_STACK: u32 = 10;
 
 /// The parts of the table that a step's settings change, kept to see whether one did.
 #[derive(PartialEq)]
@@ -129,17 +129,7 @@ impl Game {
             return Flow::Finish;
         }
         if self.replacement_waits(&action) {
-            let mut effect = self.effects.active.take().expect("an effect is resolving");
-            // An effect that steps aside twice goes below 0 and wraps to the end of the queue: the
-            // order a release build has always given.
-            effect.stack = effect.stack.wrapping_sub(ASIDE_STACK);
-            self.effects.pending.push(PendingEffect {
-                source: effect.source,
-                action: effect.action,
-                seat: effect.seat,
-                stack: effect.stack,
-                resume: Some(Box::new(Suspended { effect, next: n })),
-            });
+            self.step_aside(n);
             return Flow::Aside;
         }
         let next = &action.steps[n];
@@ -152,12 +142,31 @@ impl Game {
         a.prev_names.extend(names);
         if !forced {
             a.prev = a.picked.first().cloned().unwrap_or_default();
+            a.prev_dons = a.dons.first().map_or(0, Vec::len);
         }
         a.picked = vec![Vec::new(); next.slots()];
         a.dons = vec![Vec::new(); next.slots()];
         a.slot = 0;
         a.step = n;
         Flow::Setup
+    }
+
+    /// The resolving effect waits among the others, numbered so that it goes on at step `next` right after what made
+    /// it wait (a replacement, sim 15973).
+    pub(super) fn step_aside(&mut self, next: usize) {
+        let mut effect = self.effects.active.take().expect("an effect is resolving");
+        // 10 below its own number. The replacement it waits for is numbered below that (`offer_save`), so the effect
+        // comes back right after it, the second time too (CR 8-1-3-4, 8-6-1-1); the stack starts at 100 and only
+        // `queue_trigger` lowers it, one at a time, so the number doesn't wrap in play.
+        effect.stack = effect.stack.wrapping_sub(ASIDE_STACK);
+        self.effects.pending.push(PendingEffect {
+            source: effect.source,
+            action: effect.action,
+            seat: effect.seat,
+            stack: effect.stack,
+            resume: Some(Box::new(Suspended { effect, next })),
+            chance: false,
+        });
     }
 
     /// Sim `V3ActionSwitchedToReplacementEffect` 15961: a replacement waits, so this effect, not
@@ -289,7 +298,8 @@ impl Game {
         let leader = self.zone_uids(me, ZoneKind::Leader)[0];
         let below = |have: usize, need: u8| need > 0 && have < usize::from(need);
         let temp = self.action_of(a.source, a.action).temp;
-        self.card(a.source).silenced && !temp
+        let queued = self.action_of(a.source, a.action).proc.queued_end_of_turn;
+        self.card(a.source).silenced && !temp && !queued
             || step.effect.rest_self && self.cant_rest(a.source)
             || d.hand_x_or_less > 0 && hand(me) > usize::from(d.hand_x_or_less)
             || below(hand(me), d.hand_x_or_more)
@@ -310,6 +320,7 @@ impl Game {
             || d.opp_life_x_or_less > 0
                 && self.zone_uids(opp, ZoneKind::Life).len() > usize::from(d.opp_life_x_or_less)
             || below(usize::from(self.don(me).active), d.available_don)
+            || d.less_than_x_available_don > 0 && self.don(me).active > d.less_than_x_available_don
             // Sim 3983, 3975. A step that returns DON!! is asked once, before the first one goes:
             // the sim asks again after each pick and so needs 2 left for "DON!! -2" (D037).
             || !(step.effect.don_minus > 0 && Self::picked_n(a) > 0)
@@ -320,7 +331,7 @@ impl Game {
             || self.don_x_gone_after_its_price(a)
             || self.action_of(a.source, a.action).proc.by_text_activates_on_play
                 && self.on_plays_negated(self.card(a.source).owner)
-            || d.has_previous_targets && a.prev.is_empty()
+            || d.has_previous_targets && a.prev.is_empty() && a.prev_dons == 0
             || d.board_less_than_cost_x > 0 && self.board_all_cost(me, d.board_less_than_cost_x)
             || !d.category_in_play_required.is_empty()
                 && self.characters_with_any_category(me, &d.category_in_play_required)
@@ -473,10 +484,12 @@ impl Game {
             picked: vec![Vec::new(); act.steps.first().map_or(0, v3::Step::slots)],
             dons: vec![Vec::new(); act.steps.first().map_or(0, v3::Step::slots)],
             prev: Vec::new(),
+            prev_dons: 0,
             prev_names: Vec::new(),
             shown: Vec::new(),
             forced: false,
             arrange: None,
+            chance: false,
         }
     }
 

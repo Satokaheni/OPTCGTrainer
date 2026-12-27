@@ -115,6 +115,13 @@ pub(crate) enum Step {
         card: Uid,
         again: bool,
     },
+    /// The attack on the Leader `defender` won, and its owner's "would take damage" replacement is asked
+    /// before any damage (CR 8-1-3-4, sim `ResolveAttack` 28969, still `Attack_WaitOnCounters`). Used, the
+    /// battle ends with no damage; refused, the powers are compared and the damage dealt.
+    DamageWaits {
+        attacker: Uid,
+        defender: Uid,
+    },
     /// A Character was K.O.'d in battle and its [On K.O.] effects are still resolving. The battle
     /// is over, its power boosts and counters gone (sim `ResetCombatPower` 28359), but the sim
     /// keeps `go_Attacker` and `go_Defender` until the effects are done (`ResolveAction` 14987), and
@@ -139,7 +146,7 @@ impl Step {
             Step::AttackTarget { .. } => Phase::AttackTarget,
             Step::Blocker { .. } => Phase::Blocker,
             Step::BeforeBlocker { .. } => Phase::BeforeBlocker,
-            Step::Counter { .. } => Phase::Counter,
+            Step::Counter { .. } | Step::DamageWaits { .. } => Phase::Counter,
             Step::LifeTrigger { .. } | Step::TriggerResolving { .. } => Phase::LifeTrigger,
             Step::Over(_) => Phase::GameOver,
         }
@@ -190,6 +197,10 @@ impl Step {
                 again,
             },
             Step::KoResolving { attacker, defender } => Step::KoResolving {
+                attacker: f(attacker),
+                defender: f(defender),
+            },
+            Step::DamageWaits { attacker, defender } => Step::DamageWaits {
                 attacker: f(attacker),
                 defender: f(defender),
             },

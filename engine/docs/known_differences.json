@@ -82,7 +82,7 @@
       "OP09-057",
       "OP13-004"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:26014 (DrawLifeForCurrent) and 27540 (BeginTriggerPhase); 10 recorded prompts; widened 2026-12-21 for passives that count Life (OP13-004, 4 of the 900 games recorded on 2026-12-21): that part is provisional, Zach approved only the entry before it",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-1; sim behaviour from decompiled-1.45a/GameplayLogicScript.cs:26014 (DrawLifeForCurrent) and 27540 (BeginTriggerPhase); 10 recorded prompts; widened 2026-12-21 for passives that count Life (OP13-004, 4 of the 900 games recorded on 2026-12-21): that part is provisional, Zach approved only the entry before it; widened 2026-12-26 for rec11 run 3 game 240 (hand passive) (wave 8a fix round 1)",
     "date": "2026-11-14",
     "status": "approved"
   },
@@ -107,7 +107,7 @@
       "OP09-096",
       "OP15-097"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-3; 10 recorded [Trigger] uses with 20 effect decisions; widened 2026-12-20 from 1.46b games 813 move 70, 880 move 157 and 925 move 165; widened 2026-12-20 for passives that count the trash (reports/wave4-check.md 1.12)",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 10-1-5-3; 10 recorded [Trigger] uses with 20 effect decisions; widened 2026-12-20 from 1.46b games 813 move 70, 880 move 157 and 925 move 165; widened 2026-12-20 for passives that count the trash (reports/wave4-check.md 1.12); widened 2026-12-27 (wave 8a fix round 3) to a [Trigger] used from the hand after effect damage, outside the [Trigger] phase (Zach's ruling of 2026-12-26; D090 retired), while that card's effect runs (fix round 4)",
     "date": "2026-11-14",
     "status": "approved"
   },
@@ -537,7 +537,7 @@
     "kind": "picked_no_effect",
     "title": "A button of an effect that has ended stays on the sim's screen",
     "cards": [],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-2 to 6-4 and 6-6; sim behaviour from the 48 games recorded 2026-12-20 (don/c14), which show 1,308 such decisions; reports/wave2-fix1.md",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 6-2 to 6-4 and 6-6; sim behaviour from the 48 games recorded 2026-12-20 (don/c14), which show 1,308 such decisions; reports/wave2-fix1.md; widened 2026-12-26 for SelectTrashTargets from rec11 run 1 game 9 and run 5 game 45 (wave 8a fix round 1)",
     "date": "2026-12-20",
     "status": "provisional"
   },
@@ -550,7 +550,7 @@
       "OP08-119",
       "ST34-001"
     ],
-    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-1-4; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:1272-1280 and 17028; the 2026-12-20 recording don/c14, game 27 decisions 205 to 208",
+    "source": "Comprehensive Rules v1.2.1 (last updated 2026-08-28), CR 7-1-1-4; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:1272-1280 and 17028; the 2026-12-20 recording don/c14, game 27 decisions 205 to 208; widened 2026-12-26 for rec11 run 4 game 289 and run 5 game 159 (wave 8a fix round 1)",
     "date": "2026-12-20",
     "status": "provisional"
   },
@@ -1001,7 +1001,7 @@
       "OP05-067",
       "OP05-073"
     ],
-    "source": "decompiled-1.46b/GameplayLogicScript.cs 34149",
+    "source": "decompiled-1.46b/GameplayLogicScript.cs 34149; widened 2026-12-26 to the engine-only question with no recorded span (rec11 run 5 game 97, run 2 game 3; wave 8a fix round 1)",
     "date": "2026-12-21",
     "status": "provisional"
   },
@@ -1036,7 +1036,8 @@
       "OP06-103",
       "P-115",
       "EB05-048",
-      "OP12-117"
+      "OP12-117",
+      "OP06-014"
     ],
     "source": "Zach, 2026-12-21: these cards follow their printed text. The order of sources in docs/differences.md: the printed card (data/card_text_checks.jsonl, data/card_text_1.46b.jsonl) before the sim; the sim's data from data/1.46b/cards.jsonl; engine/cards/by-text.jsonl",
     "date": "2026-12-21",
@@ -1098,7 +1099,7 @@
       "OP10-071",
       "ST10-010"
     ],
-    "source": "Sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3903 (`CanUseV3ActionStep`), 737-743; Comprehensive Rules v1.2.1, CR 8-3-1-3 and 8-3-1-3-1; recordings run 1 games 126, 127 and 136; D025; reports/rec-fix6.md",
+    "source": "Sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:3903 (`CanUseV3ActionStep`), 737-743; Comprehensive Rules v1.2.1, CR 8-3-1-3 and 8-3-1-3-1; recordings run 1 games 126, 127 and 136; D025; reports/rec-fix6.md; widened 2026-12-26 for rec11 run 4 game 59 ([On K.O.] from the trash) (wave 8a fix round 1)",
     "date": "2026-12-21",
     "status": "provisional"
   },
@@ -1350,6 +1351,67 @@
     ],
     "source": "Printed card text of ST38-013 (\"If your Leader's type includes \\\"Baroque Works\\\" and your opponent has 2 or more Characters with a base cost of 4 or more, K.O. up to 1 of your opponent's Characters with a cost of 5 or less\"), CR 4-9-2 (the base cost is the printed cost), CR 4-10-1 (a following clause can't be resolved when the preceding \"if\" clause can't); D069 (the sim's data lacks the second condition); sim behaviour from the 9,826 recorded games of 1.46b: 54 of the 119 games D069 stops had the player press Select with no target; reports/rec-fix8.md fix round 4 (M4); reports/rec-fix8-review.md M4",
     "date": "2026-12-25",
+    "status": "provisional"
+  },
+  {
+    "id": "D087",
+    "kind": "left_rules",
+    "title": "A \"would take damage\" replacement refused against an effect's damage: the sim deals no damage",
+    "cards": [
+      "EB05-052",
+      "EB03-055"
+    ],
+    "source": "Comprehensive Rules CR 8-1-3-4-1; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:1130 (DealDamage), 28947 (QueueUpPreDamageAction), 25610 and 25668-25711 (Cancel in the action states); reports/wave8a-check.md 1.7; the lead's ruling 1 and 2 (wave 8a brief, 2026-12-26). No recorded game has shown it yet.",
+    "date": "2026-12-26",
+    "status": "provisional"
+  },
+  {
+    "id": "D088",
+    "kind": "left_rules",
+    "title": "A second \"would take damage\" replacement asked after the first replaced the damage",
+    "cards": [
+      "EB05-052"
+    ],
+    "source": "Comprehensive Rules CR 8-1-3-4-3; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:34546 (ClearInvalidV3), 25797 (Cancel in Attack_WaitOnCounters), ResolveNoAttack; reports/wave8a-check.md 1.7; the lead's ruling 2 (2026-12-26). No recorded game has shown it yet.",
+    "date": "2026-12-26",
+    "status": "provisional"
+  },
+  {
+    "id": "D089",
+    "kind": "left_rules",
+    "title": "A \"would take damage\" replacement used in the Block Step ends the attacker's attack in the sim",
+    "cards": [
+      "EB05-052",
+      "EB03-055"
+    ],
+    "source": "Comprehensive Rules CR 7-1-1-4, 7-1-2-3, 8-1-3-4; sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:798 (EndCombat), 14597 (ResolveActionAndEndCombat), ResolveNoAttackFromAttackerSide; reports/wave8a-check.md 1.6; the lead's ruling 1 and 2 (2026-12-26). No recorded game has shown it yet.",
+    "date": "2026-12-26",
+    "status": "provisional"
+  },
+  {
+    "id": "D092",
+    "kind": "left_rules",
+    "title": "A Leader's effect for a K.O. never starts in the sim when the K.O.'d Character's own replacement was declined",
+    "cards": [
+      "OP18-041",
+      "EB05-010",
+      "ST25-003"
+    ],
+    "source": "Printed text of the K.O.-watcher Leaders; the lead's ruling 11 note (the filter is read on the field on every path, reports/wave8a-check.md 1.9); sim behaviour from decompiled-1.46b/GameplayLogicScript.cs:25321-25333 (Cancel of a PreKO: DiscardFromDeploy, then QueueUpCharacterKOdEffects), TempCheckCardIsViableTargetV3; 1.46b rec11 run 3 game 75 move 178 (wave 8a fix round 1).",
+    "date": "2026-12-26",
+    "status": "provisional"
+  },
+  {
+    "id": "D093",
+    "kind": "left_rules",
+    "title": "In the Counter Step the sim holds what a [Counter]'s K.O. set off until the battle is over",
+    "cards": [
+      "EB05-010",
+      "OP18-041",
+      "EB01-010"
+    ],
+    "source": "Comprehensive Rules CR 8-6 (an automatic effect resolves once the effect that set it off is done); sim behaviour from 1.46b rec11 run 3 game 28 moves 151-153 (asked after ResolveAttack); wave 8a fix round 1; rewritten 2026-12-26 (fix round 2) from decompiled-1.46b/GameplayLogicScript.cs:16997 (FinalizeV3Action), 14891 (ResolveAction), 14815 (ResolvePendingKOs), 28567 (QueueUpCharacterKOdEffects), 30340 (NoBlocker), 34752 (CheckPendingActions)",
+    "date": "2026-12-26",
     "status": "provisional"
   }
 ]

@@ -65,7 +65,7 @@ impl Game {
         ev
     }
 
-    pub(super) fn finish(&mut self, outcome: Outcome, ev: &mut Vec<Event>) {
+    pub(crate) fn finish(&mut self, outcome: Outcome, ev: &mut Vec<Event>) {
         self.step = Step::Over(outcome);
         self.decision = self.decide();
         ev.push(Event::GameOver(outcome));

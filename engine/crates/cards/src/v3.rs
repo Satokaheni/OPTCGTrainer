@@ -25,6 +25,12 @@ pub struct Action {
 pub struct Step {
     pub details: Details,
     pub targets: Vec<Target>,
+    /// Other descriptions of the card a target slot may take, each read as a whole target with the
+    /// slot's own flags left aside: a card passes one of them or the slot's target (sim
+    /// `CheckCardIsViableTargetV3` 4230-4241). How many are taken, which cards are listed and which
+    /// are filled by themselves still follow the slot's target (sim 4631, 31996). Only the five fields
+    /// [`Target::from_override`] reads are typed; a card whose override has any other is refused.
+    pub target_overrides: Vec<Target>,
     pub effect: Effect,
 }
 
@@ -186,6 +192,23 @@ pub struct Proc {
     /// It does nothing while the owner's [On Play] effects are negated (the official answer on OP09-081
     /// with OP08-106 Nami).
     pub by_text_activates_on_play: bool,
+    /// 0: no condition. Otherwise the owner's Leader has at least this many printed colours (sim
+    /// `CanUseV3Action` 3040, `V3PassiveInEffect` 3316, `LeaderColorCount` 27522).
+    pub leader_color_count_or_more: u8,
+    /// Empty: no condition. Otherwise one of the owner's Leader's attributes is one of these, indexed
+    /// as [`Target::only_strike_types`] (sim `CanUseV3Action` 2996, `V3PassiveInEffect` 3296).
+    pub leader_strike_type_required: Vec<u8>,
+    /// Queued for each Leader, of either player, whose first step's first target accepts a Character
+    /// being K.O.'d, read while it is still on the field with its DON!! (sim `QueueUpCharacterKOdEffects`
+    /// 28567, `TempCheckCardIsViableTargetV3` 17437): the target is only that filter, and nothing is chosen.
+    pub your_character_matching_target_k_od: bool,
+    /// The action runs only when `QueueUpEndOfTurnAction` queued it, at the end of that turn, and nothing
+    /// reads its conditions or its card's negation then (sim `QueueUpThenAtEndOfTurnActions` 24686; the
+    /// setting itself is read nowhere).
+    pub queued_end_of_turn: bool,
+    /// A replacement effect (CR 8-1-3-4): its owner would take damage, by an attack once its powers are
+    /// compared and won, or by an effect (sim `QueueUpPreDamageAction` 28947, `IsReplacementEffect`).
+    pub pre_take_damage: bool,
 }
 
 /// One step's conditions and flow. Every number is "no condition" at 0 and every list when empty.
@@ -274,6 +297,10 @@ pub struct Details {
     /// 0: no condition. Otherwise some Character of either player has a current cost of at least
     /// this (sim 3867, `CharacterCostXOrMoreExists` 29587).
     pub character_cost_x_or_more: u8,
+    /// 0: no condition. Otherwise the resolving player has this many active DON!! in the cost area or
+    /// fewer when the step starts; DON!! given to cards are neither active nor rested (sim 3999,
+    /// `AvailableDon` 9071; CR 4-4-2).
+    pub less_than_x_available_don: u8,
 }
 
 /// Which cards a step may choose. With `target_count` 0 and no `auto_*` flag nothing is asked and
@@ -286,8 +313,9 @@ pub struct Details {
 /// "no condition" at 0 and every list when empty.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Target {
-    /// How many cards to choose ("up to" unless the step is `required`).
-    pub target_count: u8,
+    /// How many cards to choose ("up to" unless the step is `required`). The sim writes 999 for "any
+    /// number" (ST16-002, OP06-014), which is more than a byte holds.
+    pub target_count: u16,
     pub hand_card: bool,
     pub deployed_character: bool,
     pub leader: bool,
@@ -364,7 +392,7 @@ pub struct Target {
     /// DON!! and no gifts, is this or more, in any area (sim 4494, `GetCardOriginalPower` 29868).
     pub original_power_x_or_more: i32,
     /// Only the guide text of the sim's prompt counts it (sim 32058): nothing reads it.
-    pub override_ui_target_count: u8,
+    pub override_ui_target_count: u16,
     /// Empty: no condition. Otherwise one of the card's attributes is one of these (sim 4405,
     /// `CardMatchesStrikeTypes` 14283): 0 Strike, 1 Slash, 2 Ranged, 3 Special, 4 Wisdom.
     pub only_strike_types: Vec<u8>,
@@ -375,6 +403,8 @@ pub struct Target {
     pub by_text_power_is_zero: bool,
     /// The card has [Blocker], one it was given and `LoseBlocker` counted (sim 4585).
     pub has_blocker: bool,
+    /// The card has no [Blocker], read as `has_blocker` reads it (sim 4589).
+    pub not_blocker: bool,
 }
 
 /// One button of a choice step: pressing it continues the effect at `jump_to_step`.
@@ -393,6 +423,10 @@ pub struct Choice {
 pub struct Effect {
     /// The keyword effect [Blocker] (CR 10-1-4), when on a passive action.
     pub blocker: bool,
+    /// The battle ends with no damage (sim 798, `ResolveActionAndEndCombat` 14597). The only card with it
+    /// (EB05-052) is a damage replacement, and the engine ends the battle whose damage it replaced where
+    /// that damage waits, not here.
+    pub end_combat: bool,
     /// Passive: [Rush: Character], attack Characters the turn it is played (CR 10-1-1-2).
     pub rush_characters: bool,
     /// Passive: added to the card's cost while it is a Character.
@@ -458,6 +492,10 @@ pub struct Effect {
     pub buff_power: i32,
     /// Power added to the chosen cards for the rest of the battle.
     pub buff_combat_power: i32,
+    /// Power added to the chosen cards for the rest of the battle, this much for each card and DON!! the
+    /// step before chose in its first target, whatever became of them; nothing when it chose none (sim
+    /// 1832, `lPrevTargets` 17104).
+    pub buff_combat_x_per_prev_targets: i32,
     /// The chosen cards gain [Unblockable] for the rest of the turn.
     pub gain_unblockable: bool,
     /// Ours (`engine/cards/by-text.jsonl`): the [Unblockable] lasts for this battle only, as "your
@@ -562,12 +600,19 @@ pub struct Effect {
     pub take_top_life: bool,
     /// As [`Effect::take_top_life`] for the bottom card (sim 1187), without the top card's guard.
     pub take_bottom_life: bool,
+    /// 1 damage to the resolving player's opponent (sim 1130): their top Life card goes to their hand, and
+    /// they win nothing from an attack (no [Banish], no [Double Attack]); with no Life the resolving
+    /// player wins. A "would take damage" replacement is offered first.
+    pub deal_damage: bool,
     /// The top this many cards of the resolving player's Life are turned face up (sim 1010).
     pub flip_top_life_up: u8,
     /// The cards [`Effect::send_to_top_life`] puts there lie face up (sim 2434).
     pub forced_face_up: bool,
-    /// Each chosen card goes on top of its owner's Life: from the resolving player's hand or
-    /// trash, or a Character of theirs from the field (sim 2426).
+    /// The log of [`Effect::send_to_top_life`] doesn't name the card (sim 2434, 2468): nobody is shown it.
+    /// The move is the same.
+    pub add_to_life_is_hidden: bool,
+    /// Each chosen card goes on top of its owner's Life: from the resolving player's hand, trash or
+    /// deck (the look list), or a Character of theirs from the field (sim 2426).
     pub send_to_top_life: bool,
     /// Each chosen card goes to the bottom of its owner's Life: a card of the resolving player's
     /// hand, or a Character of either player's from the field (sim 2547). Face down unless
@@ -594,6 +639,9 @@ pub struct Effect {
     pub trash_opp_life: u8,
     /// Passive: the card can't be blocked while it is in force (sim 10578).
     pub unblockable: bool,
+    /// Not 0: in its owner's turn only, the card's action of this number is queued for the end of the turn,
+    /// after the [End of Your Turn] effects (sim 2748, `tEndOfTurnActions`).
+    pub queue_up_end_of_turn_action: u8,
     /// A non-empty list makes this step a choice between buttons.
     pub choices: Vec<Choice>,
 }
@@ -725,6 +773,11 @@ impl Proc {
             hand_x_or_more: s.take("HandXOrMore"),
             pre_ally_original_power_or_lower: s.take("PreAllyOriginalPowerOrLower"),
             by_text_activates_on_play: s.take("ByTextActivatesOnPlay"),
+            leader_color_count_or_more: s.take("LeaderColorCountOrMore"),
+            leader_strike_type_required: s.take("LeaderStrikeTypeRequired"),
+            your_character_matching_target_k_od: s.take("YourCharacterMatchingTargetKOd"),
+            queued_end_of_turn: s.take("QueuedEndOfTurn"),
+            pre_take_damage: s.take("PreTakeDamage"),
         }
     }
 
@@ -743,6 +796,7 @@ impl Proc {
             || self.pre_ally_send_to_top_life
             || self.pre_ally_send_to_bottom_life
             || self.pre_ally_ko_effect_only
+            || self.pre_take_damage
     }
 }
 
@@ -789,6 +843,7 @@ impl Details {
             facedown_life: s.take("FacedownLife"),
             ally_cost_or_more: s.take("AllyCostOrMore"),
             character_cost_x_or_more: s.take("CharacterCostXOrMore"),
+            less_than_x_available_don: s.take("LessThanXAvailableDon"),
         }
     }
 }
@@ -840,6 +895,20 @@ impl Target {
             by_text_power_is_zero: s.take("ByTextPowerIsZero"),
             has_blocker: s.take("HasBlocker"),
             original_power_x_or_more: s.take("OriginalPowerXOrMore"),
+            not_blocker: s.take("NotBlocker"),
+        }
+    }
+
+    /// One entry of a step's `targetOverrides`, with the only fields the 1.46b card that is built reads
+    /// there (ST32-001). Any other field is left unconsumed, so its card stays refused.
+    fn from_override(s: &mut Section) -> Self {
+        Target {
+            target_count: s.take("TargetCount"),
+            friendly_only: s.take("FriendlyOnly"),
+            active_only: s.take("ActiveOnly"),
+            leader: s.take("Leader"),
+            only_strike_types: s.take("OnlyStrikeTypes"),
+            ..Target::default()
         }
     }
 }
@@ -860,6 +929,7 @@ impl Effect {
         let _: Vec<Value> = s.take("Choices");
         Effect {
             blocker: s.take("Blocker"),
+            end_combat: s.take("EndCombat"),
             rush_characters: s.take("RushCharacters"),
             passive_cost_change: s.take("PassiveCostChange"),
             passive_power_change: s.take("PassivePowerChange"),
@@ -884,6 +954,7 @@ impl Effect {
             cant_attack: s.take("CantAttack"),
             buff_power: s.take("BuffPower"),
             buff_combat_power: s.take("BuffCombatPower"),
+            buff_combat_x_per_prev_targets: s.take("BuffCombatXPerPrevTargets"),
             gain_unblockable: s.take("GainUnblockable"),
             by_text_this_battle: s.take("ByTextThisBattle"),
             silence: s.take("Silence"),
@@ -929,8 +1000,10 @@ impl Effect {
             field_power_buff: s.take("FieldPowerBuff"),
             take_top_life: s.take("TakeTopLife"),
             take_bottom_life: s.take("TakeBottomLife"),
+            deal_damage: s.take("DealDamage"),
             flip_top_life_up: s.take("FlipTopLifeUp"),
             forced_face_up: s.take("ForcedFaceUp"),
+            add_to_life_is_hidden: s.take("AddToLifeIsHidden"),
             send_to_top_life: s.take("SendToTopLife"),
             send_to_bottom_life: s.take("SendToBottomLife"),
             trash_top_life: s.take("TrashTopLife"),
@@ -941,6 +1014,7 @@ impl Effect {
             buff_power_to_owners_end: s.take("BuffPowerToOwnersEnd"),
             trash_opp_life: s.take("TrashOppLife"),
             unblockable: s.take("Unblockable"),
+            queue_up_end_of_turn_action: s.take("QueueUpEndOfTurnAction"),
             choices,
         }
     }
@@ -965,8 +1039,12 @@ pub fn convert(raw_action: &Value) -> (Action, BTreeSet<String>) {
             .iter()
             .map(|t| Target::from_raw(&mut Section::new("target", t, &mut consumed)))
             .collect();
+        let target_overrides = array(step.get("targetOverrides"))
+            .iter()
+            .map(|t| Target::from_override(&mut Section::new("targetOverrides", t, &mut consumed)))
+            .collect();
         let effect = Effect::from_raw(&mut Section::new("effect", step.get("effect").unwrap_or(&null), &mut consumed));
-        steps.push(Step { details, targets, effect });
+        steps.push(Step { details, targets, target_overrides, effect });
     }
     let unconsumed = settings_of(raw_action).difference(&consumed).cloned().collect();
     (Action { desc, temp, proc, steps }, unconsumed)
@@ -1401,7 +1479,7 @@ mod tests {
         let raw = json!({
             "InternalDesc": "SEARCHER",
             "proc": {"OnBlock": true},
-            "steps": [{"details": {"LeaderActive": true}, "target": [{"NotBlocker": true}], "effect": {"WinTheGame": true}}]
+            "steps": [{"details": {"LeaderActive": true}, "target": [{"CombinedPowerXOrLess": 4000}], "effect": {"WinTheGame": true}}]
         });
         let (action, unsupported) = convert(&raw);
         assert_eq!(action.desc, "SEARCHER");
@@ -1442,5 +1520,41 @@ mod tests {
         let e = &step.effect;
         assert!(e.lose_blocker && e.optional_return_don && e.unblockable);
         assert_eq!((e.buff_power_to_owners_end, e.trash_opp_life), (-2000, 1));
+    }
+
+    /// The seventeen settings of wave 8a, each with a non-default value: nothing is left over. Of
+    /// `targetOverrides` only the five fields ST32-001 has are typed; another stays unsupported (check 1.2).
+    /// A `TargetCount` of 999 ("any number", ST16-002) is read whole.
+    #[test]
+    fn wave8a_settings_are_typed() {
+        let raw = json!({
+            "proc": {"LeaderColorCountOrMore": 2, "LeaderStrikeTypeRequired": [1], "YourCharacterMatchingTargetKOd": true,
+                "QueuedEndOfTurn": true, "PreTakeDamage": true},
+            "steps": [{
+                "details": {"LessThanXAvailableDon": 5},
+                "target": [{"TargetCount": 999, "OverrideUITargetCount": 999, "NotBlocker": true}],
+                "targetOverrides": [{"TargetCount": 1, "Leader": true, "FriendlyOnly": true, "ActiveOnly": true, "OnlyStrikeTypes": [1]}],
+                "effect": {"BuffCombatXPerPrevTargets": 2000, "AddToLifeIsHidden": true, "DealDamage": true,
+                    "QueueUpEndOfTurnAction": 2, "EndCombat": true}
+            }]
+        });
+        let (action, unsupported) = convert(&raw);
+        assert!(unsupported.is_empty(), "{unsupported:?}");
+        let p = &action.proc;
+        assert!(p.your_character_matching_target_k_od && p.queued_end_of_turn && p.pre_take_damage && p.is_replacement());
+        assert_eq!((p.leader_color_count_or_more, p.leader_strike_type_required.clone()), (2, vec![1]));
+        let step = &action.steps[0];
+        assert_eq!(step.details.less_than_x_available_don, 5);
+        assert_eq!((step.targets[0].target_count, step.targets[0].override_ui_target_count), (999, 999));
+        assert!(step.targets[0].not_blocker);
+        let o = &step.target_overrides[0];
+        assert!(o.leader && o.friendly_only && o.active_only && o.target_count == 1 && o.only_strike_types == [1]);
+        let e = &step.effect;
+        assert!(e.add_to_life_is_hidden && e.deal_damage && e.end_combat);
+        assert_eq!((e.buff_combat_x_per_prev_targets, e.queue_up_end_of_turn_action), (2000, 2));
+
+        let other = json!({"proc": {}, "steps": [{"targetOverrides": [{"DeployedCharacter": true}], "effect": {}}]});
+        let (_, unsupported) = convert(&other);
+        assert_eq!(unsupported.into_iter().collect::<Vec<_>>(), ["targetOverrides.DeployedCharacter"]);
     }
 }

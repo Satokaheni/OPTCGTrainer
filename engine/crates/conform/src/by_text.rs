@@ -36,6 +36,14 @@ fn recorded_cost(card: &Value) -> Option<i64> {
 /// Whether the card with `uid`, which lies on the field in the recorded table, fails what the
 /// words say about this target and the sim's data doesn't.
 fn fails_the_words(ctx: &MatchCtx, words: &v3::Target, sim: &v3::Target, uid: i64, asker: usize) -> bool {
+    // OP06-014 Ratchet: "{FILM} type cards from your hand", where the sim's data names no type: a card of any area without
+    // the words' type (rec11 run 4 game 147 at 171: OP08-004 from the hand).
+    if !words.only_categories.is_empty() && words.only_categories != sim.only_categories {
+        let id = find_card(ctx.recorded_table, uid, &crate::differences::AREAS).and_then(|(_, _, c)| c["id"].as_str());
+        if id.and_then(|id| ctx.db.idx(id)).is_some_and(|i| !words.only_categories.iter().any(|w| ctx.db.def(i).categories.contains(w))) {
+            return true;
+        }
+    }
     let Some((seat, _, card)) = find_card(ctx.recorded_table, uid, &FIELD) else { return false };
     let cost = recorded_cost(card);
     words.enemy_only && !sim.enemy_only && seat == asker

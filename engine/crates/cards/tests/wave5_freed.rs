@@ -45,8 +45,8 @@ fn the_ten_pieces_free_91_cards() {
     if let Ok(path) = std::env::var("WAVE5_FREED") {
         std::fs::write(path, freed.join("\n")).expect("the list is written");
     }
-    assert_eq!(freed.len(), 118, "the cards of the 1.46b set that have all their pieces and use one of the ten (91 when the wave was built, wave 6 freed 17 that need one of its pieces too, and wave 7 10 more)");
-    assert_eq!(standard.len(), 105, "of them, the Standard ones (79 when the wave was built)");
+    assert_eq!(freed.len(), 125, "the cards of the 1.46b set that have all their pieces and use one of the ten (91 when the wave was built, wave 6 freed 17 that need one of its pieces too, wave 7 10 more, and wave 8a 7 more)");
+    assert_eq!(standard.len(), 110, "of them, the Standard ones (79 when the wave was built, 105 before wave 8a)");
     for leader in
         ["EB01-040", "EB04-001", "OP07-097", "OP08-058", "OP08-098", "OP10-099", "OP11-022", "ST09-001", "ST13-001"]
     {

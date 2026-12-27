@@ -26,7 +26,7 @@ use optcg_play::board::{Board, CardBox};
 use optcg_play::popup::{PopUp, PopUpKind, SearchStep};
 
 use crate::board_ui::Draw;
-use crate::card::{Click, Size, card};
+use crate::card::{Click, Size, card, card_tagged};
 use crate::panel::{KeepsScroll, scrollbar};
 use crate::style::{self, Look};
 use crate::{Play, UiCommand, Whose};
@@ -329,7 +329,8 @@ fn moment(table: &mut ChildSpawnerCommands, d: &mut Draw) {
             PopUpKind::Trigger => trigger(w, popup, d),
             _ => list(w, d, |c, d| {
                 for b in &popup.cards {
-                    card(c, b, Size::PopUp, d, Click::Select);
+                    let mark = b.uid.and_then(|u| popup.marks.iter().find(|(m, _)| *m == u)).map(|(_, w)| *w);
+                    card_tagged(c, b, Size::PopUp, d, Click::Select, mark);
                 }
             }),
         }

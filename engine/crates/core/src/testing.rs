@@ -216,6 +216,8 @@ struct Side {
     don: Option<DonCounts>,
     held: crate::state::HeldDon,
     leader_rested: bool,
+    /// DON!! given to the Leader, taken from the DON!! deck.
+    leader_don: u8,
 }
 
 /// A table for one rules test, built at the turn player's Main Phase with coverage checks skipped.
@@ -297,6 +299,12 @@ impl Scenario {
 
     pub fn rest_leader(mut self, seat: Seat) -> Scenario {
         self.sides[seat.index()].leader_rested = true;
+        self
+    }
+
+    /// `n` DON!! given to `seat`'s Leader, out of the DON!! deck that [`Scenario::don`] sets.
+    pub fn leader_don(mut self, seat: Seat, n: u8) -> Scenario {
+        self.sides[seat.index()].leader_don = n;
         self
     }
 
@@ -425,6 +433,14 @@ impl Scenario {
         }
         for uid in rested {
             g.card_mut(uid).rested = true;
+        }
+        for seat in Seat::BOTH {
+            let n = self.sides[seat.index()].leader_don;
+            let d = &mut g.don[seat.index()];
+            assert!(d.deck >= n, "{seat:?} gives {n} DON!! to the Leader from a DON!! deck of {}", d.deck);
+            d.deck -= n;
+            let leader = g.zone_uids(seat, ZoneKind::Leader)[0];
+            g.card_mut(leader).don = n;
         }
         // What may be attacked or played depends on the rested flags just set.
         g.decision = g.decide();

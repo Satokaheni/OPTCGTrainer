@@ -47,6 +47,7 @@ impl Game {
             Step::LifeTrigger { card, .. } => self.trigger_decision(card),
             Step::TriggerResolving { .. }
             | Step::KoResolving { .. }
+            | Step::DamageWaits { .. }
             | Step::EndingTurn
             | Step::Over(_) => {
                 unreachable!(

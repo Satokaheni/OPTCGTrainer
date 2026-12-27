@@ -32,7 +32,9 @@ pub struct TableCard {
 }
 
 /// What the table is waiting for. Only the steps a table alone can describe: a step in the
-/// middle of an effect, or one that waits on a [Trigger], needs the effect's own state too.
+/// middle of an effect, or one that waits on a [Trigger], needs the effect's own state too. So does
+/// an attack's damage waiting for a "would take damage" replacement (`Step::DamageWaits`): its table
+/// is the Counter Step's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableStep {
     Mulligan { seat: Seat },

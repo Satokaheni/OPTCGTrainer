@@ -638,22 +638,26 @@ const GINNY: &str = "EB04-045";
 /// trash" is asked: its window shows my trash, and Belo Betty is offered from my hand, where the table shows
 /// her (random cards, seed 92, move 44). Returns her uid.
 fn koala_offers_belo_betty(app: &mut App, trash: &[&str]) -> Uid {
+    koala_offers_belo_betty_as(app, trash, Seat::P0)
+}
+
+fn koala_offers_belo_betty_as(app: &mut App, trash: &[&str], me: Seat) -> Uid {
     use optcg_core::ZoneKind;
     use optcg_core::testing::{Scenario, uid};
     let db = app.world().resource::<Library>().db.clone();
     let g = Scenario::new(db, LEADERS)
-        .turn(3, Seat::P0)
-        .hand(Seat::P0, &[KOALA, BELO_BETTY])
-        .don(Seat::P0, 10, 0, 0)
-        .life(Seat::P0, &[FILLER, FILLER])
-        .life(Seat::P1, &[FILLER, FILLER])
-        .trash(Seat::P0, trash)
-        .deck(Seat::P0, &[FILLER; 8])
-        .deck(Seat::P1, &[FILLER; 8])
+        .turn(3, me)
+        .hand(me, &[KOALA, BELO_BETTY])
+        .don(me, 10, 0, 0)
+        .life(me, &[FILLER, FILLER])
+        .life(me.other(), &[FILLER, FILLER])
+        .trash(me, trash)
+        .deck(me, &[FILLER; 8])
+        .deck(me.other(), &[FILLER; 8])
         .build();
-    let koala = uid(&g, Seat::P0, ZoneKind::Hand, KOALA);
-    let betty = uid(&g, Seat::P0, ZoneKind::Hand, BELO_BETTY);
-    play_mut(app).session = optcg_play::session::Session::around(g, Seat::P0);
+    let koala = uid(&g, me, ZoneKind::Hand, KOALA);
+    let betty = uid(&g, me, ZoneKind::Hand, BELO_BETTY);
+    play_mut(app).session = optcg_play::session::Session::around(g, me);
     play_mut(app).dirty = true;
     updates(app, 3);
     for _ in 0..10 {
@@ -707,5 +711,450 @@ fn a_fitting_trash_card_and_a_hand_card_are_both_played_by_the_mouse() {
             let mat = play(&app).session.game().zone(Seat::P0, ZoneKind::Characters);
             assert!(mat.iter().any(|&(u, _)| u == want), "{size}: {} is on my mat", o.label);
         }
+    }
+}
+
+// ---- board-hand: a "hand or trash" window shows both, each marked with where it comes from ----
+
+/// Every word drawn on or under `root`.
+fn words_under(app: &mut App, root: Entity) -> Vec<String> {
+    let mut q = app.world_mut().query::<(Entity, &Text)>();
+    let texts: Vec<(Entity, String)> = q.iter(app.world()).map(|(e, t)| (e, t.0.clone())).collect();
+    texts.into_iter().filter(|(e, _)| *e == root || under(app, *e, root)).map(|(_, t)| t).collect()
+}
+
+/// The copy of card `uid` the window's list draws.
+fn window_copy(app: &mut App, uid: Uid) -> Option<Entity> {
+    let mut q = app.world_mut().query::<(Entity, &CardNode)>();
+    let nodes: Vec<Entity> = q.iter(app.world()).filter(|(_, n)| n.uid == Some(uid)).map(|(e, _)| e).collect();
+    let lists = all::<optcg_app::PopUpCards>(app);
+    nodes.into_iter().find(|&e| lists.iter().any(|&l| under(app, e, l)))
+}
+
+/// The strip of card `uid` in my hand, which takes the clicks there.
+fn hand_strip(app: &mut App, uid: Uid) -> Option<Entity> {
+    let mut q = app.world_mut().query::<(Entity, &CardNode)>();
+    let nodes: Vec<Entity> = q.iter(app.world()).filter(|(_, n)| n.uid == Some(uid)).map(|(e, _)| e).collect();
+    let hand = all::<MyHand>(app).first().copied()?;
+    nodes.into_iter().find(|&e| under(app, e, hand)).and_then(|e| app.world().get::<ChildOf>(e).map(|p| p.parent()))
+}
+
+fn window_title(app: &mut App) -> String {
+    let title = one::<optcg_app::PopUpTitle>(app);
+    words_under(app, title).join(" ")
+}
+
+/// The uid of the trash card the window offers.
+fn offered_trash_card(app: &mut App) -> Uid {
+    let offered = play(app).session.board(false).popup.and_then(|p| p.take).map(|t| t.offered).unwrap_or_default();
+    play(app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Trash).into_iter().map(|(u, _)| u).find(|u| offered.contains(u)).expect("a trash card is offered")
+}
+
+/// Whether the words on the window's copy of `uid` say `mark`, and no other zone's.
+fn marked(app: &mut App, uid: Uid, mark: &str) -> Result<(), String> {
+    let copy = window_copy(app, uid).ok_or("the window doesn't draw the card")?;
+    let words = words_under(app, copy);
+    let other = if mark == "Hand" { "Trash" } else { "Hand" };
+    if words.iter().any(|w| w == mark) && !words.iter().any(|w| w == other) { Ok(()) } else { Err(format!("its words are {words:?}, not {mark:?}")) }
+}
+
+/// Koala with Belo Betty in hand and Ginny in the trash: the window shows both, Betty marked "Hand" and
+/// Ginny marked "Trash", under a title that names both. Game 1: the mouse plays Betty from the window.
+/// Game 2: Ginny. Game 3: the mouse selects Betty in my hand, the window shows her selected, and Play sends her.
+#[test]
+fn a_hand_or_trash_window_shows_both_cards_marked_and_plays_either() {
+    for size in [SMALL, LARGE] {
+        for game in 1..=3 {
+            let dir = TempDir::new("whole-hand-and-trash-shown");
+            let mut app = live_app(&dir.0, size);
+            start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+            let betty = koala_offers_belo_betty(&mut app, &[FILLER, GINNY, FILLER]);
+            let ginny = offered_trash_card(&mut app);
+            assert_eq!(marked(&mut app, betty, "Hand"), Ok(()), "{size} game {game}: Belo Betty in the window");
+            assert_eq!(marked(&mut app, ginny, "Trash"), Ok(()), "{size} game {game}: Ginny in the window");
+            let title = window_title(&mut app);
+            assert!(title.contains("hand") && title.contains("trash"), "{size} game {game}: the title names both: {title:?}");
+            let flow = one::<optcg_app::FlowLine>(&mut app);
+            assert!(words_under(&mut app, flow).join("").starts_with("Hand or trash"), "{size} game {game}: the line names both zones");
+            let want = if game == 2 { ginny } else { betty };
+            if game < 3 {
+                let o = play(&app).session.options().into_iter().find(|o| o.action == Action::Pick(want)).expect("an option picks it");
+                assert_eq!(play_by_click(&mut app, &o), Ok(()), "{size} game {game}: the mouse plays {}", o.label);
+            } else {
+                let strip = hand_strip(&mut app, betty).expect("Belo Betty is in my hand");
+                assert!(click_on(&mut app, strip), "{size}: the mouse reaches Belo Betty in my hand");
+                assert_eq!(play(&app).picked(), vec![betty], "{size}: she is selected");
+                let copy = window_copy(&mut app, betty).expect("her copy in the window");
+                assert_eq!(app.world().get::<Outline>(copy).map(|o| o.width), Some(px(4)), "{size}: the window shows her selected");
+                let confirm = one::<ConfirmButton>(&mut app);
+                assert!(words_under(&mut app, confirm).join("").contains("Play · 1/1"), "{size}: Play says 1/1");
+                assert!(click_on(&mut app, confirm), "{size}: the mouse reaches Play");
+            }
+            let mat = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Characters);
+            assert!(mat.iter().any(|&(u, _)| u == want), "{size} game {game}: the card is on my mat");
+        }
+    }
+}
+
+/// Koala with Belo Betty in hand and no fitting card in the trash (or none at all): the window shows her, marked "Hand",
+/// and the mouse plays her from the window.
+#[test]
+fn a_hand_card_with_no_fitting_trash_card_shows_in_the_window_marked_and_is_played_from_it() {
+    for size in [SMALL, LARGE] {
+        for trash in [&[FILLER; 4][..], &[][..]] {
+            let dir = TempDir::new("whole-hand-only-shown");
+            let mut app = live_app(&dir.0, size);
+            start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+            let betty = koala_offers_belo_betty(&mut app, trash);
+            assert_eq!(marked(&mut app, betty, "Hand"), Ok(()), "{size}, {} in the trash: Belo Betty in the window", trash.len());
+            let o = play(&app).session.options().into_iter().find(|o| o.action == Action::Pick(betty)).expect("an option picks her");
+            let copy = window_copy(&mut app, betty).expect("her copy");
+            assert!(click_on(&mut app, copy), "{size}: the mouse reaches her copy in the window");
+            assert_eq!(play(&app).picked(), vec![betty], "{size}: selected in the window");
+            let confirm = one::<ConfirmButton>(&mut app);
+            assert!(click_on(&mut app, confirm), "{size}: Play is reached");
+            let mat = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Characters);
+            assert!(mat.iter().any(|&(u, _)| u == betty), "{size}: Belo Betty is on my mat ({})", o.label);
+        }
+    }
+}
+
+/// The AI plays Koala with Belo Betty in its hand: nothing on my screen (words, board, log, "why not") names her until she is
+/// played.
+#[test]
+fn the_ais_hand_card_its_koala_offers_never_shows_on_my_screen() {
+    for size in [SMALL, LARGE] {
+        the_ai_plays_koala(size, Seat::P0);
+    }
+}
+
+/// The same with me as the second player: the AI is first, and plays Koala.
+#[test]
+fn as_the_second_player_the_ais_hand_card_never_shows_either() {
+    the_ai_plays_koala(SMALL, Seat::P1);
+}
+
+fn the_ai_plays_koala(size: UVec2, me: Seat) {
+    use optcg_core::ZoneKind;
+    use optcg_core::testing::{Scenario, uid};
+    let ai = me.other();
+    {
+        let dir = TempDir::new("whole-ai-koala");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let db = app.world().resource::<Library>().db.clone();
+        let mut g = Scenario::new(db, LEADERS)
+            .turn(3, ai)
+            .hand(ai, &[KOALA, BELO_BETTY])
+            .don(ai, 10, 0, 0)
+            .life(me, &[FILLER, FILLER])
+            .life(ai, &[FILLER, FILLER])
+            .trash(ai, &[FILLER, GINNY, FILLER])
+            .deck(me, &[FILLER; 8])
+            .deck(ai, &[FILLER; 8])
+            .build();
+        let koala = uid(&g, ai, ZoneKind::Hand, KOALA);
+        let betty = uid(&g, ai, ZoneKind::Hand, BELO_BETTY);
+        g.apply(&Action::Deploy(koala)).unwrap_or_else(|e| panic!("the AI plays Koala: {e}"));
+        play_mut(&mut app).session = optcg_play::session::Session::around(g, me);
+        play_mut(&mut app).dirty = true;
+        updates(&mut app, 3);
+        let mut offered = false;
+        for step in 0..60 {
+            let game = play(&app).session.game();
+            if !game.zone(ai, ZoneKind::Hand).iter().any(|&(u, _)| u == betty) {
+                break;
+            }
+            offered |= game.decision().actor == ai && game.decision().options.contains(&Action::Pick(betty));
+            // Everything on my screen at this step.
+            let texts = {
+                let mut q = app.world_mut().query::<&Text>();
+                q.iter(app.world()).map(|t| t.0.clone()).collect::<Vec<_>>().join(" | ")
+            };
+            let board = format!("{:?}", play(&app).session.board(false));
+            let log = optcg_play::log::visible_log(play(&app).session.log(), false).iter().map(|l| l.text.clone()).collect::<Vec<_>>().join(" | ");
+            let why = play(&app).session.why_not(betty, false).join(" | ");
+            for (place, text) in [("words", texts), ("board", board), ("log", log), ("why not", why)] {
+                assert!(!text.contains("Belo Betty") && !text.contains("OP12-090"), "{size} step {step}: {place} names the AI's hand card");
+            }
+            let mine = play(&app).session.game().decision().actor == me;
+            if mine {
+                let now = serial(&app);
+                send(&mut app, UiCommand::Choose { serial: now, index: 0 });
+            } else {
+                play_mut(&mut app).session.bot_move();
+            }
+            play_mut(&mut app).dirty = true;
+            updates(&mut app, 3);
+        }
+        assert!(offered, "{size}: the AI was offered Belo Betty from its hand, so the check was made");
+    }
+}
+
+/// A window whose cards all come from the trash looks as it did: no mark on any card, and the title says only the trash.
+#[test]
+fn a_window_of_one_zone_has_no_marks() {
+    use optcg_core::ZoneKind;
+    use optcg_core::testing::{Scenario, uid};
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("whole-one-zone");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let db = app.world().resource::<Library>().db.clone();
+        let g = Scenario::new(db, LEADERS)
+            .turn(3, Seat::P0)
+            .hand(Seat::P0, &[KOALA])
+            .don(Seat::P0, 10, 0, 0)
+            .life(Seat::P0, &[FILLER, FILLER])
+            .life(Seat::P1, &[FILLER, FILLER])
+            .trash(Seat::P0, &[FILLER, GINNY, FILLER])
+            .deck(Seat::P0, &[FILLER; 8])
+            .deck(Seat::P1, &[FILLER; 8])
+            .build();
+        let koala = uid(&g, Seat::P0, ZoneKind::Hand, KOALA);
+        play_mut(&mut app).session = optcg_play::session::Session::around(g, Seat::P0);
+        play_mut(&mut app).dirty = true;
+        updates(&mut app, 3);
+        let mut seen = false;
+        for _ in 0..10 {
+            let offered = play(&app).session.board(false).popup.and_then(|p| p.take).map(|t| t.offered).unwrap_or_default();
+            if !offered.is_empty() {
+                seen = true;
+                break;
+            }
+            let options = play(&app).session.options();
+            let go = options
+                .iter()
+                .find(|o| o.card == Some(koala))
+                .or_else(|| options.iter().find(|o| !o.label.starts_with("Don't") && !o.label.starts_with("End")))
+                .unwrap_or_else(|| panic!("an option on the way: {options:?}"));
+            let now = serial(&app);
+            send(&mut app, UiCommand::Choose { serial: now, index: go.index });
+            updates(&mut app, 3);
+        }
+        assert!(seen, "{size}: Koala's window opened");
+        let lists = all::<optcg_app::PopUpCards>(&mut app);
+        let words = lists.iter().flat_map(|&l| words_under(&mut app, l)).collect::<Vec<_>>();
+        assert!(!words.iter().any(|w| w == "Hand" || w == "Trash"), "{size}: no mark in a one-zone window: {words:?}");
+        let title = window_title(&mut app);
+        assert!(title.contains("your trash") && !title.contains("hand"), "{size}: the title is as it was: {title:?}");
+    }
+}
+
+/// With me as the second player, I play Koala: the window shows my hand card marked, beside the trash cards, and
+/// the mouse plays her from it.
+#[test]
+fn as_the_second_player_the_window_shows_my_hand_card_marked_and_plays_it() {
+    let dir = TempDir::new("whole-second-player");
+    let mut app = live_app(&dir.0, SMALL);
+    start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+    let betty = koala_offers_belo_betty_as(&mut app, &[FILLER, GINNY, FILLER], Seat::P1);
+    assert_eq!(marked(&mut app, betty, "Hand"), Ok(()), "Belo Betty in the window");
+    let flow = one::<optcg_app::FlowLine>(&mut app);
+    assert!(words_under(&mut app, flow).join("").starts_with("Hand or trash"), "the line names both zones");
+    let o = play(&app).session.options().into_iter().find(|o| o.action == Action::Pick(betty)).expect("an option picks her");
+    assert_eq!(play_by_click(&mut app, &o), Ok(()), "the mouse plays her from the window");
+    let mat = play(&app).session.game().zone(Seat::P1, optcg_core::ZoneKind::Characters);
+    assert!(mat.iter().any(|&(u, _)| u == betty), "Belo Betty is on my mat");
+}
+
+// ---- board-hand: the review's probes, taken over ----
+const JOE: &str = "OP05-013"; // Bunny Joe 2000 {Revolutionary Army}
+const KUMA: &str = "OP05-011"; // Bartholomew Kuma 2000
+const INAZUMA: &str = "OP05-003"; // Inazuma 4000
+const KOALA3: &str = "OP05-006"; // Koala 3000
+const BETTY_B: &str = "OP05-015"; // Belo Betty 2000 (older print)
+const KUMA3: &str = "OP02-057"; // Kuma 3000
+
+/// Koala played, hand = Koala + Belo Betty + `extra`, trash = `trash`; answers steps until Betty is offered.
+/// Returns the uids of every offered hand card and the offered trash cards.
+fn window_with_hand_cards(app: &mut App, me: Seat, extra: &[&str], trash: &[&str]) -> (Uid, Vec<Uid>) {
+    use optcg_core::ZoneKind;
+    use optcg_core::testing::{Scenario, uid};
+    let db = app.world().resource::<Library>().db.clone();
+    let mut hand = vec![KOALA, BELO_BETTY];
+    hand.extend_from_slice(extra);
+    let g = Scenario::new(db, LEADERS)
+        .turn(3, me)
+        .hand(me, &hand)
+        .don(me, 10, 0, 0)
+        .life(me, &[FILLER, FILLER])
+        .life(me.other(), &[FILLER, FILLER])
+        .trash(me, trash)
+        .deck(me, &[FILLER; 8])
+        .deck(me.other(), &[FILLER; 8])
+        .build();
+    let koala = uid(&g, me, ZoneKind::Hand, KOALA);
+    let betty = uid(&g, me, ZoneKind::Hand, BELO_BETTY);
+    play_mut(app).session = optcg_play::session::Session::around(g, me);
+    play_mut(app).dirty = true;
+    updates(app, 3);
+    for _ in 0..10 {
+        let offered = play(app).session.board(false).popup.and_then(|p| p.take).map(|t| t.offered).unwrap_or_default();
+        if offered.contains(&betty) {
+            return (betty, offered);
+        }
+        let options = play(app).session.options();
+        let go = options
+            .iter()
+            .find(|o| o.card == Some(koala))
+            .or_else(|| options.iter().find(|o| !o.label.starts_with("Don't") && !o.label.starts_with("End")))
+            .unwrap_or_else(|| panic!("an option on the way: {options:?}"));
+        let now = serial(app);
+        send(app, UiCommand::Choose { serial: now, index: go.index });
+        updates(app, 3);
+    }
+    panic!("never offered");
+}
+
+fn outlined(app: &mut App, e: Entity) -> bool {
+    app.world().get::<Outline>(e).map(|o| o.width) == Some(px(4))
+}
+
+/// R4: 3 fitting hand cards + 6 fitting trash cards: every card and button reachable.
+#[test]
+fn the_window_lays_out_ten_cards_all_reachable() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("rv-layout");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        window_with_hand_cards(&mut app, Seat::P0, &[JOE, KUMA, INAZUMA], &[GINNY, KOALA3, BETTY_B, KUMA3, GINNY, JOE]);
+        let cards: Vec<Uid> = play(&app).session.board(false).popup.unwrap().cards.iter().filter_map(|b| b.uid).collect();
+        let win = one::<optcg_app::PopUpWindow>(&mut app);
+        let wr = rect(&app, win);
+        assert!(wr.min.x >= 0.0 && wr.min.y >= 0.0 && wr.max.x <= size.x as f32 && wr.max.y <= size.y as f32, "window outside the screen");
+        one::<optcg_app::PopUpCards>(&mut app);
+        for (i, u) in cards.iter().enumerate() {
+            let copy = window_copy(&mut app, *u).expect("copy");
+            assert!(click_on(&mut app, copy), "{size}: card {i} reachable");
+            assert_eq!(play(&app).picked(), vec![*u], "{size}: card {i} selected by click");
+        }
+        for (name, e) in [("confirm", one::<ConfirmButton>(&mut app)), ("none", one::<optcg_app::NoneButton>(&mut app))] {
+            let r = rect(&app, e);
+            assert!(r.max.x <= size.x as f32 && r.max.y <= size.y as f32 && r.min.x >= 0.0 && r.min.y >= 0.0, "{size}: {name} on screen");
+        }
+        let confirm = one::<ConfirmButton>(&mut app);
+        assert!(click_on(&mut app, confirm), "{size}: Play reachable");
+        let last = *cards.last().unwrap();
+        let mat = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Characters);
+        assert!(mat.iter().any(|&(u, _)| u == last), "{size}: last card played");
+    }
+}
+
+/// R2: one selection per card.
+#[test]
+fn one_selection_per_card_in_window_and_hand() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("rv-sel");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let (betty, _) = window_with_hand_cards(&mut app, Seat::P0, &[], &[GINNY]);
+        let ginny = offered_trash_card(&mut app);
+        let w = window_copy(&mut app, betty).unwrap();
+        // select in window, unselect in hand
+        assert!(click_on(&mut app, w));
+        assert_eq!(play(&app).picked(), vec![betty]);
+        let h = hand_strip(&mut app, betty).unwrap();
+        let hc = {
+            let mut q = app.world_mut().query::<(Entity, &CardNode)>();
+            let hand = all::<MyHand>(&mut app)[0];
+            let v: Vec<Entity> = q.iter(app.world()).filter(|(_, n)| n.uid == Some(betty)).map(|(e, _)| e).collect();
+            v.into_iter().find(|&e| under(&app, e, hand)).unwrap()
+        };
+        let w = window_copy(&mut app, betty).unwrap();
+        assert!(outlined(&mut app, w) && outlined(&mut app, hc), "{size}: both show selected");
+        let confirm = one::<ConfirmButton>(&mut app);
+        assert!(words_under(&mut app, confirm).join("").contains("1/1"), "Play 1/1");
+        assert!(click_on(&mut app, h));
+        assert_eq!(play(&app).picked(), Vec::<Uid>::new(), "{size}: unselected from hand");
+        let w = window_copy(&mut app, betty).unwrap();
+        assert!(!outlined(&mut app, w), "window shows unselected");
+        // select in hand, unselect in window
+        let h = hand_strip(&mut app, betty).unwrap();
+        assert!(click_on(&mut app, h));
+        assert_eq!(play(&app).picked(), vec![betty]);
+        let w = window_copy(&mut app, betty).unwrap();
+        assert!(click_on(&mut app, w));
+        assert_eq!(play(&app).picked(), Vec::<Uid>::new(), "{size}: unselected from window");
+        // select Betty (hand) then Ginny (window): replaces
+        let h = hand_strip(&mut app, betty).unwrap();
+        assert!(click_on(&mut app, h));
+        let g = window_copy(&mut app, ginny).unwrap();
+        assert!(click_on(&mut app, g));
+        assert_eq!(play(&app).picked(), vec![ginny], "{size}: second pick replaces");
+        let confirm = one::<ConfirmButton>(&mut app);
+        assert!(click_on(&mut app, confirm));
+        let mat = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Characters);
+        assert!(mat.iter().any(|&(u, _)| u == ginny) && !mat.iter().any(|&(u, _)| u == betty), "{size}: only Ginny played");
+        let hand = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Hand);
+        assert!(hand.iter().any(|&(u, _)| u == betty), "{size}: Betty still in hand");
+    }
+}
+
+/// None after a selection: nothing played, nothing left selected.
+#[test]
+fn none_after_a_selection_plays_nothing() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("rv-none");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let (betty, _) = window_with_hand_cards(&mut app, Seat::P0, &[], &[GINNY]);
+        let h = hand_strip(&mut app, betty).unwrap();
+        assert!(click_on(&mut app, h));
+        let none = one::<optcg_app::NoneButton>(&mut app);
+        assert!(click_on(&mut app, none));
+        updates(&mut app, 3);
+        let mat = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Characters);
+        assert!(!mat.iter().any(|&(u, _)| u == betty), "{size}: Betty not played");
+        assert!(play(&app).picked().is_empty(), "{size}: nothing selected {:?}", play(&app).picked());
+    }
+}
+
+/// Two copies of Betty in my hand: selecting one in the hand shows only that copy selected in the window.
+#[test]
+fn two_copies_of_a_hand_card_select_one() {
+    let dir = TempDir::new("rv-copies");
+    let mut app = live_app(&dir.0, SMALL);
+    start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+    let (betty, offered) = window_with_hand_cards(&mut app, Seat::P0, &[BELO_BETTY], &[GINNY]);
+    let other = *offered.iter().find(|u| **u != betty && play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Hand).iter().any(|(h, _)| h == *u)).expect("second Betty");
+    let h = hand_strip(&mut app, other).unwrap();
+    assert!(click_on(&mut app, h));
+    assert_eq!(play(&app).picked(), vec![other]);
+    let a = window_copy(&mut app, betty).unwrap();
+    let b = window_copy(&mut app, other).unwrap();
+    assert!(!outlined(&mut app, a) && outlined(&mut app, b), "only the selected copy is outlined");
+    let confirm = one::<ConfirmButton>(&mut app);
+    assert!(click_on(&mut app, confirm));
+    let mat = play(&app).session.game().zone(Seat::P0, optcg_core::ZoneKind::Characters);
+    assert!(mat.iter().any(|&(u, _)| u == other) && !mat.iter().any(|&(u, _)| u == betty), "the right copy played");
+}
+
+/// Many cards: 4 fitting hand cards and 18 fitting trash cards; the list scrolls, but Play and None stay on screen and every card is reachable.
+#[test]
+fn the_window_scrolls_and_keeps_its_buttons_and_reaches_every_card() {
+    for size in [SMALL, LARGE] {
+        let dir = TempDir::new("rv-scroll");
+        let mut app = live_app(&dir.0, size);
+        start(&mut app, file_deck("rocks"), file_deck("buggy_user"), 2);
+        let trash: Vec<&str> = [GINNY, KOALA3, BETTY_B, KUMA3, JOE, KUMA].iter().cycle().take(18).copied().collect();
+        let (_b, _) = window_with_hand_cards(&mut app, Seat::P0, &[JOE, KUMA, INAZUMA], &trash);
+        let cards: Vec<Uid> = play(&app).session.board(false).popup.unwrap().cards.iter().filter_map(|b| b.uid).collect();
+        one::<optcg_app::PopUpCards>(&mut app);
+        one::<optcg_app::PopUpWindow>(&mut app);
+        for (name, e) in [("confirm", one::<ConfirmButton>(&mut app)), ("none", one::<optcg_app::NoneButton>(&mut app))] {
+            let r = rect(&app, e);
+            assert!(r.max.x <= size.x as f32 && r.max.y <= size.y as f32 && r.min.x >= 0.0 && r.min.y >= 0.0, "{size}: {name} on screen");
+        }
+        let mut unreachable = 0;
+        for u in &cards {
+            let copy = window_copy(&mut app, *u).expect("copy");
+            if !click_on(&mut app, copy) {
+                unreachable += 1;
+            }
+        }
+        assert_eq!(unreachable, 0, "{size}: every card reachable");
+        let confirm = one::<ConfirmButton>(&mut app);
+        assert!(click_on(&mut app, confirm), "{size}: Play reachable");
     }
 }

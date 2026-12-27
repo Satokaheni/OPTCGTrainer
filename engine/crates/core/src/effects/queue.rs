@@ -51,6 +51,7 @@ impl Game {
                 self.next_hit(attacker, defender, ev);
                 continue;
             }
+            self.trash_finished_loose_triggers(ev);
             if !self.effects.pending.is_empty() {
                 match self.next_effect() {
                     Next::Start(i) => self.start_effect(i, ev),
@@ -78,9 +79,20 @@ impl Game {
                 if p.resume.is_some() {
                     return true;
                 }
+                // The question stays while its card is in the hand the damage put it in: a [Trigger] is used only
+                // instead of adding the card to the hand (CR 10-1-5-1). The sim asks it wherever the card went
+                // (`ClearInvalidPending` 34574 skips a chance): a question for Zach, not built.
+                if p.chance {
+                    return self.in_zone(p.source, ZoneKind::Hand);
+                }
                 let c = self.card(p.source);
                 let act = self.action_of(p.source, p.action);
                 let proc = &act.proc;
+                // Made when the effect that queued it resolved: neither the card's negation nor where it
+                // went stops it (Q&A OP06-006; the sim lifts a negation then, 24692; check 1.4).
+                if proc.queued_end_of_turn {
+                    return true;
+                }
                 let left = self.kind_of(p.source) == optcg_cards::CardKind::Character
                     && !self.in_zone(p.source, ZoneKind::Characters)
                     && (proc.on_play
@@ -114,14 +126,33 @@ impl Game {
     /// CR 10-1-5-3: the [Trigger] card that resolved in no area is trashed. A card that went to
     /// another area meanwhile stays there.
     pub(super) fn trash_resolved_trigger(&mut self, card: Uid, ev: &mut Vec<Event>) {
+        self.trash_used_trigger(card, ZoneKind::Life, ev);
+    }
+
+    /// The used [Trigger] card, in no area while its effect ran, goes to the trash; `from` is where it was revealed (the
+    /// Life cards at a hit, the hand after effect damage). A card that went to another area meanwhile stays there.
+    fn trash_used_trigger(&mut self, card: Uid, from: ZoneKind, ev: &mut Vec<Event>) {
         if self.zone_of_opt(card).is_none() {
             self.land(card, ZoneKind::Trash, Place::Last);
             ev.push(Event::Moved {
                 uid: card,
-                from: ZoneKind::Life,
+                from,
                 to: ZoneKind::Trash,
                 visible_to: [true, true],
             });
+        }
+    }
+
+    /// CR 10-1-5-3: a [Trigger] used from the hand after effect damage is trashed once its own effect no longer waits
+    /// (fix round 1: not before, when it stepped aside for a replacement).
+    fn trash_finished_loose_triggers(&mut self, ev: &mut Vec<Event>) {
+        // Its effect still waits, whether queued or stepped aside for a replacement.
+        let waiting = |g: &Game, card: Uid| g.effects.pending.iter().any(|p| p.source == card);
+        let (done, open): (Vec<Uid>, Vec<Uid>) =
+            std::mem::take(&mut self.effects.loose_triggers).into_iter().partition(|&c| !waiting(self, c));
+        self.effects.loose_triggers = open;
+        for card in done {
+            self.trash_used_trigger(card, ZoneKind::Hand, ev);
         }
     }
 
@@ -153,7 +184,7 @@ impl Game {
 
     /// The chooser's waiting effects, in queue order: index `i` is offered as
     /// `Pick(ORDER_BASE + i)`.
-    fn choice_list(&self) -> Vec<usize> {
+    pub(super) fn choice_list(&self) -> Vec<usize> {
         let seat = self.chooser();
         (0..self.effects.pending.len())
             .filter(|&i| self.effects.pending[i].seat == seat)
@@ -164,7 +195,12 @@ impl Game {
     /// a [Trigger] first.
     fn may_start(&self, i: usize) -> bool {
         let p = &self.effects.pending[i];
-        let trigger = |q: &super::PendingEffect| self.action_of(q.source, q.action).proc.trigger;
+        // A [Trigger] question of effect damage has no [Trigger]'s priority, and isn't held back by one: it goes by its
+        // number alone (`InvalidTriggerChanceChoice` 22352; `InvalidV3ActionChoice` 22328 skips a chance).
+        let trigger = |q: &super::PendingEffect| !q.chance && self.action_of(q.source, q.action).proc.trigger;
+        if p.chance {
+            return !self.effects.pending.iter().enumerate().any(|(j, q)| j != i && q.stack < p.stack);
+        }
         // A replacement effect is valid whatever the [Trigger] effects that wait (`InvalidV3ActionChoice` 22303: run 2
         // game 118, a Trigger's effect asleep behind Laboon's replacement), but not before one with a lower number.
         let replacement = self.action_of(p.source, p.action).proc.is_replacement();
@@ -208,8 +244,19 @@ impl Game {
         }
     }
 
-    fn start_effect(&mut self, i: usize, ev: &mut Vec<Event>) {
+    pub(super) fn start_effect(&mut self, i: usize, ev: &mut Vec<Event>) {
         let p = self.effects.pending.remove(i);
+        if p.chance {
+            // Sim `StartUsingAction` 32901: the question becomes the active one (`OfferTriggerOutOfOrder` 32863).
+            self.effects.active = Some(ActiveEffect {
+                stack: p.stack,
+                seat: p.seat,
+                chance: true,
+                ..self.fresh_effect(p.source, p.action)
+            });
+            self.effects.stack += 1;
+            return;
+        }
         if let Some(s) = p.resume {
             let Suspended { effect, next } = *s;
             self.effects.active = Some(ActiveEffect {
@@ -218,6 +265,15 @@ impl Game {
             });
             self.effects.stack += 1;
             self.drive(Flow::Enter(next), ev);
+            return;
+        }
+        // Ruling 14: an auto effect's price is judged now, when it is activated. One that can't be paid does nothing and
+        // asks nothing (the sim's step refuses it, `CanUseV3ActionStep` 3903; its "use this?" first is D071), and the
+        // log says so in the words the price step used (`Event::PriceUnpaid`; review of fix round 2, N1). Its card is
+        // public by then: on the field, or a [Trigger] card revealed when it was used. A replacement is offered only
+        // while its price can be paid, and an [Activate: Main] declared only then.
+        if self.price_short(p.source, p.action) {
+            ev.push(Event::PriceUnpaid { uid: p.source });
             return;
         }
         let steps = self.action_of(p.source, p.action).steps.len();
@@ -276,6 +332,15 @@ impl Game {
         d
     }
 
+    /// The card of the [Trigger] question of effect damage that the order pick `a` starts, if it starts one: the card
+    /// waits in its owner's hand, so its order label names a card the other player may not know.
+    pub fn ordered_question(&self, a: &Action) -> Option<Uid> {
+        let &Action::Pick(handle) = a else { return None };
+        let k = usize::try_from(handle.checked_sub(ORDER_BASE)?).ok()?;
+        let p = &self.effects.pending[*self.choice_list().get(k)?];
+        p.chance.then_some(p.source)
+    }
+
     pub(crate) fn answer_order(&mut self, a: Action, ev: &mut Vec<Event>) {
         let Action::Pick(handle) = a else {
             unreachable!("the order prompt offers picks only: {a:?}");
@@ -315,11 +380,22 @@ impl Game {
                 self.step = Step::Main;
                 true
             }
+            Step::DamageWaits { attacker, defender } => {
+                if self.take_battle_damage() {
+                    // CR 8-1-3-4-1: refused, so the attack's damage is dealt.
+                    self.resolve_attack_now(attacker, defender, ev);
+                } else {
+                    // Replaced: the battle ends with no damage and no comparison (sim `ResolveNoAttack`).
+                    self.counter_amount = 0;
+                    self.end_battle(ev);
+                }
+                true
+            }
             Step::EndingTurn => {
-                // Nothing waits: look again (sim `TryToFinalizeEndTurn` 24959). The sim then
-                // queues the "then at the end of the turn" list (`QueueUpThenAtEndOfTurnActions`
-                // 24686, from `QueueUpEndOfTurnAction`), a piece no card of the engine has.
-                if !self.queue_end_of_turn() {
+                // Nothing waits: look again (sim `TryToFinalizeEndTurn` 24959), then queue the "at the end
+                // of this turn" list (`QueueUpThenAtEndOfTurnActions` 24686), and end the turn once both
+                // are spent.
+                if !self.queue_end_of_turn() && !self.queue_then_at_end_of_turn() {
                     self.finish_end_turn(ev);
                 }
                 true

@@ -535,3 +535,68 @@ fn every_card_a_window_asks_for_lies_in_it() {
     }
     assert!(windows > 300, "{windows} windows");
 }
+
+// ---- board-hand: a "hand or trash" window ----
+
+const KOALA: &str = "ST35-004";
+const BELO_BETTY: &str = "OP12-090";
+const GINNY: &str = "EB04-045";
+const LEADERS: [&str; 2] = ["OP17-039", "OP09-042"];
+
+/// Koala (ST35-004) just played by `actor`, with Belo Betty in its hand and `FILLER`, Ginny, `FILLER` in its trash,
+/// answered until the "from your hand or trash" step offers Betty. Returns the game and Betty's uid.
+fn koala_offers_betty(actor: Seat) -> (Game, Uid) {
+    let mut g = Scenario::new(real_db(), LEADERS)
+        .turn(3, actor)
+        .hand(actor, &[KOALA, BELO_BETTY])
+        .don(actor, 10, 0, 0)
+        .life(actor, &[FILLER, FILLER])
+        .life(actor.other(), &[FILLER, FILLER])
+        .trash(actor, &[FILLER, GINNY, FILLER])
+        .deck(actor, &[FILLER; 8])
+        .deck(actor.other(), &[FILLER; 8])
+        .build();
+    let koala = uid(&g, actor, ZoneKind::Hand, KOALA);
+    let betty = uid(&g, actor, ZoneKind::Hand, BELO_BETTY);
+    act(&mut g, Action::Deploy(koala));
+    for _ in 0..10 {
+        if g.decision().options.contains(&Action::Pick(betty)) {
+            return (g, betty);
+        }
+        let pick = g.decision().options.iter().find(|a| !matches!(a, Action::EndTurn)).cloned().expect("an option");
+        act(&mut g, pick);
+    }
+    panic!("Koala never offered Belo Betty");
+}
+
+/// My own window offers my hand card with the trash's: marks, title and line say so. Both seats.
+#[test]
+fn my_hand_or_trash_window_marks_both_zones_and_names_both() {
+    for me in [P0, P1] {
+        let (g, betty) = koala_offers_betty(me);
+        let board = Session::around(g, me).board(false);
+        let w = board.popup.expect("a window");
+        assert_eq!(w.kind, PopUpKind::TrashPick);
+        assert_eq!(w.title, "Koala's effect · your hand and trash", "{me:?}");
+        assert!(w.flow.as_deref().is_some_and(|f| f.starts_with("Hand or trash")), "{me:?}: {:?}", w.flow);
+        assert_eq!(w.cards[0].uid, Some(betty), "{me:?}: my hand card is first");
+        assert_eq!(w.marks.iter().find(|(u, _)| *u == betty).map(|m| m.1), Some("Hand"), "{me:?}");
+        assert_eq!(w.marks.iter().filter(|m| m.1 == "Trash").count(), 3, "{me:?}: each trash card says Trash");
+        assert_eq!(w.marks.len(), w.cards.len(), "{me:?}: every card is marked");
+    }
+}
+
+/// The AI's window in a replay with Show everything (me = the AI) never adds the AI's hand card: no marks, her card
+/// not drawn, nothing about a hand in the title. Both seats.
+#[test]
+fn the_ais_window_never_draws_its_hand() {
+    for me in [P0, P1] {
+        let ai = me.other();
+        let (g, betty) = koala_offers_betty(ai);
+        let w = bot_window(&g, me, true).expect("the AI's window");
+        assert!(w.marks.is_empty(), "{me:?}: no marks");
+        assert!(!w.cards.iter().any(|b| b.uid == Some(betty)), "{me:?}: the AI's hand card isn't drawn");
+        assert!(!w.title.contains("hand"), "{me:?}: {}", w.title);
+        assert!(w.flow.as_deref().is_some_and(|f| f.starts_with("Trash")), "{me:?}: {:?}", w.flow);
+    }
+}

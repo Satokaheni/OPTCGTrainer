@@ -24,10 +24,14 @@ pub enum ButtonKind {
     Trigger,
     NoTrigger,
     UseV3OnPlay,
+    /// The [Trigger] of a Life card that effect damage added to the hand, asked once the dealing effect
+    /// has ended (sim `OfferTriggerOutOfOrder` 32863): use it, or keep the card.
+    TriggerOutOfOrder,
+    NoTriggerOutOfOrder,
 }
 
 impl ButtonKind {
-    pub const ALL: [ButtonKind; 18] = [
+    pub const ALL: [ButtonKind; 20] = [
         ButtonKind::StartingHandKeep,
         ButtonKind::StartingHandMulligan,
         ButtonKind::ResolveAttack,
@@ -46,6 +50,8 @@ impl ButtonKind {
         ButtonKind::Trigger,
         ButtonKind::NoTrigger,
         ButtonKind::UseV3OnPlay,
+        ButtonKind::TriggerOutOfOrder,
+        ButtonKind::NoTriggerOutOfOrder,
     ];
 
     pub fn sim_name(self) -> &'static str {
@@ -68,6 +74,8 @@ impl ButtonKind {
             ButtonKind::Trigger => "Trigger",
             ButtonKind::NoTrigger => "NoTrigger",
             ButtonKind::UseV3OnPlay => "UseV3OnPlay",
+            ButtonKind::TriggerOutOfOrder => "TriggerOutOfOrder",
+            ButtonKind::NoTriggerOutOfOrder => "NoTriggerOutOfOrder",
         }
     }
 

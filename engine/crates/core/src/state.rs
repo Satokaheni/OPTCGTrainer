@@ -742,11 +742,19 @@ impl Game {
             );
             seen.push(card);
         }
+        // A [Trigger] used from the hand after effect damage is in no area while its effect runs (CR 10-1-5-3), and stays
+        // there when the game ends inside it (review of fix round 3, N1). Nothing else.
+        for &card in &self.effects.loose_triggers {
+            if self.zone_of_opt(card).is_none() && (self.hand_trigger_runs(card) || self.outcome().is_some()) {
+                assert_eq!(self.card(card).known, [Knowledge::FULL; 2], "a revealed Trigger used from the hand");
+                seen.push(card);
+            }
+        }
         seen.sort_unstable();
         let all: Vec<Uid> = self.cards.iter().map(|c| c.uid).collect();
         assert_eq!(
             seen, all,
-            "every card is in exactly one zone, or is the resolving Trigger"
+            "every card is in exactly one zone, or is a resolving Trigger"
         );
         for owner in Seat::BOTH {
             let d = self.don(owner);
@@ -836,14 +844,14 @@ impl Game {
             !matches!(self.step, Step::BeforeBlocker { .. }) || !quiet,
             "the sim's before-blocker state lasts only while effects wait"
         );
-        if !matches!(self.step, Step::Counter { .. }) {
+        // The attack's damage waits with its counters until "would take damage" is answered.
+        if !matches!(self.step, Step::Counter { .. } | Step::DamageWaits { .. }) {
             assert_eq!(self.counter_amount, 0, "counters last one battle");
         }
         for s in &self.effects.saves {
-            assert!(
-                self.in_zone(s.card, ZoneKind::Characters),
-                "a move waits only for a Character still on the field: {s:?}"
-            );
+            // A damage waits for the Leader it would hit, every other move for a Character on the field.
+            let zone = if s.removal.is_damage() { ZoneKind::Leader } else { ZoneKind::Characters };
+            assert!(self.in_zone(s.card, zone), "a move waits only for a card still where it would leave: {s:?}");
             let waiting = self
                 .effects
                 .pending

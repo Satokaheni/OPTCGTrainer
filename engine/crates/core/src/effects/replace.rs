@@ -44,6 +44,12 @@ pub(crate) enum Removal {
     /// A K.O. in battle (sim 27411): only `PreKO` covers it, and no [On K.O.] effect that reads the
     /// effect's owner (`OnKOEffectOnly`) fires after it.
     BattleKo,
+    /// 1 damage an effect would deal to the Leader `card` (sim `QueueUpPreDamageAction` with
+    /// `bForceDamage`). Not refused: dealt when no replacement waits any more.
+    Damage,
+    /// The damage of the attack on the Leader `card`, whose powers were compared and won: the battle waits in
+    /// `Step::DamageWaits`, which resolves it.
+    BattleDamage,
 }
 
 impl Removal {
@@ -58,14 +64,20 @@ impl Removal {
             Removal::BattleKo => (p.pre_ko, false),
             Removal::ToLife => (p.pre_send_to_top_life, p.pre_ally_send_to_top_life),
             Removal::ToBottomLife => (p.pre_send_to_bottom_life, p.pre_ally_send_to_bottom_life),
+            Removal::Damage | Removal::BattleDamage => (false, p.pre_take_damage),
         }
+    }
+
+    /// Damage, which keeps no card on the field and never stands in the sim's save queue.
+    pub(crate) fn is_damage(self) -> bool {
+        matches!(self, Removal::Damage | Removal::BattleDamage)
     }
 
     fn destination(self) -> ZoneKind {
         match self {
             Removal::Trash | Removal::Ko | Removal::BattleKo => ZoneKind::Trash,
             Removal::ToLife | Removal::ToBottomLife => ZoneKind::Life,
-            Removal::Bounce => ZoneKind::Hand,
+            Removal::Bounce | Removal::Damage | Removal::BattleDamage => ZoneKind::Hand,
             Removal::DeckBottom => ZoneKind::Deck,
         }
     }
@@ -147,6 +159,9 @@ impl Game {
     /// the owner's Characters puts it there (`QueueUpPreBounceAction` 18917 and its kin), never one
     /// for its own card.
     fn is_in_save_queue(&self, s: &Save) -> bool {
+        if s.removal.is_damage() {
+            return false;
+        }
         let pending = self.effects.pending.iter().filter(|p| p.resume.is_none()).map(|p| (p.source, p.action));
         let active = self.effects.active.iter().map(|a| (a.source, a.action));
         pending.chain(active).any(|(saver, i)| self.covers_by(saver, i, s).1)
@@ -226,6 +241,17 @@ impl Game {
             let n = self.db.def(self.card(u).card).actions.len() as u8;
             !(0..n).any(|i| self.covers_by(u, i, &save).0)
         });
+        // Numbered 20 below the current stack (sim), unless that isn't below where the resolving effect that waits for it
+        // steps aside (10 below its own number): then 20 below the effect's own number. That happens to every effect
+        // that meets a second replacement after it resumed, and to one numbered far below the current stack; numbered
+        // above, the effect would come back first, step aside again and wrap to the back of the queue (review of fix
+        // round 1, C1). So the replacement, then the rest of its effect, then the waiting effects (CR 8-1-3-4, 8-6-1-1).
+        let mut base = self.effects.stack - REPLACEMENT_STACK;
+        if let Some(a) = &self.effects.active
+            && base >= a.stack.wrapping_sub(super::steps::ASIDE_STACK)
+        {
+            base = a.stack.wrapping_sub(REPLACEMENT_STACK);
+        }
         let mut waits = false;
         for saver in savers {
             for i in 0..self.db.def(self.card(saver).card).actions.len() as u8 {
@@ -239,13 +265,14 @@ impl Game {
                 if !self.is_queued(saver, i) {
                     // CR 8-1-3-4-2: the card's own replacement is applied before the others.
                     let own = self.covers_by(saver, i, &save).0;
-                    let stack = self.effects.stack - REPLACEMENT_STACK - u32::from(own);
+                    let stack = base.wrapping_sub(u32::from(own));
                     self.effects.pending.push(PendingEffect {
                         source: saver,
                         action: i,
                         seat: owner,
                         stack,
                         resume: None,
+                        chance: false,
                     });
                 }
             }
@@ -254,6 +281,37 @@ impl Game {
             self.effects.saves.push(save);
         }
         waits
+    }
+
+    /// Where the effect `a` would deal 1 damage to `victim`: their "would take damage" replacements are
+    /// queued, and the damage waits for them (sim `QueueUpPreDamageAction` 28947 with `bForceDamage`).
+    /// Returns whether it waits.
+    pub(super) fn offer_damage_save(&mut self, a: &ActiveEffect, victim: Seat) -> bool {
+        let leader = self.zone_uids(victim, ZoneKind::Leader)[0];
+        self.offer_save(Save::of(a, leader, Removal::Damage))
+    }
+
+    /// Sim `ResolveAttack` 28969: the attack of `attacker` on the Leader `defender` won, and its owner's
+    /// "would take damage" replacements are queued before anything is dealt, once for every damage the attack
+    /// deals ([Double Attack]'s two included, Q&A EB05-052). Returns whether the damage waits for them.
+    pub(crate) fn offer_battle_damage(&mut self, attacker: Uid, defender: Uid) -> bool {
+        self.offer_save(Save {
+            card: defender,
+            removal: Removal::BattleDamage,
+            remover: self.card(attacker).owner,
+            source: attacker,
+            action: 0,
+            step: 0,
+            face_up: false,
+            shown: false,
+        })
+    }
+
+    /// The attack's damage waits no more: whether it is still to be dealt (no replacement kept it), which
+    /// takes it out of the waiting moves.
+    pub(crate) fn take_battle_damage(&mut self) -> bool {
+        let at = self.effects.saves.iter().position(|s| s.removal == Removal::BattleDamage);
+        at.map(|i| self.effects.saves.remove(i)).is_some()
     }
 
     /// Sim 2160-2170: the effect `a` K.O.s `card`. Either a replacement effect of its owner is
@@ -330,6 +388,7 @@ impl Game {
             // after a battle; the effect's owner is the remover (check 1.12).
             let by_effect = (!in_battle).then_some(save.remover);
             self.queue_on_ko(card, by_effect);
+            self.queue_ko_watchers(card);
             self.move_noted(card, ZoneKind::Trash, Place::Last, ev);
             ev.push(Event::KOd { uid: card });
             if !in_battle {
@@ -380,8 +439,9 @@ impl Game {
     /// effect comes back only for that question.
     pub(crate) fn carry_out_saves(&mut self, ev: &mut Vec<Event>) {
         let saves = std::mem::take(&mut self.effects.saves);
+        // The attack's damage waits for its battle step, which deals it (`Step::DamageWaits`).
         let (waiting, due): (Vec<Save>, Vec<Save>) =
-            saves.into_iter().partition(|s| self.save_is_covered(s));
+            saves.into_iter().partition(|s| s.removal == Removal::BattleDamage || self.save_is_covered(s));
         self.effects.saves = waiting;
         // A card whose own replacement was declined is K.O.'d in the Cancel itself (`EndActionEarlyV3`), before the
         // rest of the K.O. queue is resolved (`ResolveAction` 14891): it lands in the trash first (P-071 Marco
@@ -398,6 +458,12 @@ impl Game {
         for s in due.into_iter().rev() {
             if matches!(s.removal, Removal::Ko | Removal::BattleKo) {
                 self.ko_now(s, ev);
+                continue;
+            }
+            if s.removal == Removal::Damage {
+                // CR 8-1-3-4-1: the replacement wasn't used, so the damage happens.
+                self.effect_damage(self.card(s.card).owner, s.remover, ev);
+                self.note_acted(s.source, s.action, s.step);
                 continue;
             }
             if !self.in_zone(s.card, ZoneKind::Characters) {

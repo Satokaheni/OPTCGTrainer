@@ -115,6 +115,12 @@ impl Game {
         let Some(t) = Self::slot_target(step, a) else {
             return false;
         };
+        step.target_overrides.iter().any(|o| self.viable_as(step, a, o, uid)) || self.viable_as(step, a, t, uid)
+    }
+
+    /// Whether `uid` passes `t` in the current slot, `t` being the slot's target or one of the step's
+    /// overrides, each read as a whole target (sim `CheckCardIsViableTargetV3` with `iOverride`).
+    fn viable_as(&self, step: &v3::Step, a: &ActiveEffect, t: &v3::Target, uid: Uid) -> bool {
         let c = self.card(uid);
         let def = self.db.def(c.card);
         // Asked only where a test needs it: a passive's target is tried while the cost it
@@ -247,6 +253,10 @@ impl Game {
         }
         // Sim 4585, `CardHasBlocker` 13682: a card that lost [Blocker] has none whatever else it has.
         if t.has_blocker && !crate::keywords::has_blocker(self, uid) {
+            return false;
+        }
+        // Sim 4589, the same reading turned round.
+        if t.not_blocker && crate::keywords::has_blocker(self, uid) {
             return false;
         }
         // Sim 4546, 4550.
@@ -474,6 +484,7 @@ impl Game {
             picked: vec![Vec::new(); step.targets.len()],
             dons: vec![Vec::new(); step.targets.len()],
             prev: Vec::new(),
+            prev_dons: 0,
             prev_names: Vec::new(),
             shown: Vec::new(),
             ..a.clone()
@@ -510,5 +521,25 @@ mod tests {
         g.set_sim_names(true);
         assert!(!g.other_ally_named(scotch, "Rock"), "the sim's reading (D053, the replay's copy) skips it");
         assert!(!g.other_ally_named(rock, "Rock"));
+    }
+
+    /// `data/card_text_1.46b.jsonl`, EB05-010 Nico Robin: "When one of your Characters with the <Wisdom>
+    /// attribute and without [Blocker] is K.O.'d". The first step's target is that filter (`NotBlocker`,
+    /// sim 4589, `CardHasBlocker`): EB01-057 Shirahoshi has [Blocker] and fails it, EB05-055 Nami has none
+    /// and passes.
+    #[test]
+    fn eb05_010_filter_refuses_a_character_with_blocker() {
+        let deck = ["OP02-060"; 8];
+        let g = Scenario::new(set_db("1.46b"), ["EB05-010", "OP09-042"])
+            .deck(Seat::P0, &deck)
+            .deck(Seat::P1, &deck)
+            .field(Seat::P0, &["EB01-057", "EB05-055"])
+            .build();
+        let robin = g.zone_uids(Seat::P0, ZoneKind::Leader)[0];
+        let fresh = g.fresh_effect(robin, 0);
+        let shirahoshi = uid(&g, Seat::P0, ZoneKind::Characters, "EB01-057");
+        let nami = uid(&g, Seat::P0, ZoneKind::Characters, "EB05-055");
+        assert!(g.viable_fresh(&fresh, nami), "a <Wisdom> Character without [Blocker]");
+        assert!(!g.viable_fresh(&fresh, shirahoshi), "a <Wisdom> Character with [Blocker]");
     }
 }

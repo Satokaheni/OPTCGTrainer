@@ -50,7 +50,8 @@ fn leader(g: &Game, seat: Seat) -> Uid {
 }
 
 /// (flag, line in `DoV3ActionStep`, the text on that line).
-const SIM_FLAGS: [(&str, usize, &str); 54] = [
+const SIM_FLAGS: [(&str, usize, &str); 58] = [
+    ("EndCombat", 691, "effect.EndCombat)"),
     ("StartTopDeck", 695, "effect.StartTopDeck > 0"),
     (
         "StartTopDeckFromTrash",
@@ -69,6 +70,7 @@ const SIM_FLAGS: [(&str, usize, &str); 54] = [
     ("GainActiveDon", 943, "effect.GainActiveDon > 0"),
     ("GainRestedDon", 956, "effect.GainRestedDon > 0"),
     ("TakeTopLife", 1004, "effect.TakeTopLife &&"),
+    ("DealDamage", 1023, "effect.DealDamage)"),
     ("TakeBottomLife", 1074, "effect.TakeBottomLife &&"),
     ("TrashTopDeck", 1107, "effect.TrashTopDeck)"),
     (
@@ -93,6 +95,7 @@ const SIM_FLAGS: [(&str, usize, &str); 54] = [
     ("BuffPowerToOwnersEnd", 1655, "effect.BuffPowerToOwnersEnd != 0"),
     ("BuffPowerToOppEnd", 1687, "effect.BuffPowerToOppEnd != 0"),
     ("BuffCombatPower", 1703, "effect.BuffCombatPower != 0"),
+    ("BuffCombatXPerPrevTargets", 1719, "effect.BuffCombatXPerPrevTargets != 0"),
     ("SetBasePower", 1780, "effect.SetBasePower != 0"),
     ("GainBanish", 1820, "effect.GainBanish)"),
     ("GainBlockerToOppEnd", 1838, "effect.GainBlockerToOppEnd)"),
@@ -113,6 +116,7 @@ const SIM_FLAGS: [(&str, usize, &str); 54] = [
     ("SendToDeckBottom", 2466, "effect.SendToDeckBottom)"),
     ("SendToDeckTop", 2561, "effect.SendToDeckTop)"),
     ("ForceOpponent", 2609, "effect.ForceOpponent)"),
+    ("QueueUpEndOfTurnAction", 2621, "effect.QueueUpEndOfTurnAction != 0"),
 ];
 
 /// `FLAG_ORDER` is the order of the implemented flags in 1.45a `DoV3ActionStep` (634-2627). The

@@ -185,6 +185,7 @@ impl Game {
             | Step::Blocker { attacker, .. }
             | Step::BeforeBlocker { attacker, .. }
             | Step::Counter { attacker, .. }
+            | Step::DamageWaits { attacker, .. }
             | Step::LifeTrigger { attacker, .. }
             | Step::TriggerResolving { attacker, .. }
             | Step::KoResolving { attacker, .. } => Some(attacker),
@@ -198,6 +199,7 @@ impl Game {
         match self.step {
             Step::Blocker { target, .. } | Step::BeforeBlocker { target, .. } => Some(target),
             Step::Counter { defender, .. }
+            | Step::DamageWaits { defender, .. }
             | Step::LifeTrigger { defender, .. }
             | Step::TriggerResolving { defender, .. }
             | Step::KoResolving { defender, .. } => Some(defender),
@@ -411,8 +413,20 @@ impl Game {
         ev.push(Event::Countered { uid, amount });
     }
 
-    /// CR 7-1-4: the attacker wins on greater or equal power.
+    /// CR 7-1-4: the attacker wins on greater or equal power. An attack on a Leader that wins first asks its
+    /// owner's "would take damage" replacements (sim `ResolveAttack` 28969, `QueueUpPreDamageAction` 28950),
+    /// before the powers are compared for the record.
     pub(super) fn resolve_attack(&mut self, attacker: Uid, defender: Uid, ev: &mut Vec<Event>) {
+        let wins = self.power(attacker) >= self.power(defender) + self.counter_amount;
+        if wins && self.zone_of(defender) == ZoneKind::Leader && self.offer_battle_damage(attacker, defender) {
+            self.step = Step::DamageWaits { attacker, defender };
+            return;
+        }
+        self.resolve_attack_now(attacker, defender, ev);
+    }
+
+    /// The Damage Step with no replacement to ask (sim `ResolveAttack_Internal`).
+    pub(crate) fn resolve_attack_now(&mut self, attacker: Uid, defender: Uid, ev: &mut Vec<Event>) {
         let attacker_power = self.power(attacker);
         let defender_power = self.power(defender) + self.counter_amount;
         ev.push(Event::PowersCompared {
@@ -434,12 +448,18 @@ impl Game {
                 return;
             }
             // Sim `QueueUpOnKOActions` 26312 runs while the card is still on the field, so a
-            // negated card's [On K.O.] doesn't activate.
+            // negated card's [On K.O.] doesn't activate. With nothing waiting after it the sim ends the
+            // battle there (27474, `ResolveAction`), before the Leaders' effects for the K.O. are queued
+            // (27421), so only the card's own [On K.O.] keeps the battle's cards named.
             self.queue_on_ko(defender, None);
+            let on_ko_waits = !self.effects.pending.is_empty();
+            self.queue_ko_watchers(defender);
             self.trash_from_field(defender, ev);
             ev.push(Event::KOd { uid: defender });
             self.end_battle(ev);
-            self.step = Step::KoResolving { attacker, defender };
+            if on_ko_waits {
+                self.step = Step::KoResolving { attacker, defender };
+            }
         }
     }
 

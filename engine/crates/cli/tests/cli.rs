@@ -35,9 +35,22 @@ fn path_str(p: &Path) -> &str {
     p.to_str().expect("utf-8 path")
 }
 
+/// Luffy's list with EB01-014 Sanji (its `Passive1KPerXRestedDon` isn't built) for OP10-040: a deck with a card
+/// that lacks a piece, now that wave 8a built every piece of Luffy's own cards.
+fn luffy_with_a_missing_piece(dir: &Path) -> PathBuf {
+    let text = fs::read_to_string(repo_path("decks/luffy_rg.txt")).expect("luffy_rg");
+    assert!(text.contains("1xOP10-040"), "{text}");
+    let path = dir.join("luffy_missing.txt");
+    fs::write(&path, text.replace("1xOP10-040", "1xEB01-014")).expect("a scratch deck");
+    path
+}
+
 #[test]
 fn cli_coverage_luffy_lists_missing() {
-    let deck = repo_path("decks/luffy_rg.txt");
+    let plain = optcg(&["coverage", "--deck", path_str(&repo_path("decks/luffy_rg.txt"))]);
+    assert!(!text(&plain.stdout).contains("missing"), "wave 8a: no card of Luffy's lacks a piece: {}", text(&plain.stdout));
+    let dir = scratch("coverage-missing");
+    let deck = luffy_with_a_missing_piece(&dir);
     let out = optcg(&["coverage", "--deck", path_str(&deck)]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "a refused deck fails: {stdout}{}", text(&out.stderr));
@@ -717,7 +730,7 @@ fn a_playlist_of_two_decks_repeats_them_and_refuses_a_deck_the_engine_cannot_pla
     let pairs = list["pairs"].as_array().unwrap();
     assert_eq!(pairs.len(), 3);
     assert_eq!(pairs[0][0].as_str().unwrap(), fs::read_to_string(&rocks).unwrap());
-    let luffy = repo_path("decks/luffy_rg.txt");
+    let luffy = luffy_with_a_missing_piece(&dir);
     let (refused, _) = playlist(&["--deck", path_str(&rocks), "--deck", path_str(&luffy), "--games", "3"], &dir);
     assert_eq!(refused.status.code(), Some(2));
     assert!(text(&refused.stderr).contains("can't play"), "{}", text(&refused.stderr));

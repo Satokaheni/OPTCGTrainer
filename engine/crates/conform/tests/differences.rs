@@ -3046,6 +3046,21 @@ fn d032_skips_the_left_over_select_enemy_characters_button() {
     assert_eq!(c.who(Site::RecordedOnly), None, "the decision before didn't list the button");
 }
 
+/// rec11 run 1 game 9 (decisions 127 to 129) and run 5 game 45 (124 to 127): the queued "trash 1 of your {FILM} type
+/// Characters at the end of this turn" of OP06-006 Saga leaves `SelectTrashTargets` up through the next turn's Start
+/// phases.
+#[test]
+fn d032_skips_the_left_over_select_trash_targets_button() {
+    let mut c = dead_run();
+    let button = json!({"kind": "button", "button": "SelectTrashTargets", "choice": 0});
+    c.rec.moves[6].actions = vec![button.clone()];
+    c.rec.moves[7].actions = vec![button.clone()];
+    c.rec.moves[8].actions = vec![button];
+    assert_eq!(c.who(Site::RecordedOnly), Some("D032"));
+    c.rec.moves[6].actions = vec![json!({"kind": "click", "card": -10009})];
+    assert_eq!(c.who(Site::RecordedOnly), None, "the decision before didn't list the button");
+}
+
 /// Vinsmoke Judge as Leader of seat 0, at the step that trashes 2 cards from the hand, right after
 /// "DON!! -1".
 fn judge_trashing() -> Case {
@@ -4840,6 +4855,42 @@ fn d068_excuses_a_card_without_blocker_for_limejuice_and_not_one_with_it() {
     assert!(named("D068", &negated, &sim_db, Site::RecordedExtra { action: &click(78) }, false), "a negated [Blocker] is none");
 }
 
+/// D067's engine-only reading: the "add up to 1 DON!!" choice of an old-format card (OP03-072's [Trigger], action 1 step 1;
+/// OP05-067's [When Attacking], action 0 step 0) is the engine's own question; a newer card's DON!! choice (OP16-063
+/// Kuzan's "add up to 2", which the sim asks too) and another step of the old card are not.
+#[test]
+fn d067_answers_the_old_don_question_only() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let at = |id: &str, action: u8, step: u8| {
+        let mut c = buggy_main();
+        c.effect = Some(EngineEffect { card: 5, card_id: id.to_owned(), action, step, targets: Vec::new() });
+        c
+    };
+    assert!(named("D067", &at("OP03-072", 1, 1), &set, Site::EngineOnlyDecision, false), "OP03-072's [Trigger]");
+    assert!(named("D067", &at("OP05-067", 0, 0), &set, Site::EngineOnlyDecision, false), "OP05-067's [When Attacking]");
+    assert!(!named("D067", &at("OP16-063", 0, 0), &set, Site::EngineOnlyDecision, false), "a newer card");
+    assert!(!named("D067", &at("OP03-072", 1, 2), &set, Site::EngineOnlyDecision, false), "the step that adds");
+    assert!(!named("D067", &at("OP03-072", 1, 1), &set, Site::Table, false), "only the engine's own question");
+    let yes = optcg_conform::differences::d067_answer(&[
+        Action::Button { kind: optcg_core::ButtonKind::V3Choice, choice: 0 },
+        Action::Button { kind: optcg_core::ButtonKind::V3Choice, choice: 1 },
+    ]);
+    assert_eq!(yes, Some(Action::Button { kind: optcg_core::ButtonKind::V3Choice, choice: 1 }));
+}
+
+/// OP06-014 Ratchet ("You may trash any number of {FILM} type cards from your hand", D068's by-text line): the sim lists
+/// a hand card of any type. rec11 run 4 game 147 at 171 picks OP08-004 Kuromarimo, {Drum Kingdom}; a {FILM} card (ST05-013
+/// Bins) is no extra the words rule out.
+#[test]
+fn d068_excuses_a_card_outside_ratchets_type_and_not_one_of_it() {
+    let sim_db = optcg_cards::testing::set_db("1.46b");
+    let mut c = asking("OP06-014", 0, vec![], vec![]);
+    c.recorded["players"][0]["hand"] = json!([card_json(77, "OP08-004", false), card_json(78, "ST05-013", false)]);
+    let click = |uid: i64| json!({"kind": "click", "card": uid});
+    assert!(named("D068", &c, &sim_db, Site::RecordedExtra { action: &click(77) }, false), "Kuromarimo isn't {{FILM}}");
+    assert!(!named("D068", &c, &sim_db, Site::RecordedExtra { action: &click(78) }, false), "Bins is");
+}
+
 /// OP06-103 Kawamatsu ("Characters with 0 power", the official answer: a Character at below 0 can't be chosen): the sim
 /// also lists a Character below 0; it is excused only for a recorded power below 0.
 #[test]
@@ -5224,4 +5275,189 @@ fn d068_reads_a_passive_blocker_from_the_table_even_when_the_engine_holds_it() {
     c.game = Some(g);
     let click = json!({"kind": "click", "card": i64::from(cosette)});
     assert_eq!(c.who_in(&db, Site::Forbidden { action: &click }), Some("D068"), "the table shows 10 against 10: no [Blocker]");
+}
+
+// D087 to D089: EB05-052 Gloriosa, "If you would take damage, you may trash this Character instead." No recording holds
+// her; the cases are the sim's code (reports/wave8a-check.md 1.6, 1.7) put into a table.
+
+/// The decision before this one asked Gloriosa (uid 5, seat 0) her first step, in `phase`, and `button` was pressed.
+fn gloriosa_before(phase: &str, button: &str) -> Case {
+    let mut c = buggy_main();
+    let i = c.index - 1;
+    let mut before = c.recorded.clone();
+    before["players"][0]["characters"] = json!([card_json(5, "EB05-052", false)]);
+    before["effect"] = json!({"card": 5, "step": 0, "targets": []});
+    before["phase"] = json!(phase);
+    c.rec.moves[i].state = before;
+    c.rec.moves[i].actions = vec![
+        json!({"kind": "button", "button": "Cancel", "choice": -1}),
+        json!({"kind": "button", "button": "UseV3OnPlay", "choice": -1}),
+    ];
+    c.rec.moves[i].chosen = usize::from(button != "Cancel");
+    c
+}
+
+fn matcher(id: &str) -> optcg_conform::differences::Matcher {
+    MATCHERS.iter().find(|(i, _)| *i == id).unwrap_or_else(|| panic!("no matcher {id}")).1
+}
+
+/// D087: refused against an effect's damage, the sim deals nothing; the engine dealt it (one Life card fewer), or won the
+/// game for the dealer at 0 Life.
+#[test]
+fn d087_stops_where_the_sim_dropped_refused_effect_damage() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let dealt = |phase: &str, button: &str| {
+        let mut c = gloriosa_before(phase, button);
+        c.engine["players"][0]["life"].as_array_mut().expect("Life cards").pop();
+        c
+    };
+    assert!(named("D087", &dealt("PlayerTurn_Action", "Cancel"), &set, Site::WholeDecision, false), "refused in the Main Phase");
+    assert!(named("D087", &dealt("Attack_WaitOnBlocker", "Cancel"), &set, Site::WholeDecision, false), "refused in the Block Step");
+    assert!(!named("D087", &dealt("Attack_WaitOnCounters", "Cancel"), &set, Site::WholeDecision, false), "an attack's damage: the sim deals it too");
+    assert!(!named("D087", &dealt("PlayerTurn_Action", "UseV3OnPlay"), &set, Site::WholeDecision, false), "used, not refused");
+    assert!(!named("D087", &gloriosa_before("PlayerTurn_Action", "Cancel"), &set, Site::WholeDecision, false), "the engine dealt nothing either");
+    let mut not_gloriosa = dealt("PlayerTurn_Action", "Cancel");
+    let i = not_gloriosa.index - 1;
+    not_gloriosa.rec.moves[i].state["players"][0]["characters"] = json!([card_json(5, "OP02-060", false)]);
+    assert!(!named("D087", &not_gloriosa, &set, Site::WholeDecision, false), "the prompt of another card");
+    // At 0 Life the engine's dealer wins; the sim's game goes on.
+    let mut out = gloriosa_before("PlayerTurn_Action", "Cancel");
+    let i = out.index - 1;
+    out.rec.moves[i].state["players"][0]["life"] = json!([]);
+    out.recorded["players"][0]["life"] = json!([]);
+    out.outcome = Some(Outcome { winner: Some(Seat::P1), reason: EndReason::LifeOut });
+    assert!(matcher("D087")(&out.ctx(Site::WholeDecision)), "the dealer won in the engine");
+    out.outcome = Some(Outcome { winner: Some(Seat::P0), reason: EndReason::LifeOut });
+    assert!(!matcher("D087")(&out.ctx(Site::WholeDecision)), "the wrong winner");
+}
+
+/// D088: the first Gloriosa used, the sim asks the second; the engine has nothing left to replace.
+#[test]
+fn d088_stops_where_the_sim_asks_a_second_gloriosa() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let second = |button: &str| {
+        let mut c = gloriosa_before("PlayerTurn_Action", button);
+        let i = c.index - 1;
+        let both = json!([card_json(5, "EB05-052", false), card_json(6, "EB05-052", false)]);
+        c.rec.moves[i].state["players"][0]["characters"] = both.clone();
+        c.recorded["players"][0]["characters"] = json!([card_json(6, "EB05-052", false)]);
+        c.recorded["effect"] = json!({"card": 6, "step": 0, "targets": []});
+        c.engine["players"][0]["characters"] = json!([card_json(6, "EB05-052", false)]);
+        c
+    };
+    assert!(named("D088", &second("UseV3OnPlay"), &set, Site::WholeDecision, false), "the second asked after the first was used");
+    assert!(!named("D088", &second("Cancel"), &set, Site::WholeDecision, false), "the first refused: the engine asks the second too");
+    let mut asking = second("UseV3OnPlay");
+    asking.effect = Some(EngineEffect { card: 6, card_id: "EB05-052".to_owned(), action: 0, step: 0, targets: Vec::new() });
+    assert!(!named("D088", &asking, &set, Site::WholeDecision, false), "the engine asks her as well");
+    let mut same = second("UseV3OnPlay");
+    same.recorded["effect"] = json!({"card": 5, "step": 0, "targets": []});
+    same.recorded["players"][0]["characters"] = json!([card_json(5, "EB05-052", false)]);
+    assert!(!named("D088", &same, &set, Site::WholeDecision, false), "the same Gloriosa again");
+}
+
+/// Review I2, taken over: D088's window. The first Gloriosa (uid 5) was used two decisions before; between, another effect
+/// (P1's EB03-055, uid 30, K.O.'d) started a second damage; now the recording asks the second Gloriosa (uid 6), and the
+/// engine asks nothing because it dealt that second damage without offering her (its Life one card shorter). That engine
+/// would be wrong, and D088 must not excuse it.
+#[test]
+fn d088_near_a_fresh_damage_in_the_window() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    assert!(!named("D088", &fresh_damage_case(true), &set, Site::WholeDecision, false), "D088 excuses an engine that skipped the replacement for a second damage");
+}
+
+/// The review's case, with the engine's Life shorter (`short_life`) or not.
+fn fresh_damage_case(short_life: bool) -> Case {
+    let mut c = gloriosa_before("PlayerTurn_Action", "UseV3OnPlay");
+    let i = c.index - 1;
+    let both = json!([card_json(5, "EB05-052", false), card_json(6, "EB05-052", false)]);
+    c.rec.moves[i].state["players"][0]["characters"] = both;
+    // Move i-1 becomes move i-2; move i-1 is P1's Robin saying yes to her damage.
+    c.rec.moves[i - 1] = c.rec.moves[i].clone();
+    let mut robin = c.rec.moves[i].state.clone();
+    robin["players"][0]["characters"] = json!([card_json(6, "EB05-052", false)]);
+    robin["players"][1]["trash"] = json!([card_json(30, "EB03-055", false)]);
+    robin["effect"] = json!({"card": 30, "step": 0, "targets": []});
+    c.rec.moves[i].state = robin;
+    c.rec.moves[i].chosen = 1;
+    c.recorded["players"][0]["characters"] = json!([card_json(6, "EB05-052", false)]);
+    c.recorded["effect"] = json!({"card": 6, "step": 0, "targets": []});
+    c.engine["players"][0]["characters"] = json!([card_json(6, "EB05-052", false)]);
+    if short_life {
+        c.engine["players"][0]["life"].as_array_mut().expect("Life cards").pop();
+    }
+    c
+}
+
+/// I2's two clauses, each alone: another effect started in the window (the Life alike), or the engine's Life differs
+/// (no other effect). Either one keeps D088 off.
+#[test]
+fn d088_needs_the_same_damage_and_the_same_life() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    assert!(!named("D088", &fresh_damage_case(false), &set, Site::WholeDecision, false), "another effect started in the window");
+    let mut c = gloriosa_before("PlayerTurn_Action", "UseV3OnPlay");
+    let i = c.index - 1;
+    c.rec.moves[i].state["players"][0]["characters"] = json!([card_json(5, "EB05-052", false), card_json(6, "EB05-052", false)]);
+    c.recorded["players"][0]["characters"] = json!([card_json(6, "EB05-052", false)]);
+    c.recorded["effect"] = json!({"card": 6, "step": 0, "targets": []});
+    c.engine["players"][0]["characters"] = json!([card_json(6, "EB05-052", false)]);
+    assert!(named("D088", &c, &set, Site::WholeDecision, false), "the case itself");
+    c.engine["players"][0]["life"].as_array_mut().expect("Life cards").pop();
+    assert!(!named("D088", &c, &set, Site::WholeDecision, false), "the engine dealt a damage the sim replaced");
+}
+
+/// Review M2: in `Attack_WaitOnCounters` the damage a replacement was asked about is an effect's when the decision before
+/// it resolved a card that deals damage (EB03-055, K.O.'d in the Counter Step), and an attack's when it pressed
+/// `ResolveAttack`. D087 and D089 read the former there too, never the latter.
+#[test]
+fn d087_and_d089_read_effect_damage_in_the_counter_step() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let in_counter_step = |button: &str, effect_damage: bool| {
+        let mut c = gloriosa_before("Attack_WaitOnCounters", button);
+        let i = c.index - 2;
+        if effect_damage {
+            c.rec.moves[i].state["players"][1]["trash"] = json!([card_json(-9030, "EB03-055", false)]);
+            c.rec.moves[i].state["effect"] = json!({"card": -9030, "step": 0, "targets": []});
+            c.rec.moves[i].actions = vec![json!({"kind": "button", "button": "UseV3OnPlay", "choice": -1})];
+        } else {
+            c.rec.moves[i].actions = vec![json!({"kind": "button", "button": "ResolveAttack", "choice": -1})];
+        }
+        c.rec.moves[i].chosen = 0;
+        c.rec.moves[i + 1].state["attacker"] = json!(9);
+        c
+    };
+    let dealt = |mut c: Case| {
+        c.engine["players"][0]["life"].as_array_mut().expect("Life cards").pop();
+        c
+    };
+    assert!(named("D087", &dealt(in_counter_step("Cancel", true)), &set, Site::WholeDecision, false), "effect damage refused in the Counter Step");
+    assert!(!named("D087", &dealt(in_counter_step("Cancel", false)), &set, Site::WholeDecision, false), "the attack's damage");
+    let ended = |mut c: Case| {
+        c.recorded["attacker"] = Value::Null;
+        c.engine["attacker"] = json!(9);
+        c
+    };
+    assert!(named("D089", &ended(in_counter_step("UseV3OnPlay", true)), &set, Site::WholeDecision, false), "effect damage replaced in the Counter Step");
+    assert!(!named("D089", &ended(in_counter_step("UseV3OnPlay", false)), &set, Site::WholeDecision, false), "the attack's damage");
+}
+
+/// D089: used against an effect's damage in the Block Step, the sim ends the attack; the engine's attack goes on.
+#[test]
+fn d089_stops_where_the_sim_ended_the_attack_in_the_block_step() {
+    let set = optcg_cards::testing::set_db("1.46b");
+    let ended = |phase: &str, button: &str| {
+        let mut c = gloriosa_before(phase, button);
+        let i = c.index - 1;
+        c.rec.moves[i].state["attacker"] = json!(9);
+        c.recorded["attacker"] = Value::Null;
+        c.engine["attacker"] = json!(9);
+        c
+    };
+    assert!(named("D089", &ended("Attack_WaitOnBlocker", "UseV3OnPlay"), &set, Site::WholeDecision, false));
+    assert!(named("D089", &ended("Attack_BeforeBlocker", "UseV3OnPlay"), &set, Site::WholeDecision, false));
+    assert!(!named("D089", &ended("PlayerTurn_Action", "UseV3OnPlay"), &set, Site::WholeDecision, false), "no attack on");
+    assert!(!named("D089", &ended("Attack_WaitOnBlocker", "Cancel"), &set, Site::WholeDecision, false), "refused");
+    let mut both = ended("Attack_WaitOnBlocker", "UseV3OnPlay");
+    both.engine["attacker"] = Value::Null;
+    assert!(!named("D089", &both, &set, Site::WholeDecision, false), "the engine's attack is over as well");
 }

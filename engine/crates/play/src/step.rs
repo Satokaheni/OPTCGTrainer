@@ -88,6 +88,8 @@ pub(crate) enum Deed {
     LoseBlocker,
     /// Given power until the end of its owner's next turn, whoever gives it.
     PowerToOwnersEnd(i32),
+    /// Given this much power during the battle for each card or DON!! the step before chose.
+    BattlePowerEach(i32),
 }
 
 impl Deed {
@@ -148,6 +150,7 @@ impl Deed {
             (e.become_defender_character, Deed::Redirect),
             (e.lose_blocker, Deed::LoseBlocker),
             (e.buff_power_to_owners_end != 0, Deed::PowerToOwnersEnd(e.buff_power_to_owners_end)),
+            (e.buff_combat_x_per_prev_targets != 0, Deed::BattlePowerEach(e.buff_combat_x_per_prev_targets)),
         ]
         .into_iter()
         .filter_map(|(on, deed)| on.then_some(deed));
@@ -194,6 +197,7 @@ impl Deed {
                 format!("Give {name} {} power and keep it from becoming active", signed(n))
             }
             Deed::Power(n) | Deed::BattlePower(n) => format!("Give {name} {} power", signed(n)),
+            Deed::BattlePowerEach(n) => format!("Give {name} {} power for each card chosen in the step before", signed(n)),
             Deed::PowerToOppEnd(n, t) => format!("Give {name} {} power until the end of your opponent's next {}", signed(n), until(t)),
             Deed::Reveal => format!("Reveal {name}"),
             Deed::Cost(n) => format!("Give {name} {} cost", signed(n)),
@@ -260,6 +264,9 @@ impl Deed {
             }
             Deed::Reveal => format!("reveal {noun}{whence} to your opponent"),
             Deed::BattlePower(n) => format!("give {noun} {} power during this battle", signed(n)),
+            Deed::BattlePowerEach(n) => {
+                format!("give {noun} {} power during this battle for each card chosen in the step before", signed(n))
+            }
             Deed::Cost(n) => format!("give {noun} {} cost", signed(n)),
             Deed::Unblockable => format!("give {noun} [Unblockable]"),
             Deed::PowerAndUnblockable(n) => {
@@ -321,6 +328,7 @@ impl Deed {
                 format!("Give {cards} {} power and keep them from becoming active", signed(n))
             }
             Deed::Power(n) | Deed::BattlePower(n) => format!("Give {cards} {} power", signed(n)),
+            Deed::BattlePowerEach(n) => format!("Give {cards} {} power for each card chosen in the step before", signed(n)),
             Deed::PowerToOppEnd(n, t) => format!("Give {cards} {} power until the end of your opponent's next {}", signed(n), until(t)),
             Deed::Reveal => format!("Reveal {cards}"),
             Deed::Cost(n) => format!("Give {cards} {} cost", signed(n)),
@@ -605,16 +613,29 @@ fn type_name_unprinted(db: &CardDb, category: u16, source_text: &str) -> Option<
     }
 }
 
+/// The count at or above which the data means "any number of" (OP13-001's 99, ST16-002's 999).
+const ANY_NUMBER: u16 = 99;
+
 /// The cards a step may choose, as card text words them, without where they lie: "up to 1 of
 /// your opponent's Characters with a cost of 6 or less", "1 {Cross Guild} type Character card".
 /// `None` when a part of the filter can't be put in words.
 fn noun(t: &Target, exact: bool, from: From, db: &CardDb, source_text: &str) -> Option<String> {
+    let words = counted_noun(t, exact, from, db, source_text)?;
+    Some(match words.strip_prefix("any number ") {
+        Some(rest) if !rest.starts_with("of ") => format!("any number of {rest}"),
+        _ => words,
+    })
+}
+
+fn counted_noun(t: &Target, exact: bool, from: From, db: &CardDb, source_text: &str) -> Option<String> {
     let n = t.target_count;
     if n == 0 {
         return None;
     }
     let count = if exact {
         n.to_string()
+    } else if n >= ANY_NUMBER {
+        "any number".to_owned()
     } else {
         format!("up to {n}")
     };
@@ -949,12 +970,15 @@ pub(crate) fn asked_words(
         }
         None => t,
     };
+    // A card another description of the slot lets the player take too, named first as the print does (ST32-001: "your
+    // <Slash> attribute Leader or 1 of your DON!! cards").
+    let others: String = step.target_overrides.iter().filter_map(override_noun).map(|o| format!("{o} or ")).collect();
     let words = Deed::of(step).and_then(|deed| {
         if deed == Deed::MakeRoom {
             return Some(MAKE_ROOM.to_owned());
         }
         let from = From::of(t)?;
-        let noun = noun(t, step.exact, from, db, effect_text)?;
+        let noun = format!("{others}{}", noun(t, step.exact, from, db, effect_text)?);
         Some(deed.phrase(&noun, from, &whence(t, from)?, refresh_of(t)))
     });
     // A step whose deed isn't one thing still says which cards it asks for.
@@ -963,6 +987,18 @@ pub(crate) fn asked_words(
         let noun = noun(t, step.exact, from, db, effect_text)?;
         Some(format!("choose {noun}{}", whence(t, from)?))
     })
+}
+
+/// The words of a `targetOverrides` entry that names the player's own Leader ("your <Slash> Leader"), the only kind a
+/// built card has.
+fn override_noun(o: &Target) -> Option<String> {
+    if !(o.leader && o.friendly_only) {
+        return None;
+    }
+    let attributes: Vec<String> =
+        o.only_strike_types.iter().map(|&a| format!("<{}> ", ATTRIBUTES.get(usize::from(a)).copied().unwrap_or("None"))).collect();
+    let active = if o.active_only { "active " } else { "" };
+    Some(format!("your {active}{}Leader", attributes.concat()))
 }
 
 /// The line of `step`, whose effect's card says `effect_text`, under `head`; `before` is the step
@@ -982,7 +1018,7 @@ pub fn question(
         let don = step.effect.don_minus > 0 || t.don_area_card || t.attached_don;
         // Also when the price names more than there are DON!! to return.
         let short = step.effect.don_minus > 0 && asked < usize::from(step.effect.don_minus);
-        if don && (asked >= 2 || short) {
+        if don && (asked >= 2 || short) && asked < usize::from(ANY_NUMBER) {
             format!(" {}\u{a0}left.", step.left)
         } else {
             String::new()
@@ -1020,6 +1056,8 @@ pub fn question(
             let n = t.target_count;
             let count = if step.exact {
                 n.to_string()
+            } else if n >= ANY_NUMBER {
+                "any number of".to_owned()
             } else {
                 format!("up to {n}")
             };
@@ -1370,6 +1408,10 @@ fn type_words(name: &str) -> Option<&'static str> {
         "PeronaCost" => "Give a Character -3 cost",
         "PeronaTrash" => "Your opponent trashes 1 card from their hand",
         "Gain1Life" => "Add 1 card from the top of your deck to your Life",
+        "Gain2Life" => "Add 2 cards from the top of your deck to your Life",
+        // OP06-116 Reject's two modes (held back: its data does more than its print).
+        "RejectKO" => "K.O. up to 1 of your opponent's Characters with a cost of 5 or less",
+        "RejectDamage" => "Deal 1 damage to your opponent's Leader, then add 1 card from the top of your Life cards to your hand",
         "TakeNoLife" => "Don't add a Life card to your hand",
         "AddTopLife" => "Add it to the top of your Life cards face up",
         "AddBottomLife" => "Add it to the bottom of your Life cards face up",
@@ -1601,6 +1643,7 @@ mod listed {
         EffectStep {
             effect: step.effect.clone(),
             target: t.clone(),
+            target_overrides: step.target_overrides.clone(),
             exact: false,
             make_room: false,
             number: si + 1,
@@ -1624,6 +1667,7 @@ mod listed {
                 let shown = EffectStep {
                     effect: step.effect.clone(),
                     target: t.clone(),
+                    target_overrides: step.target_overrides.clone(),
                     exact: false,
                     make_room: false,
                     number: i + 1,
@@ -1887,6 +1931,7 @@ mod listed {
         let shown = EffectStep {
             effect: step.effect.clone(),
             target: t.clone(),
+            target_overrides: step.target_overrides.clone(),
             exact: false,
             make_room: false,
             number: si + 1,
